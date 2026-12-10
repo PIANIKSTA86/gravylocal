@@ -1,7 +1,9 @@
 # 📱 MANUAL MAESTRO DE ARQUITECTURA, LÓGICA DE NEGOCIO Y BASE DE DATOS PARA DESARROLLO MÓVIL — ERP GRAVY v2.0
 > **Documento Base Oficial de Ingeniería de Software para Equipos Móviles (Flutter / React Native / Kotlin / Swift)**  
+> **Versión del Documento:** 2.2 (Actualizado con Cartelera/Documentos PH, Onboarding Móvil de Propietarios, Trazabilidad Logística Multi-Pedido, Reglas de Acceso Móvil y SSO Multi-Empresa)  
 > **Sistema ERP:** GRAVY v2.0 | **Backend:** PocketBase v0.22+ (SQLite WAL Mode) + Hub Orchestrator (Node.js/Express)  
-> **Ámbito de Aplicación:** Operaciones Móviles en Ruta, Punto de Venta (POS), Logística/Despachos, Cobranza de Cartera, Propiedad Horizontal, Inmobiliaria y Servicios Especializados bajo Normativa Tributaria y Contable de Colombia (DIAN / NIIF / Ley 675).
+> **Total de Colecciones Oficiales en Base de Datos:** **132 Colecciones Activas**  
+> **Ámbito de Aplicación:** Operaciones Móviles en Ruta, Punto de Venta (POS Móvil), Logística/Despachos, Control de Asistencia en Campo, Cobranza de Cartera, Propiedad Horizontal (Cartelera, Documentos, Cartera por Torres y Votaciones), Inmobiliaria y Servicios Especializados bajo Normativa Tributaria y Contable de Colombia (DIAN / NIIF / Ley 675).
 
 ---
 
@@ -9,761 +11,654 @@
 
 Estimado Líder de Proyecto:
 
-Como equipo multidisciplinario de ingeniería y normativa, hemos completado una auditoría y análisis exhaustivo de extremo a extremo de todo el código fuente del **ERP GRAVY** (frontend SPA TypeScript modular, backend PocketBase v0.22+, microservicios del Hub Orchestrator, hooks Goja en `pb_hooks/`, y las 102 colecciones relacionales).
+En respuesta a las recientes modificaciones arquitectónicas y de lógica de negocio implementadas en los módulos de escritorio y backend de **GRAVY** (gestión documental y cartelera digital PH, onboarding y contexto móvil de propietarios, trazabilidad logística multi-pedido entre pedidos/despachos/facturas, permisos de escritura para roles móviles en ruta, desglose contable por torres y ciclo de vida extendido de activos fijos), nuestro equipo ha reauditado la totalidad de las colecciones, reglas de acceso (`API Rules`) y endpoints en `pb_hooks/`.
 
-Este documento constituye el **Manual Maestro y Archivo Base Unificado** que entregamos a usted para que cualquier equipo de desarrollo externo o interno pueda construir, integrar y desplegar la aplicación móvil corporativa con absoluta autonomía, coherencia arquitectónica, rigor tributario colombiano e integridad de datos.
+El número total de colecciones relacionales verificadas en el motor SQLite asciende a **132 colecciones activas** (incorporando `ph_announcements`, `ph_documents` y `ph_notice_reads`).
 
-A continuación, cada uno de nosotros expone su visión, directrices técnicas, modelos y reglas de validación obligatorias.
+A continuación, entregamos la especificación técnica actualizada (v2.2) que servirá de guía oficial para conectar y operar las aplicaciones móviles contra PocketBase de forma segura y consistente.
 
 ---
 
 ### 📑 TABLA DE CONTENIDO MAESTRO
 
-1. **[VISIÓN ESTRATÉGICA Y CASOS DE USO MÓVIL (Product Owner & Business Analyst)](#1-visión-estratégica-y-casos-de-uso-móvil-product-owner--business-analyst)**
-   - Segmentación de Perfiles y Personas Usuarias
-   - Matriz de Alcance: MVP Fase 1 vs. Fases Posteriores
-   - Mapeo de Flujos Transaccionales de Negocio
-2. **[MARCO NORMATIVO Y CONTABLE COLOMBIANO OBLIGATORIO (Equipo Contable y Fiscal)](#2-marco-normativo-y-contable-colombiano-obligatorio-equipo-contable-y-fiscal)**
-   - Algoritmo de Dígito de Verificación DIAN (Módulo 11)
-   - Estructura PUC (Plan Único de Cuentas) y Partida Doble Inviolable
-   - Impuestos y Retenciones en Colombia (IVA, INC, ReteFuente, ReteIVA, ReteICA)
-   - Facturación Electrónica DIAN y Algoritmo de Generación CUFE / QR
-   - Documento Soporte Electrónico para No Obligados a Facturar (CUDS)
-   - Título Valor y Eventos Electrónicos RADIAN (030, 031, 032, 033, 034)
-   - Nómina Electrónica: Devengados, Deducciones, CUNE y Provisiones Sociales
-   - Régimen de Propiedad Horizontal (Ley 675 de 2001) e Imputación de Pagos
-3. **[ARQUITECTURA DE SOFTWARE, CONECTIVIDAD Y OFFLINE-FIRST (Arquitecto Senior)](#3-arquitectura-de-software-conectividad-y-offline-first-arquitecto-senior)**
-   - Topología Cliente-Servidor Híbrida (LAN directa vs. Cloudflare Tunnel Zero Trust)
-   - Ciclo de Vida de Autenticación, JWT y Almacenamiento Seguro
-   - Arquitectura Offline-First con Outbox Pattern (`sync_queue`)
-   - Protocolo de Sincronización en Dos Fases (Pull Delta + Push FIFO)
-   - Resolución Determinista de Conflictos (LWW y Vector Clocks)
-   - Streaming Reactivo vía Server-Sent Events (SSE `/api/realtime`)
-4. **[CATÁLOGO TÉCNICO DE APIS, ENDPOINTS Y HOOKS (Desarrollador Full Stack)](#4-catálogo-técnico-de-apis-endpoints-y-hooks-desarrollador-full-stack)**
-   - CRUD Universal PocketBase y Filtrado Avanzado
-   - Transacciones Atómicas por Lote (`POST /api/batch`)
-   - Catálogo de Endpoints Especializados del Ecosistema (`pb_hooks/` y `hub/`)
-   - Payloads JSON Exactos (Request/Response) por Caso de Uso
-   - Manejo de Archivos Binarios, Fotos y Firmas Táctiles (Multipart)
-5. **[DICCIONARIO COMPLETO Y MODELO RELACIONAL DE DATOS (102 COLECCIONES)](#5-diccionario-completo-y-modelo-relacional-de-datos-102-colecciones)**
-   - Módulo 1: Seguridad, Usuarios y Licenciamiento
-   - Módulo 2: Terceros, Contactos y Rutas Comerciales
-   - Módulo 3: Catálogo de Productos e Inventarios Multibodega
-   - Módulo 4: Ventas, Facturación, Preventa y POS
-   - Módulo 5: Compras, Órdenes y Cuentas por Pagar (CxP)
-   - Módulo 6: Contabilidad General, PUC y Asientos
-   - Módulo 7: Facturación Electrónica, Resoluciones y DIAN
-   - Módulo 8: Tesorería, Bancos, Recaudos y Cartera (CxC)
-   - Módulo 9: Nómina Electrónica y Recursos Humanos
-   - Módulo 10: Activos Fijos y Normas NIIF
-   - Módulo 11: Comercio Exterior e Importaciones (D.O.)
-   - Módulo 12: Logística, Flota y Despachos
-   - Módulo 13: Vertical Propiedad Horizontal (PH)
-   - Módulo 14: Vertical Inmobiliaria
-   - Módulo 15: Vertical Spa, Belleza y Citas
-6. **[GUÍA DE DISEÑO ERGONÓMICO Y EXPERIENCIA MÓVIL (Diseñador UX/UI Senior)](#6-guía-de-diseño-ergonómico-y-experiencia-móvil-diseñador-uxui-senior)**
-   - Ergonomía para Operación en Calle ("The Thumb Zone")
-   - Accesibilidad y Contraste WCAG AAA para Luz Solar Directa
-   - Semáforo Visual del Estado de Sincronización
-   - Flujo de Captura Háptica y Auditiva de Códigos de Barras
-   - Canvas de Firma Táctil Vectorial
-7. **[INFRAESTRUCTURA DE DESPLIEGUE Y DEVOPS (Ingeniero DevOps)](#7-infraestructura-de-despliegue-y-devops-ingeniero-devops)**
-   - Túneles Cloudflare sin Apertura de Puertos
-   - Tareas en Segundo Plano (WorkManager Android / BGTasks iOS)
-   - Manejo de Redes Móviles Degradadas (Jitter y Reintentos)
-   - Pipeline de Compilación y Distribución Continua
-8. **[ESTRATEGIA Y MATRIZ DE CALIDAD (QA Engineer / Tester)](#8-estrategia-y-matriz-de-calidad-qa-engineer--tester)**
-   - Matriz de Pruebas E2E y Casos de Borde
-   - Pruebas de Integridad Matemática y Doble Partida
-   - Pruebas de Resiliencia ante Desconexión Forzada (Chaos Testing)
-   - Checklist de Certificación para el Equipo Móvil
+1. **[RESUMEN EJECUTIVO DE CAMBIOS Y SU IMPACTO EN LA APP MÓVIL](#1-resumen-ejecutivo-de-cambios-y-su-impacto-en-la-app-móvil)**
+2. **[VISIÓN ESTRATÉGICA Y CASOS DE USO MÓVIL (Product Owner & Business Analyst)](#2-visión-estratégica-y-casos-de-uso-móvil-product-owner--business-analyst)**
+3. **[MARCO NORMATIVO Y CONTABLE COLOMBIANO OBLIGATORIO (Equipo Contable y Fiscal)](#3-marco-normativo-y-contable-colombiano-obligatorio-equipo-contable-y-fiscal)**
+4. **[ARQUITECTURA DE SOFTWARE, CONECTIVIDAD Y OFFLINE-FIRST (Arquitecto Senior)](#4-arquitectura-de-software-conectividad-y-offline-first-arquitecto-senior)**
+5. **[CATÁLOGO TÉCNICO DE APIS, ENDPOINTS Y HOOKS (Desarrollador Full Stack)](#5-catálogo-técnico-de-apis-endpoints-y-hooks-desarrollador-full-stack)**
+6. **[DICCIONARIO COMPLETO Y MODELO RELACIONAL DE DATOS (132 COLECCIONES)](#6-diccionario-completo-y-modelo-relacional-de-datos-132-colecciones)**
+7. **[SISTEMA DE ASISTENCIA Y MARCACIÓN BIOMÉTRICA/GPS EN CAMPO](#7-sistema-de-asistencia-y-marcación-biométricagps-en-campo)**
+8. **[SISTEMA DE ASAMBLEAS Y VOTACIÓN PONDERADA PH (LEY 675)](#8-sistema-de-asambleas-y-votación-ponderada-ph-ley-675)**
+9. **[GUÍA DE DISEÑO ERGONÓMICO Y EXPERIENCIA MÓVIL (Diseñador UX/UI Senior)](#9-guía-de-diseño-ergonómico-y-experiencia-móvil-diseñador-uxui-senior)**
+10. **[INFRAESTRUCTURA DE DESPLIEGUE Y DEVOPS (Ingeniero DevOps)](#10-infraestructura-de-despliegue-y-devops-ingeniero-devops)**
+11. **[ESTRATEGIA Y MATRIZ DE CALIDAD (QA Engineer / Tester)](#11-estrategia-y-matriz-de-calidad-qa-engineer--tester)**
 
 ---
 
-## 1. VISIÓN ESTRATÉGICA Y CASOS DE USO MÓVIL (Product Owner & Business Analyst)
+## 1. RESUMEN EJECUTIVO DE CAMBIOS Y SU IMPACTO EN LA APP MÓVIL
 
-### 1.1. Personas Usuarias y Perfiles de la App Móvil
+> [!WARNING]
+> **ATENCIÓN DESARROLLADORES MÓVILES:** Las modificaciones recientes en el backend y frontend de escritorio alteran directamente cómo la app móvil debe consultar datos y estructurar transacciones. El incumplimiento de estas nuevas directrices generará inconsistencias en la base de datos o rechazos en el backend.
 
-| Perfil Móvil | Caso de Uso Principal | Módulos PocketBase Involucrados | Requisito Offline |
+### 1.1. Segmentación de Empleados por Roles Operativos (`employee_roles`)
+* **Colección impactada:** `third_parties`.
+* **Nuevos campos:**
+  * `employee_roles`: Select múltiple con valores `['VENDEDOR', 'CAJERO', 'CONDUCTOR', 'ESTILISTA', 'OPERATIVO', 'ADMINISTRATIVO']`.
+  * `job_title`: Texto con el cargo oficial.
+  * `payroll_group`: ID del grupo de nómina y mapeo PUC.
+* **Impacto en la App Móvil:**
+  * **PROHIBICIÓN:** Ya **NO** se debe consultar vendedores con el filtro genérico `type="EMPLEADO"`. Esto causaría que aparezcan conductores, administrativos o cajeros como asesores de ventas.
+  * **NUEVO FILTRO OBLIGATORIO:**
+    ```text
+    // Para Vendedores en Pedidos, Cotizaciones, Visitas y Comisiones:
+    type = "EMPLEADO" && active = true && employee_roles ~ "VENDEDOR"
+    
+    // Para Choferes en Logística y Despachos:
+    type = "EMPLEADO" && active = true && employee_roles ~ "CONDUCTOR"
+    
+    // Para Cajeros en Turnos POS:
+    type = "EMPLEADO" && active = true && employee_roles ~ "CAJERO"
+    
+    // Para Estilistas en Agendamiento de Spa:
+    type = "EMPLEADO" && active = true && employee_roles ~ "ESTILISTA"
+    ```
+
+### 1.2. Nuevo Motor Unificado de Comisiones Multi-Método y Anti-Doble-Pago
+* **Nuevas Colecciones en Base de Datos:**
+  * `commission_schemes`: Esquemas basados en venta facturada, recaudo proporcional o recaudo escalonado por mora.
+  * `commission_rules`: Reglas priorizadas por esquema, categoría, producto o vendedor.
+  * `commission_settlements`: Cortes oficiales de liquidación vinculados a nómina o contabilidad.
+  * `commission_settlement_items`: Trazabilidad ítem por ítem con `item_hash` criptográfico (previene doble pago sobre una misma factura o recibo de caja).
+* **Campos en `invoices`:** `seller_id` (relación a `third_parties`), `commission_rate` (número), `commission_amount` (número).
+* **Nuevos Endpoints Backend:**
+  * `POST /api/gravy/commissions/preview`: Simulación de liquidación para el asesor en ruta.
+  * `POST /api/gravy/commissions/settle`: Generación inmutable de liquidación.
+  * `POST /api/gravy/commissions/void`: Anulación controlada.
+
+### 1.3. POS Electrónico y DIAN API Asíncrona (`dian.pb.js` y `pos.ts`)
+* **Diferenciación de Tipo Contable:** Si una factura POS (`pos_shift_id`) se emite como electrónica (`is_electronic = true`), su tipo de transacción contable en `transactions` es **`FV`** (Factura de Venta), no `POS`.
+* **Manejo de Descuentos Netos de Línea:** La emisión DIAN ahora respeta el subtotal neto de cada renglón con descuentos promocionales (`hasNetSub`, `effectiveUnitPrice`). La app no debe enviar descuentos duplicados.
+* **Respuestas Asíncronas DIAN:**
+  * La DIAN puede responder con estado `en_validacion` (`pendingValidation: true`, código HTTP `202`, o con `ZipKey` mediante `SendTestSetAsync`).
+  * La app móvil **no debe marcar la factura como fallida** ante un HTTP 202. Debe registrar `status = 'en_validacion'` y permitir consultar el estado en segundo plano (`POST /api/dian/check-status`).
+* **Saneamiento Automático de Teléfonos:** Si el cliente en ruta no tiene un teléfono celular válido (entre 7 y 15 dígitos numéricos), el backend asigna automáticamente el teléfono del emisor como respaldo para evitar rechazos del validador DIAN.
+* **Supresión de Correos:** No se dispara correo automático si el cliente es Consumidor Final (`222222222` / `222222222222`) o posee un correo sintético (`cliente@dian.com`).
+
+### 1.4. Regla Unificada de Descuento Contable (`api.ts`)
+* Al causar asientos de ventas:
+  $$\text{effectiveDiscount} = (\text{headerDiscount} \ge 0.50 \ ? \ \text{headerDiscount} : 0) + (\text{totalLineDiscount} \ge 1.0 \ ? \ \text{totalLineDiscount} : 0)$$
+  La app móvil debe aplicar esta misma fórmula aritmética para evitar descuadres de centavos frente al balance contable.
+
+### 1.5. Gestión Documental, Cartelera Digital y Onboarding de Propietarios PH (`migrate_ph_docs.pb.js` y `public_owner_registration.pb.js`)
+* **Nuevas Colecciones PH:**
+  * `ph_announcements`: Cartelera de comunicados y avisos (`ANUNCIO`, `AVISO`, `SOLICITUD`, `URGENTE`) con segmentación (`ALL`, `TOWER`, `SPECIFIC_UNITS`), adjuntos y vigencia.
+  * `ph_documents`: Biblioteca documental oficial (`ACTA_ASAMBLEA`, `ESTADO_FINANCIERO`, `PRESUPUESTO`, `REGLAMENTO`, `RESULTADO_VOTACION`, `OTRO`).
+  * `ph_notice_reads`: Registro único de acuses de lectura por usuario y unidad (`record_type`, `record_id`, `user_id`, `property_id`, `read_at`) para trazabilidad legal (Ley 675 Art. 47).
+* **Nuevos Campos en `ph_properties`:** `matricula_inmobiliaria` (texto) y `assigned_parking` (parqueadero asignado).
+* **Onboarding Seguro de Propietarios:** Como `users.createRule` está restringida a `superadmin`, la app móvil de propietarios **no** debe intentar crear registros directamente en `/api/collections/users/records`. Debe utilizar el flujo oficial:
+  1. `POST /api/public/owner-registration-check` (valida cédula/NIT activo con unidades asignadas).
+  2. `POST /api/public/owner-register` (crea la cuenta con `role = 'propietario'` y `owner_id` vinculado).
+  3. `POST /api/collections/users/auth-with-password` + `GET /api/public/owner-context` (obtiene propietario y unidades resueltas).
+
+### 1.6. Orquestación Logística Multi-Pedido y Permisos Móviles (`migrate_workflow_fields.pb.js` y `patch_collection_rules.pb.js`)
+* **Trazabilidad Pedidos $\rightarrow$ Despachos $\rightarrow$ Facturas:**
+  * `logistica_deliveries`: Nuevos campos `billing_status` (`PENDIENTE_FACTURAR`, `FACTURADO`, `NO_APLICA`), `delivery_type` (`DIRECTO`, `DESDE_PEDIDO`, `DESDE_IMPORTACION`) y `sales_order_ids` (relación múltiple a pedidos).
+  * `logistica_delivery_lines`: Nuevos campos `sales_order_id` y `sales_order_line_id`.
+  * `sales_orders`: Nuevo campo `delivery_id` y estados `fulfillment_status` ampliados (`SIN_GESTION`, `RESERVADO_IMPORTACION`, `PENDIENTE_ENTREGA`, `PARCIAL_DESPACHO`, `EN_DESPACHO`, `PARCIAL_ENTREGADO`, `ENTREGADO`, `FACTURADO`).
+  * `invoices`: Nuevo campo `delivery_id`.
+  * **Protección server-side:** `sales_workflow_orchestrator.pb.js` impide eliminar despachos en estado `ENTREGADO`, `FACTURADO` o vinculados a una factura `posted`.
+* **Reglas de Acceso Actualizadas para Móvil (`patch_collection_rules.pb.js` y `migrate_users_owner.pb.js`):**
+  * `users.role` incluye explícitamente `'conductor'` y `'administrador'`, además de `'vendedor'`, `'cajero'`, `'auxiliar'` y `'propietario'`.
+  * El rol `'vendedor'` tiene permisos de escritura (`createRule` / `updateRule`) en `third_parties`, `quotations`, `quotation_lines`, `sales_orders`, `sales_order_lines`, `invoices`, `invoice_lines`.
+  * Los roles `'conductor'` y `'vendedor'` tienen permisos de escritura en `logistica_deliveries` y `logistica_delivery_lines` para registrar entregas, firmas y evidencias en ruta.
+
+---
+
+## 2. VISIÓN ESTRATÉGICA Y CASOS DE USO MÓVIL (Product Owner & Business Analyst)
+
+### 2.1. Matriz de Perfiles y Roles Operativos en la App Móvil
+
+| Perfil en App Móvil | Rol PocketBase Requerido (`employee_roles` / `role`) | Casos de Uso Principales | Nivel Offline Requerido |
 | :--- | :--- | :--- | :---: |
-| **Vendedor en Ruta / Preventista** | Visitas geolocalizadas, toma de pedidos en catálogo, consulta de cupo/cartera de clientes, recaudos inmediatos. | `vendor_visits`, `sales_orders`, `sales_order_lines`, `third_parties`, `products`, `inventory_stock`, `payments`. | **Crítico (100% Offline-First)** |
-| **Transportista / Despachador** | Entrega de mercancía con remisión digital, captura de firma táctil del receptor, fotos de evidencia, reporte de novedades/devoluciones. | `logistica_deliveries`, `logistica_delivery_lines`, `logistica_vehicles`, `invoices`, `merchandise_returns`. | **Crítico (Offline-First)** |
-| **Cobrador de Cartera / Tesorería** | Gestión de agenda de cobros, recaudos en efectivo/transferencia, generación de recibo de caja digital y notificación inmediata por WhatsApp. | `agenda_vencimientos`, `payments`, `third_parties`, `bank_accounts`, `invoices`. | **Alto** |
-| **Cajero POS Móvil** | Venta directa de mostrador en ferias comerciales, pop-up stores o bodegas sin cables. Apertura y cierre de turnos POS, impresión térmica Bluetooth. | `pos_registers`, `pos_shifts`, `invoices`, `invoice_lines`, `payments`, `products`. | **Medio / Alta disponibilidad** |
-| **Gerente / Auditor Financiero** | Tablero de mando ejecutivo con KPIs financieros en vivo, aprobación de cotizaciones especiales o descuentos fuera de límite, consulta de saldos bancarios. | `/api/gravy/dashboard-summary`, `/api/gravy/report-*`, `invoices`, `bank_accounts`, `audit_log`. | **Bajo (Requiere conexión en línea)** |
-| **Copropietario PH (Vertical)** | Consulta de estado de cuenta de administración, descarga de recibos PDF, reserva de zonas comunes (salón social, BBQ), radicación de PQRS. | `ph_invoices`, `ph_reservations`, `ph_pqrs`, `ph_properties`, `ph_common_areas`. | **Bajo (Modo en línea)** |
-| **Especialista Spa / Estética** | Consulta de turnos de atención asignados, registro de insumos consumidos por sesión, visualización de comisiones acumuladas. | `appointments`, `spa_clients`, `commission_rules`, `products`. | **Medio** |
+| **Vendedor / Asesor en Ruta** | `employee_roles ~ 'VENDEDOR'` / `role: 'vendedor'` | Visitas geolocalizadas, toma de pedidos, cotizaciones, consulta de cartera, recaudo CxC, consulta de comisiones ganadas. | **100% Offline-First (Crítico)** |
+| **Conductor / Despachador** | `employee_roles ~ 'CONDUCTOR'` / `role: 'auxiliar'` | Hoja de ruta de entregas, captura de firma táctil del cliente, fotos de remisión, devoluciones de mercancía en campo. | **100% Offline-First (Crítico)** |
+| **Cajero POS Móvil** | `employee_roles ~ 'CAJERO'` / `role: 'cajero'` | Apertura y cierre de turnos POS, venta directa, emisión de tiquete térmico Bluetooth ESC/POS, timbrado DIAN. | **Alta Disponibilidad / Híbrido** |
+| **Estilista / Especialista Spa** | `employee_roles ~ 'ESTILISTA'` / `role: 'auxiliar'` | Agenda de citas de estética/veterinaria, check-in de servicio, consumo de insumos, comisiones por servicio. | **Medio** |
+| **Empleado (Cualquier área)** | `type = 'EMPLEADO'` | Marcación de asistencia biométrica/GPS (ingreso, almuerzo, salida), consulta de desprendibles de nómina. | **Híbrido (Cache local + GPS)** |
+| **Copropietario PH** | `type = 'PROPIETARIO'` / `role: 'propietario'` | Estado de cuenta de administración, votación en tiempo real en asambleas virtuales, reserva de zonas comunes, PQRS. | **En línea (Requiere internet)** |
+| **Gerente / Auditor** | `role: 'admin'` / `'contador'` / `'superadmin'` | Dashboard financiero con KPIs en vivo, aprobación de cotizaciones con descuento especial, flujos de caja. | **En línea** |
 
 ---
 
-### 1.2. Matriz de Alcance: MVP Fase 1 vs. Fases Posteriores
+### 2.2. Flujos Transaccionales Detallados
 
+#### Flujo A: Preventa y Pedidos en Ruta con Control de Comisiones
 ```mermaid
-flowchart LR
-    A["Lanzamiento Inicial: MVP Fase 1"] --> B["Fase 2: Operaciones y Logística"]
-    B --> C["Fase 3: Ecosistema Integral"]
+sequenceDiagram
+    autonumber
+    actor V as Vendedor Móvil
+    participant APP as App Móvil (SQLite)
+    participant Q as sync_queue
+    participant API as PocketBase Server
+    participant ORCH as sales_workflow_orchestrator.pb.js
 
-    subgraph "MVP Fase 1 (Semanas 1-6)"
-        A1["Autenticación JWT Dual (LAN/WAN)"]
-        A2["Sincronización Catálogo & Clientes Offline"]
-        A3["Ruta de Visitas con GPS & Check-In"]
-        A4["Toma de Pedidos (Preventa)"]
-        A5["Recaudos de Cartera (Cobros CxC)"]
-        A6["Cola de Subida Outbox (Sync Queue)"]
-    end
-
-    subgraph "Fase 2 (Semanas 7-12)"
-        B1["Despachos y Firma Digital Táctil"]
-        B2["POS Móvil & Impresión Térmica Bluetooth (ESC/POS)"]
-        B3["Consultas de Cartera PH para Copropietarios"]
-        B4["Agendamiento de Citas Spa & Clientes"]
-    end
-
-    subgraph "Fase 3 (Semanas 13+)"
-        C1["Dashboard Gerencial con Gráficos en Vivo"]
-        C2["Aprobaciones de Crédito y Descuentos"]
-        C3["Recepción de Facturas Proveedor (Eventos RADIAN)"]
-        C4["Portal de Residentes y PQRS PH Completo"]
-    end
+    V->>APP: Iniciar visita al cliente (GPS Check-in en vendor_visits)
+    V->>APP: Seleccionar productos del catálogo local
+    APP->>APP: Calcular subtotal, IVA, descuento neto y comisión estimada
+    V->>APP: Confirmar pedido comercial
+    APP->>APP: Guardar en local sales_orders y sales_order_lines
+    APP->>Q: Encolar operación de sincronización (Outbox)
+    
+    Note over APP,API: Conexión a Internet Restablecida
+    Q->>API: POST /api/collections/sales_orders/records
+    API->>ORCH: Disparar hook de orquestación
+    ORCH->>API: Validar disponibilidad de inventario
+    API-->>APP: Pedido confirmado con ID oficial de servidor
 ```
 
----
+#### Flujo B: Marcación de Asistencia con Geocerca y Foto
+1. El empleado abre la app e interactúa con el módulo de Asistencia (`attendance_logs`).
+2. La app captura coordenadas GPS en alta precisión y solicita una selfie instantánea.
+3. Se valida si el punto está dentro del radio permitido de la sucursal (`branches`).
+4. Se registra el evento: `punch_type`: `ENTRY` | `LUNCH_OUT` | `LUNCH_IN` | `EXIT`.
+5. Si no hay señal celular, se encola en `sync_queue` con la foto comprimida en Base64 o archivo local.
 
-### 1.3. Mapeo de Flujos Transaccionales de Negocio (Business Logic)
-
-#### Flujo 1: Ciclo Comercial B2B (Preventa -> Pedido -> Remisión -> Facturación DIAN)
-1. El vendedor inicia su jornada activando el servicio de ubicación en segundo plano (`seller_live_locations`).
-2. Al llegar a las instalaciones del cliente, ejecuta `POST /api/collections/vendor_visits/records` con coordenadas geográficas del check-in (`geo_lat`, `geo_lng`).
-3. La app valida localmente el cupo de crédito del cliente (`third_parties.credit_limit`) frente a la cartera vencida en `agenda_vencimientos`:
-   $$\text{Cupo Disponible} = \text{credit\_limit} - \sum \text{saldo\_pendiente}$$
-4. El vendedor arma el carrito de compras verificando el stock local (`inventory_stock` por bodega asignada al usuario).
-5. Se aplica la lista de precios asignada al cliente (`listas_precios`) con cálculo automático de IVA y descuentos.
-6. Se guarda el pedido en `sales_orders` (cabecera) y `sales_order_lines` (detalle).
-7. Al recuperar conectividad, la cola de sincronización despacha el pedido.
-8. En el servidor, el hook de PocketBase `sales_workflow_orchestrator.pb.js` evalúa la orden:
-   - Si se autoriza despacho, genera la remisión en `logistica_deliveries`.
-   - Si se asienta como factura (`invoices` con `status = 'posted'`), automáticamente:
-     * Disminuye las existencias en `inventory_stock` mediante `inventory_movements` (tipo SALIDA).
-     * Si es a crédito (`payment_form = 'credito'`), genera la cuenta por cobrar en `agenda_vencimientos`.
-     * Despacha la solicitud de validación a la DIAN vía API Matías para emisión de CUFE.
-
-#### Flujo 2: Cobranza y Recaudo en Ruta (CxC -> Caja/Bancos)
-1. El cobrador consulta las facturas pendientes de cobro filtradas por tercero (`agenda_vencimientos` con `status = 'PENDIENTE'`).
-2. Recibe el pago (Efectivo, Transferencia, Cheque).
-3. La app genera un registro en `payments`:
-   - `invoice_id`: ID de la factura impactada.
-   - `amount`: Valor recaudado.
-   - `payment_method`: 'EFECTIVO' | 'TRANSFERENCIA' | 'CHEQUE'.
-   - `bank_account_id`: Cuenta de caja del vendedor o banco recaudador.
-4. Si la app está offline, guarda en `sync_queue`.
-5. Al sincronizar con el backend, el sistema descuenta el saldo de `agenda_vencimientos`. Si el saldo llega a 0, actualiza `status = 'PAGADO'` y dispara el comprobante contable de ingreso en `transactions` y `tx_lines`.
+#### Flujo C: Votación Ponderada en Asamblea PH (Ley 675)
+1. El copropietario ingresa a la asamblea activa (`ph_assemblies`).
+2. Se registra su asistencia en `ph_assembly_attendees` para el cómputo automático del quórum.
+3. El administrador abre una votación (`ph_polls`).
+4. La app móvil muestra las opciones y emite el voto en `ph_votes`, asignando automáticamente el peso del coeficiente de la unidad (`coef_weight`).
+5. Se genera un `vote_hash` SHA-256 inmutable para garantizar la transparencia del sufragio.
 
 ---
 
-## 2. MARCO NORMATIVO Y CONTABLE COLOMBIANO OBLIGATORIO (Equipo Contable y Fiscal)
+## 3. MARCO NORMATIVO Y CONTABLE COLOMBIANO OBLIGATORIO (Equipo Contable y Fiscal)
 
-> [!IMPORTANT]
-> Todo desarrollador móvil debe tener presente que **GRAVY no es un simple gestor de notas o inventario; es un ERP financiero oficial para la República de Colombia**. Cada transacción que se capture en la app móvil debe respetar las normas de la DIAN, las Normas Internacionales de Información Financiera (NIIF para Pymes) y el Código de Comercio.
+### 3.1. Algoritmo del Dígito de Verificación DIAN (Módulo 11)
+El motor de validación en la app móvil debe impedir el registro de documentos de identidad con DV incorrecto.
 
-### 2.1. Algoritmo del Dígito de Verificación DIAN (Módulo 11)
-Para validar que un NIT ingresado en campo por el vendedor sea matemáticamente legítimo antes de crear un tercero, se aplica el algoritmo del Módulo 11 con los 15 números primos oficiales:
-$$\text{Pesos Primos DIAN} = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71]$$
+```dart
+// Implementación oficial en Dart (Flutter)
+int calcularDigitoVerificacion(String nit) {
+  final cleanNit = nit.replaceAll(RegExp(r'\D'), '');
+  if (cleanNit.isEmpty) return 0;
 
-```typescript
-// Implementación oficial del algoritmo DIAN en TypeScript / Dart
-export function calcularDigitoVerificacion(nit: string): number {
-  const nitLimpio = nit.replace(/\D/g, '');
-  if (!nitLimpio) return 0;
-  
   const pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
-  let suma = 0;
-  const longitud = nitLimpio.length;
+  int suma = 0;
+  final length = cleanNit.length;
 
-  for (let i = 0; i < longitud; i++) {
-    const digito = parseInt(nitLimpio.charAt(longitud - 1 - i), 10);
+  for (int i = 0; i < length; i++) {
+    final digito = int.parse(cleanNit[length - 1 - i]);
     suma += digito * pesos[i];
   }
 
-  const residuo = suma % 11;
-  if (residuo === 0 || residuo === 1) {
-    return residuo;
-  }
+  final residuo = suma % 11;
+  if (residuo == 0 || residuo == 1) return residuo;
   return 11 - residuo;
 }
 ```
 
 ---
 
-### 2.2. Estructura del Plan Único de Cuentas (PUC) y Partida Doble
-En GRAVY, el catálogo de cuentas contables reside en la colección `accounts`.
-- **Estructura Jerárquica:**
-  - `1`: Activo (Naturaleza Débito)
-  - `2`: Pasivo (Naturaleza Crédito)
-  - `3`: Patrimonio (Naturaleza Crédito)
-  - `4`: Ingresos (Naturaleza Crédito)
-  - `5`: Gastos (Naturaleza Débito)
-  - `6`: Costos de Ventas (Naturaleza Débito)
-  - `7`: Costos de Producción (Naturaleza Débito)
+### 3.2. Catálogo PUC y Regla de Partida Doble
+* **Cuentas Troncales en `accounts`:**
+  * `1105`: Caja General y Menor.
+  * `1110`: Bancos y Cuentas de Ahorros.
+  * `1305`: Clientes Nacionales (Cartera CxC).
+  * `1355`: Anticipos de Impuestos (ReteFuente 135515, ReteIVA 135517, ReteICA 135518).
+  * `1435`: Mercancías no fabricadas por la empresa (Inventarios).
+  * `2205`: Proveedores Nacionales (Cuentas por Pagar CxP).
+  * `2365`: Retención en la Fuente por Pagar.
+  * `2408`: Impuesto sobre las Ventas por Pagar (IVA).
+  * `4135`: Comercio al por mayor y al por menor (Ingresos Operacionales).
+  * `5105` / `5205`: Gastos de Personal y Comisiones.
+  * `6135`: Costo de Ventas.
 
-- **Principio Inviolable de Partida Doble:**  
-  Cualquier transacción registrada en `transactions` con sus renglones en `tx_lines` debe cumplir con:
-  $$\sum \text{debit} - \sum \text{credit} = 0.00$$
-  La tolerancia de descuadre es **cero absoluto**. Los valores monetarios deben redondearse estrictamente a 2 decimales para evitar desfasajes por precisión en punto flotante.
-
----
-
-### 2.3. Esquema de Impuestos y Retenciones en Colombia
-
-| Concepto Fiscal | Tarifa Estándar | Base Mínima UVT (Vigente) | Naturaleza Contable en Ventas | Cuenta PUC Sugerida |
-| :--- | :---: | :---: | :--- | :---: |
-| **IVA General** | 19.0% | $0 (Desde el primer peso) | Crédito (Pasivo por pagar a DIAN) | `240801` |
-| **IVA Diferencial** | 5.0% | $0 (Bienes canasta básica art. 468-1 ET) | Crédito | `240802` |
-| **Impoconsumo (INC)** | 8.0% | $0 (Restaurantes, bares y servicios) | Crédito (No genera IVA descontable) | `240805` / `2495` |
-| **ReteFuente (Compras)** | 2.5% / 3.5% | 27 UVT (Declarante 2.5%, No declarante 3.5%) | Débito (Anticipo de impuesto / Activo) | `135515` |
-| **ReteFuente (Servicios)** | 4.0% / 6.0% | 4 UVT | Débito (Anticipo) | `135515` |
-| **ReteIVA** | 15% del IVA | Aplicable sobre el valor del IVA facturado | Débito (Anticipo) | `135517` |
-| **ReteICA** | 2‰ a 11.04‰ | Según Acuerdo Municipal y Código CIIU | Débito (Anticipo municipal) | `135518` |
-
-**Fórmulas Matemáticas de Liquidación:**
-$$\text{Base Gravable} = \sum (\text{Cantidad} \times \text{Precio Unitario}) - \text{Descuentos}$$
-$$\text{Valor IVA} = \text{Base Gravable} \times \frac{\text{Tarifa IVA}}{100}$$
-$$\text{Valor ReteFuente} = \text{Base Gravable} \times \frac{\text{Tarifa ReteFuente}}{100} \quad (\text{si Base} \ge \text{Base Mínima UVT})$$
-$$\text{Valor ReteIVA} = \text{Valor IVA} \times 0.15$$
-$$\text{Total a Pagar} = \text{Base Gravable} + \text{IVA} + \text{INC} - \text{ReteFuente} - \text{ReteIVA} - \text{ReteICA}$$
+* **Ecuación Contable Inviolable:**
+  $$\sum \text{tx\_lines.debit} = \sum \text{tx\_lines.credit}$$
 
 ---
 
-### 2.4. Facturación Electrónica DIAN y Algoritmo CUFE
-El backend de GRAVY interactúa con la DIAN a través del microservicio Matías API (`pb_hooks/dian.pb.js` y `hub/orchestrator.js`).
-El **CUFE** (Código Único de Facturación Electrónica) es un hash SHA-384 calculado sobre una cadena de texto estricta según el Anexo Técnico 1.9 de la DIAN:
-
-$$\text{CUFE} = \text{SHA-384}(\text{NumFac} + \text{FecFac} + \text{HorFac} + \text{ValFac} + \text{CodImp1} + \text{ValImp1} + \dots + \text{NitOFE} + \text{NumAdq} + \text{ClaveTecnica} + \text{TipoAmbiente})$$
-
-- **Código QR Obligatorio:** Debe incluir la URL oficial de consulta DIAN conteniendo el CUFE, NIT del emisor, NIT del adquiriente, fecha y valor total.
-- **Validación Previa:** Las facturas emitidas en la app móvil se almacenan con estado `pending` o `posted`. El proceso de firmado electrónico, generación del XML UBL 2.1 y timbrado CUFE se delega al backend al sincronizar mediante el endpoint:
-  `POST /api/dian/emit` con `{ "invoice_id": "<id_factura>" }`.
+### 3.3. Documento Soporte Electrónico (No Obligados a Facturar) y CUDS
+Cuando la empresa realiza compras o pagos por servicios a personas naturales del régimen simplificado o no obligados a facturar, se genera un registro en `support_documents` y `support_document_lines`.
+* Generación del **CUDS** (Código Único de Documento Soporte).
+* Transmisión al endpoint DIAN correspondiente mediante Matías API.
+* Retención en la fuente aplicable obligatoria (practicada por el adquirente).
 
 ---
 
-### 2.5. Título Valor y Eventos Electrónicos RADIAN
-Para facturas de venta a crédito que actúen como título valor, la app móvil permite consultar o reportar eventos comerciales de recepción de mercancía:
-- **Evento 030:** Acuse de recibo de la Factura Electrónica de Venta.
-- **Evento 031:** Recibo del bien o de la prestación del servicio (firmado por el bodeguero en la app móvil).
-- **Evento 032:** Aceptación expresa.
-- **Evento 033:** Aceptación tácita (transcurridas 72 horas hábiles desde el evento 031).
-- **Evento 034:** Reclamo de la factura (novedad o rechazo de mercancía).
+## 4. ARQUITECTURA DE SOFTWARE, CONECTIVIDAD Y OFFLINE-FIRST (Arquitecto Senior)
 
----
+### 4.1. Conmutación Inteligente LAN vs. WAN (Cloudflare Tunnel) y Arquitectura Multi-Empresa
 
-### 2.6. Nómina Electrónica: Devengados, Deducciones y CUNE
-La colección `payroll_documents` y el endpoint `/api/dian/nomina/emit` manejan la nómina electrónica en Colombia:
-- **Seguridad Social del Empleado (Deducciones obligatorias):**
-  - Salud: 4% sobre el IBC (Ingreso Base de Cotización).
-  - Pensión: 4% sobre el IBC.
-  - Fondo de Solidaridad Pensional (FSP): 1% adicional si el salario $\ge 4 \text{ SMMLV}$.
-- **Auxilio de Transporte:** Obligatorio para trabajadores con salario hasta $2 \text{ SMMLV}$ (No constituye salario para liquidación de aportes parafiscales pero sí para prestaciones sociales).
-- **Aportes Patronales y Provisiones:**
-  - Cesantías: 8.33%
-  - Intereses sobre Cesantías: 1.0% mensual (12% anual)
-  - Prima de Servicios: 8.33%
-  - Vacaciones: 4.17%
-
----
-
-### 2.7. Ley 675 de 2001 (Propiedad Horizontal)
-Para la vertical de copropiedades y conjuntos residenciales (`ph_properties`, `ph_invoices`):
-1. **Coeficiente de Copropiedad:** Cada apartamento, local o parqueadero tiene un coeficiente porcentual a 4 o 6 decimales. La suma total de coeficientes de todas las unidades debe ser exactamente **100.0000%**.
-2. **Fondo de Imprevistos:** Mínimo el 1% del presupuesto total de gastos anuales de la copropiedad (inembargable).
-3. **Cálculo de Intereses de Mora:**  
-   Según el artículo 30 de la Ley 675, los propietarios en mora pagarán intereses a la **tasa de usura** máxima certificada por la Superintendencia Financiera de Colombia (calculada 1.5 veces el interés bancario corriente).
-4. **Orden de Imputación de Pagos (Código Civil):**  
-   Cuando un propietario abona a una deuda acumulada, el recaudo se distribuye en estricto orden:
-   $$\text{1. Costas y Gastos de Cobranza} \longrightarrow \text{2. Intereses Moratorios} \longrightarrow \text{3. Cuotas de Administración más antiguas (Capital)}$$
-
----
-
-## 3. ARQUITECTURA DE SOFTWARE, CONECTIVIDAD Y OFFLINE-FIRST (Arquitecto Senior)
-
-### 3.1. Topología Híbrida de Conexión
-
-```mermaid
-graph TD
-    subgraph "Dispositivos Móviles (Campo / Bodega)"
-        M1["App Móvil Vendedor (Android/iOS)"]
-        M2["App Móvil Despachador"]
-        M3["Terminal POS Móvil"]
-    end
-
-    subgraph "Canales de Red"
-        LAN["Red Local Wi-Fi (Bodega / Almacén)<br>http://192.168.1.150:8090"]
-        WAN["Internet 4G/5G (Calle / Carretera)<br>https://app.gravy-ms.com"]
-    end
-
-    subgraph "Seguridad Perimetral"
-        CFT["Cloudflare Zero Trust Tunnel<br>(Cifrado TLS 1.3 / Sin puertos abiertos)"]
-    end
-
-    subgraph "Servidor Central GRAVY"
-        PB["PocketBase Core Engine (Go + SQLite WAL)<br>Puerto 8090"]
-        HUB["Hub Orchestrator (Node.js/Express)<br>Puerto 3001"]
-        DB[(Base de Datos SQLite<br>102 Colecciones)]
-        FS["Almacenamiento de Archivos<br>(Firmas, Fotos, PDFs, XML)"]
-    end
-
-    M1 -->|Wi-Fi Local| LAN
-    M2 -->|Datos Móviles| WAN
-    M3 -->|Wi-Fi Local| LAN
-
-    LAN --> PB
-    WAN --> CFT --> PB
-    PB <--> HUB
-    PB <--> DB
-    PB <--> FS
+```text
+               ┌────────────────────────────────────────────────────────┐
+               │               App Móvil (Flutter / Native)              │
+               │   NetworkManager: Ping liviano a /api/health (800ms)   │
+               └───────────────────────────┬────────────────────────────┘
+                                           │
+                    ┌──────────────────────┴──────────────────────┐
+            [LAN Accesible?]                              [Sin LAN / Calle]
+                    │                                             │
+                    ▼                                             ▼
+       ┌────────────────────────┐                    ┌────────────────────────┐
+       │   Wi-Fi Local Bodega   │                    │    Internet Móvil 4G   │
+       │ http://192.168.1.X:809X│                    │ https://app.gravy-ms.com│
+       └────────────┬───────────┘                    └────────────┬───────────┘
+                    │                                             │
+                    │                                             ▼
+                    │                                ┌────────────────────────┐
+                    │                                │ Cloudflare Zero Trust  │
+                    │                                │ (Túnel Seguro TLS 1.3) │
+                    │                                └────────────┬───────────┘
+                    │                                             │
+                    └──────────────────────┬──────────────────────┘
+                                           │
+                                           ▼
+                       ┌───────────────────────────────────────┐
+                       │  HUB (8089) / Tenant PocketBase (809X) │
+                       │       Puerto Principal: 8090 / 8091+   │
+                       └───────────────────────────────────────┘
 ```
 
-**Regla de Selección Dinámica de URL en la App Móvil:**
-La app debe implementar una clase singleton `NetworkManager` que detecta la accesibilidad de la LAN mediante un ping liviano a `GET /api/health` con timeout de 800ms. Si responde, conmuta a URL LAN para latencia ultra baja (<5ms); si no, redirige transparentemente al dominio Cloudflare Tunnel HTTPS.
+#### Protocolo de Conexión y Autenticación Multi-Empresa
+1. **Conexión Directa al Tenant (Recomendada para App de Propietarios PH o Mono-Empresa):**
+   * Apuntar el SDK de PocketBase a la URL base de la empresa (ej. `http://<IP_SERVIDOR>:8091` o su dominio HTTPS).
+   * Autenticar con `POST /api/collections/users/auth-with-password` (`identity`, `password`).
+   * Enviar siempre el encabezado `Authorization: Bearer <token>` en cada petición autenticada.
+2. **Conexión Vía SSO del HUB (Multi-Empresa para Vendedores / Gerentes):**
+   * Autenticar primero contra el servidor HUB (puerto `8089`) para obtener el `hub_token`.
+   * Intercambiar el token en la instancia PocketBase de la empresa destino mediante `POST /api/tenant/auth-via-hub` enviando `{ "hub_token": "...", "company_port": "8091" }`.
+   * El tenant valida el acceso contra `127.0.0.1:8089/api/hub/verify-access`, crea/sincroniza el usuario local y devuelve `{ "token": "<tenant_jwt>", "record": { ... }, "session_id": "..." }`.
+3. **Control de Sesión Única y Heartbeat (`session_heartbeat.pb.js`):**
+   * Cada inicio de sesión vía HUB rota el `tokenKey` del usuario e invalida JWTs anteriores (`active_session_id`).
+   * Si la app móvil recibe HTTP `401` inesperado o un cambio de `active_session_id`, debe cerrar la sesión local y solicitar reingreso.
+   * Mantener la sesión activa reportando periódicamente `POST /api/session/heartbeat`.
+4. **Visibilidad por Sucursal (`allowed_branches`):**
+   * Las colecciones `transactions`, `tx_lines`, `invoices`, `purchase_invoices`, `inventory_movements`, `payroll_periods`, `pos_registers`, `pos_shifts` y `sales_orders` aplican filtrado automático por sede en PocketBase (`@request.auth.allowed_branches.id ?= branch_id`). Si el usuario móvil tiene sedes asignadas, solo recibirá los registros de sus sedes autorizadas o registros transversales (`branch_id = ''`).
 
 ---
 
-### 3.2. Ciclo de Vida de Autenticación JWT y Almacenamiento Seguro
-1. **Inicio de Sesión:**
-   `POST /api/collections/users/auth-with-password`
-   - Payload: `{ "identity": "vendedor@empresa.com", "password": "..." }`
-   - Retorno: `{ "token": "...", "record": { "id": "...", "role": ["vendedor"], ... } }`
-2. **Almacenamiento en el Dispositivo:**
-   - **Flutter:** Utilizar `flutter_secure_storage` (cifrado con Keystore en Android y Keychain en iOS).
-   - **React Native:** Utilizar `expo-secure-store` o `react-native-keychain`.
-   - ⚠️ **PROHIBICIÓN ESTRICTA:** No almacenar tokens JWT en `AsyncStorage`, `SharedPreferences` plano ni `localStorage`.
-3. **Renovación Transparente (Silent Refresh):**
-   Al iniciar la app o cada 24 horas con conectividad:
-   `POST /api/collections/users/auth-refresh` con header `Authorization: Bearer <token>`.
-4. **Header Obligatorio:** En toda petición subsecuente:
-   `Authorization: Bearer <token>`
+### 4.2. Estructura de la Base de Datos Local SQLite (Móvil)
 
----
-
-### 3.3. Arquitectura Offline-First con Outbox Pattern
-
-Para garantizar que un preventista en una bodega subterránea o en zona rural colombiana pueda operar al 100% sin señal celular, la arquitectura móvil se fundamenta en el patrón **Outbox / Sync Queue**.
-
-#### Estructura de la Base de Datos Local en el Dispositivo Móvil (SQLite):
 ```sql
--- Tabla de Cola de Mutaciones Locales (Outbox Pattern)
+-- Cola transaccional de subida (Outbox Pattern)
 CREATE TABLE sync_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    queue_uuid TEXT UNIQUE NOT NULL,       -- UUID v4 generado en el móvil
-    collection_name TEXT NOT NULL,          -- ej: 'sales_orders', 'vendor_visits'
-    operation TEXT NOT NULL,                -- 'CREATE', 'UPDATE', 'DELETE'
-    temp_id TEXT NOT NULL,                  -- ID temporal de 15 caracteres
-    payload_json TEXT NOT NULL,             -- Payload serializado
-    dependencies_json TEXT,                 -- IDs temporales de los que depende
-    created_at TEXT NOT NULL,               -- ISO 8601 UTC
-    status TEXT DEFAULT 'PENDING',          -- 'PENDING', 'PROCESSING', 'FAILED', 'COMPLETED'
+    queue_uuid TEXT UNIQUE NOT NULL,
+    collection_name TEXT NOT NULL,
+    operation TEXT NOT NULL,            -- 'CREATE', 'UPDATE', 'DELETE'
+    temp_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    status TEXT DEFAULT 'PENDING',        -- 'PENDING', 'SYNCING', 'FAILED', 'COMPLETED'
     retry_count INTEGER DEFAULT 0,
     last_error TEXT
 );
 
--- Tabla de Mapeo de Identificadores (Temporal -> Definitivo)
+-- Mapeo de IDs temporales generados offline a IDs de PocketBase
 CREATE TABLE id_mapping (
     temp_id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL,
     collection_name TEXT NOT NULL,
-    mapped_at TEXT NOT NULL
+    created_at TEXT NOT NULL
 );
 
--- Metadatos de Sincronización Delta
-CREATE TABLE sync_metadata (
+-- Estado de sincronización delta
+CREATE TABLE sync_delta_tracker (
     collection_name TEXT PRIMARY KEY,
-    last_pulled_timestamp TEXT NOT NULL,
-    total_records INTEGER DEFAULT 0
+    last_sync_timestamp TEXT NOT NULL
 );
 ```
 
 ---
 
-### 3.4. Protocolo de Sincronización en Dos Fases
+## 5. CATÁLOGO TÉCNICO DE APIS, ENDPOINTS Y HOOKS (Desarrollador Full Stack)
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor V as Vendedor Móvil
-    participant APP as App Móvil (SQLite Local)
-    participant Q as Cola sync_queue
-    participant API as PocketBase Server
-
-    Note over V,APP: MODO SIN CONEXIÓN (OFFLINE)
-    V->>APP: Registrar nuevo pedido comercial
-    APP->>APP: Insertar pedido en 'local_sales_orders' (temp_id = 'tmp_abc12345678')
-    APP->>Q: Encolar operación CREATE con payload JSON
-    APP-->>V: Pedido confirmado localmente (Recibo generado)
-
-    Note over APP,API: RECUPERACIÓN DE SEÑAL DE INTERNET
-    APP->>API: 1. PUSH (Fase Subida): Enviar registros pendientes en sync_queue
-    API-->>APP: Servidor confirma inserción y retorna server_id = 'ord_srv99887766'
-    APP->>APP: Guardar en id_mapping ('tmp_abc12345678' -> 'ord_srv99887766')
-    APP->>APP: Actualizar claves foráneas de líneas dependientes
-    APP->>Q: Marcar registro como 'COMPLETED'
-
-    APP->>API: 2. PULL (Fase Bajada): Consultar deltas (updated > last_pulled_timestamp)
-    API-->>APP: Retorna lista de registros nuevos o modificados por otros usuarios
-    APP->>APP: Upsert masivo en SQLite local y actualizar last_pulled_timestamp
-```
-
----
-
-### 3.5. Resolución Determinista de Conflictos
-
-1. **Estrategia LWW (Last-Write-Wins con Timestamp del Servidor):**  
-   Si dos usuarios modifican el mismo registro (por ejemplo, el cupo de crédito de un cliente), la última marca temporal validada por el reloj del servidor SQLite prevalece.
-2. **Inventario y Existencias:**  
-   El stock **NUNCA se sobreescribe con valor absoluto** desde el móvil. La app registra únicamente movimientos relativos:
-   `qty_change = -5` (Salida). El servidor ejecuta la operación atómica:
-   ```sql
-   UPDATE inventory_stock SET stock = stock - 5 WHERE id = '...';
-   ```
-   Esto previene condiciones de carrera cuando múltiples vendedores toman pedidos simultáneamente.
-
----
-
-### 3.6. Streaming Reactivo vía Server-Sent Events (SSE)
-Para dispositivos conectados, PocketBase provee un bus en tiempo real sin requerir polling periódico:
-```javascript
-// Conexión reactiva en la app móvil
-pb.collection('sales_orders').subscribe('*', function (e) {
-    console.log("Acción en tiempo real:", e.action); // 'create', 'update', 'delete'
-    console.log("Registro actualizado:", e.record);
-    // Actualizar base de datos local y emitir evento a la UI reactiva (Bloc / Provider)
-});
-```
-
----
-
-## 4. CATÁLOGO TÉCNICO DE APIS, ENDPOINTS Y HOOKS (Desarrollador Full Stack)
-
-### 4.1. Endpoints REST Universales PocketBase
-
-| Acción | Método HTTP | Ruta de Endpoint | Parámetros Clave |
-| :--- | :---: | :--- | :--- |
-| **Listar con Filtro** | `GET` | `/api/collections/{collection}/records` | `page`, `perPage`, `filter`, `sort`, `expand` |
-| **Obtener Registro** | `GET` | `/api/collections/{collection}/records/{id}` | `expand` (relaciones anidadas) |
-| **Crear Registro** | `POST` | `/api/collections/{collection}/records` | Headers: `Content-Type: application/json` |
-| **Actualizar Parcial** | `PATCH` | `/api/collections/{collection}/records/{id}` | Campos modificados |
-| **Eliminar Registro** | `DELETE` | `/api/collections/{collection}/records/{id}` | - |
-| **Transacción en Lote** | `POST` | `/api/batch` | Array de sub-peticiones atómicas |
-
----
-
-### 4.2. Endpoints Especializados del Ecosistema GRAVY (`pb_hooks/` y `hub/`)
-
-A continuación se documentan los endpoints server-side desarrollados exclusivamente para la lógica contable y de orquestación de GRAVY:
-
-#### A) KPIs Gerenciales Consolidados
-- **Ruta:** `GET /api/gravy/dashboard-summary`
-- **Headers:** `Authorization: Bearer <token>`
-- **Query Params:** `branch_id` (opcional), `cost_center_id` (opcional)
-- **Respuesta JSON:**
-  ```json
-  {
-    "core": {
-      "total_customers": 412,
-      "total_products": 1250,
-      "pending_orders": 8,
-      "low_stock_alerts": 14
-    },
-    "contabilidad": {
-      "activos_total": 450230000.50,
-      "pasivos_total": 120450000.00,
-      "patrimonio_total": 329780000.50,
-      "ingresos_mes": 89400000.00,
-      "gastos_mes": 34100000.00,
-      "utilidad_neta": 55300000.00
+### 5.1. Endpoints de Comisiones (`commissions_engine.pb.js`)
+* **`POST /api/gravy/commissions/preview`**
+  * Simula la liquidación de comisiones para un asesor comercial en un rango de fechas.
+  * Payload:
+    ```json
+    {
+      "seller_id": "usr_vendedor123",
+      "period_from": "2026-11-01",
+      "period_to": "2026-11-30"
     }
-  }
-  ```
-
-#### B) Agenda y Flujo de Caja en Tiempo Real
-- **Ruta:** `GET /api/gravy/agenda/real-cashflow`
-- **Headers:** `Authorization: Bearer <token>`
-- **Descripción:** Consolida vencimientos de cuentas por cobrar (CxC) y cuentas por pagar (CxP) por rango de fechas para estimación de liquidez.
-
-#### C) Reportes Contables y de Cartera Optimizados
-- `GET /api/gravy/report-balances`: Balance de prueba a 6 y 8 dígitos.
-- `GET /api/gravy/report-portfolio-aging`: Cartera por edades (0-30, 31-60, 61-90, >90 días).
-- `GET /api/gravy/report-sales-by-seller`: Consolidado de ventas por asesor comercial.
-- `GET /api/gravy/report-ph-cartera`: Cartera de cuotas de administración por unidad residencial.
-
-#### D) Facturación Electrónica y DIAN
-- `POST /api/dian/emit`: Timbrado y transmisión de factura a DIAN vía Matías API.
-  - Body: `{ "invoice_id": "fac_1234567890abc" }`
-- `POST /api/dian/check-status`: Consulta el estado de procesamiento del documento en la DIAN.
-- `POST /api/dian/nomina/emit`: Emisión de nómina electrónica a la DIAN.
-
-#### E) Facturación Masiva de Propiedad Horizontal (PH)
-- `POST /api/ph/generate-period`: Genera automáticamente las cuotas de administración del mes según los coeficientes de cada unidad residencial.
-- `POST /api/ph/send-bulk-emails`: Envío masivo de estados de cuenta en PDF por correo electrónico.
-
-#### F) Integración de WhatsApp y Notificaciones
-- `GET /api/whatsapp/status`: Verifica si la sesión de WhatsApp Web está autenticada.
-- `POST /api/whatsapp/send-pdf`: Envío de facturas, pedidos o recibos de caja en PDF directamente al chat del cliente.
+    ```
+  * Respuesta:
+    ```json
+    {
+      "success": true,
+      "seller": { "id": "usr_vendedor123", "name": "Carlos Vendedor" },
+      "scheme": { "id": "sch_recaudo01", "name": "Esquema por Recaudo" },
+      "gross_commission": 850000.00,
+      "retefuente_amount": 85000.00,
+      "net_payable": 765000.00,
+      "items_count": 14,
+      "items": [...]
+    }
+    ```
+* **`POST /api/gravy/commissions/settle`**
+  * Asienta oficialmente el corte de comisiones, inserta registros en `commission_settlements` y genera los hashes anti-duplicación en `commission_settlement_items`.
+* **`POST /api/gravy/commissions/void`**
+  * Anula una liquidación previa liberando los ítems asociados.
 
 ---
 
-### 4.3. Payloads JSON Exactos de Transacciones Críticas
-
-#### Payload 1: Creación de Pedido Comercial Móvil (Sales Order)
-```json
-// POST /api/collections/sales_orders/records
-{
-  "number": "PED-MOV-1002",
-  "customer_id": "c1a2b3c4d5e6f7g",
-  "seller_id": "u9z8y7x6w5v4u3t",
-  "warehouse_id": "w1a2b3c4d5e6f7g",
-  "branch_id": "b1a2b3c4d5e6f7g",
-  "date": "2026-11-23",
-  "due_date": "2026-12-08",
-  "payment_form": "credito",
-  "payment_method": "TRANSFERENCIA",
-  "subtotal": 200000.00,
-  "discount_amount": 10000.00,
-  "iva_total": 36100.00,
-  "total": 226100.00,
-  "status": "pending",
-  "fulfillment_status": "SIN_GESTION",
-  "notes": "Entregar en la mañana. Contactar a recepción."
-}
-```
-
-#### Payload 2: Línea de Pedido Comercial (Sales Order Line)
-```json
-// POST /api/collections/sales_order_lines/records
-{
-  "sales_order_id": "ord_srv99887766",
-  "product_id": "p1a2b3c4d5e6f7g",
-  "line_order": 1,
-  "description": "Aceite de Oliva Extra Virgen 500ml",
-  "qty": 10,
-  "unit_price": 20000.00,
-  "discount_pct": 5.0,
-  "discount_amount": 10000.00,
-  "iva_rate": 19.0,
-  "iva_amount": 36100.00,
-  "subtotal": 190000.00,
-  "total": 226100.00
-}
-```
-
-#### Payload 3: Recaudo de Cartera (Payment / Recibo de Caja)
-```json
-// POST /api/collections/payments/records
-{
-  "invoice_id": "fac_1234567890abc",
-  "amount": 226100.00,
-  "payment_method": "EFECTIVO",
-  "bank_account_id": "caja_menor_vendedor_01",
-  "date": "2026-11-23 15:30:00",
-  "notes": "Pago total de factura en visita presencial"
-}
-```
+### 5.2. Endpoints de Emisión DIAN y POS (`dian.pb.js`)
+* **`POST /api/dian/emit`**
+  * Transmite una factura de venta, nota crédito o documento soporte a la DIAN.
+  * Si la respuesta es asíncrona (HTTP 202):
+    ```json
+    {
+      "success": false,
+      "pendingValidation": true,
+      "status": "en_validacion",
+      "code": "DOCUMENT_IN_VALIDATION",
+      "dianResponse": "Documento en proceso de validación ante la DIAN."
+    }
+    ```
+* **`POST /api/dian/check-status`**
+  * Consulta el estado de procesamiento del documento para actualizar `status` a `'aceptada'` o `'rechazada'`.
 
 ---
 
-## 5. DICCIONARIO COMPLETO Y MODELO RELACIONAL DE DATOS (102 COLECCIONES)
-
-A continuación se detalla la matriz relacional de las colecciones que soportan el backend PocketBase de GRAVY, con especial énfasis en las entidades con las cuales interactúa la aplicación móvil.
-
-### 5.1. Módulo 1: Seguridad, Usuarios y Licenciamiento
-- **`users` (Auth):** Usuarios del sistema (`id`, `email`, `role`: [`superadmin`, `admin`, `contador`, `auxiliar`, `auditor`, `propietario`, `viewer`, `vendedor`, `cajero`], `full_name`, `active`, `owner_id` -> `third_parties`, `default_branch_id` -> `branches`, `allowed_branches`, `default_warehouse_id` -> `warehouses`, `allowed_warehouses`, `active_session_id`).
-- **`licenses`:** Control de activación de módulos por empresa (`module_key`: [`core`, `contabilidad`, `comercial`, `nomina`, `copropiedades`, `inmobiliarias`, `logistica`, `inventarios`, `tesoreria`, `spa`, `crm`, `niif`], `enabled`, `expires_at`, `plan`).
-- **`branches`:** Sucursales o sedes de la empresa (`code`, `name`, `active`).
-- **`cost_centers`:** Centros de costo contables y operativos (`code`, `name`, `parent_id` -> `cost_centers`, `active`).
-- **`audit_log`:** Trazabilidad inmutable de acciones de usuario (`username`, `action`, `entity`, `entity_id`, `details`, `ip`, `event_at`).
-
-### 5.2. Módulo 2: Terceros, Contactos y Rutas Comerciales
-- **`third_parties`:** Clientes, proveedores, empleados y copropietarios (`type`: [`CLIENTE`, `PROVEEDOR`, `EMPLEADO`, `PROPIETARIO`], `doc_type`: [`CC`, `NIT`, `CE`, `PP`, `TI`], `doc_number`, `dv`, `name`, `first_name`, `last_name`, `commercial_name`, `phone`, `email`, `address`, `city`, `department`, `tax_regime`, `credit_limit`, `payment_days`, `active`).
-- **`vendor_visits`:** Planificación y ejecución de visitas del vendedor (`seller_id` -> `users`, `client_id` -> `third_parties`, `visit_date`, `status`: [`PENDIENTE`, `EN_PROCESO`, `EFECTIVA`, `NO_EFECTIVA`], `objective`, `checkin_time`, `checkout_time`, `geo_lat`, `geo_lng`, `sales_order_id`, `notes`).
-- **`seller_live_locations`:** Posición satelital instantánea del asesor en ruta (`seller_id` -> `users`, `seller_name`, `lat`, `lng`, `accuracy`, `speed`, `heading`, `battery_level`, `is_charging`, `status`, `current_visit_id`, `last_ping`).
-- **`seller_tracking_logs`:** Histórico inmutable de telemetría de ruta para liquidación de viáticos y auditoría de desplazamientos.
-- **`crm_deals`:** Oportunidades y pipeline comercial (`title`, `customer_id`, `stage`, `expected_amount`, `closing_date`).
-- **`crm_interactions`:** Bitácora de llamadas, mensajes de WhatsApp y reuniones.
-
-### 5.3. Módulo 3: Catálogo de Productos e Inventarios Multibodega
-- **`products`:** Ficha de producto y servicio (`code`, `barcode`, `name`, `description`, `category`, `unit_measure`, `base_price`, `cost_price`, `iva_rate`, `inc_rate`, `is_service`, `track_inventory`, `image`, `active`).
-- **`listas_precios`:** Tarifarios diferenciados (`code`, `name`, `currency`, `active`).
-- **`precios_producto`:** Precio específico por lista y producto (`price_list_id` -> `listas_precios`, `product_id` -> `products`, `price`).
-- **`warehouses`:** Bodegas físicas y móviles (ej. el camión de reparto actúa como bodega) (`code`, `name`, `branch_id`, `is_mobile`, `active`).
-- **`inventory_stock`:** Existencias en tiempo real (`warehouse_id` -> `warehouses`, `product_id` -> `products`, `stock`, `reserved_stock`, `reorder_point`).
-- **`inventory_movements`:** Cabecera de movimientos de kárdex (`movement_type`: [`ENTRADA`, `SALIDA`, `TRASLADO`, `AJUSTE`], `source_warehouse_id`, `target_warehouse_id`, `date`, `concept_id`).
-- **`inventory_movement_lines`:** Detalle de kárdex (`movement_id`, `product_id`, `qty`, `unit_cost`, `lot_id`).
-- **`inventory_lots`:** Gestión de lotes y fechas de vencimiento para perecederos o farmacéuticos.
-
-### 5.4. Módulo 4: Ventas, Facturación y Punto de Venta (POS)
-- **`sales_orders`:** Cabecera de pedidos comerciales (`number`, `customer_id`, `seller_id`, `warehouse_id`, `branch_id`, `date`, `due_date`, `subtotal`, `iva_total`, `total`, `status`, `fulfillment_status`).
-- **`sales_order_lines`:** Renglones de pedido (`sales_order_id`, `product_id`, `qty`, `unit_price`, `discount_amount`, `iva_amount`, `total`).
-- **`invoices`:** Facturas de venta y comprobantes POS (`number`, `resolution_id`, `customer_id`, `date`, `due_date`, `payment_form`, `payment_method`, `subtotal`, `iva_total`, `payable_total`, `status`: [`draft`, `posted`, `annulled`], `cufe`, `qr_code`).
-- **`invoice_lines`:** Detalle de factura (`invoice_id`, `product_id`, `qty`, `unit_price`, `iva_rate`, `total`).
-- **`pos_registers`:** Cajas registradoras físicas o terminales móviles autorizadas.
-- **`pos_shifts`:** Turnos de caja (`register_id`, `user_id`, `opened_at`, `closed_at`, `opening_balance`, `cash_sales`, `card_sales`, `closing_balance`, `difference`).
-
-### 5.5. Módulo 5: Compras y Proveedores
-- **`purchase_orders`:** Órdenes de compra a proveedores nacionales o internacionales.
-- **`purchase_invoices`:** Facturas de proveedor y cuentas por pagar causadas.
-- **`purchase_invoice_lines`:** Insumos y mercancías ingresadas a bodega.
-
-### 5.6. Módulo 6: Contabilidad General, PUC y Transacciones
-- **`accounts`:** Plan Único de Cuentas (`code`, `name`, `level`, `parent_id`, `nature`: [`DEBIT`, `CREDIT`], `is_detail`, `active`).
-- **`transactions`:** Asientos y comprobantes contables (`number`, `date`, `tx_type_id`, `concept`, `status`, `book_type`: [`niif`, `local`]).
-- **`tx_lines`:** Partida doble por renglón (`transaction_id`, `account_id`, `third_party_id`, `cost_center_id`, `debit`, `credit`, `description`).
-- **`exogena_concepts`:** Mapeo de cuentas a formatos DIAN (1001, 1003, etc.).
-
-### 5.7. Módulo 7: Facturación Electrónica y DIAN
-- **`dian_resolutions`:** Resoluciones de facturación autorizadas por la DIAN (`prefix`, `resolution_number`, `date_from`, `date_to`, `from_number`, `to_number`, `current_number`, `technical_key`).
-- **`electronic_documents`:** Registro de XML UBL 2.1 emitidos y su estado ante el servidor DIAN.
-- **`einvoice_docs`:** Buzón de facturas electrónicas de compras recibidas para eventos RADIAN.
-
-### 5.8. Módulo 8: Tesorería, Bancos y Cartera
-- **`bank_accounts`:** Cuentas corrientes, de ahorros y cajas menores (`account_number`, `bank_name`, `gl_account_id` -> `accounts`, `current_balance`).
-- **`agenda_vencimientos`:** Cartera viva por cobrar y pagar (`type`: [`CXC`, `CXP`], `document_number`, `third_party_id`, `issue_date`, `due_date`, `total_amount`, `paid_amount`, `balance`, `status`).
-- **`payments`:** Recaudos y pagos efectuados (`invoice_id`, `amount`, `payment_method`, `bank_account_id`, `date`).
-
-### 5.9. Módulo 9: Recursos Humanos y Nómina Electrónica
-- **`payroll_periods`:** Periodos de liquidación quincenal o mensual.
-- **`payroll_documents`:** Desprendibles de nómina por empleado con devengados y deducciones.
-- **`electronic_payrolls`:** Transmisión del CUNE a la DIAN.
-
-### 5.10. Módulo 10: Activos Fijos y Normas NIIF
-- **`niif_assets`:** Registro de activos fijos, vida útil, método de depreciación y valor residual.
-- **`niif_asset_events`:** Depreciaciones mensuales y bajas de activos.
-
-### 5.11. Módulo 11: Comercio Exterior e Importaciones (D.O.)
-- **`imports`:** Documentos de Operación (D.O.), aranceles, seguros y fletes para costeo de importación.
-
-### 5.12. Módulo 12: Logística, Flota y Despachos
-- **`logistica_vehicles`:** Vehículos de reparto (`plate`, `brand`, `driver_id` -> `third_parties`, `capacity_kg`).
-- **`logistica_deliveries`:** Manifiestos de entrega en ruta (`delivery_number`, `vehicle_id`, `driver_id`, `status`: [`PLANIFICADO`, `EN_TRANSITO`, `ENTREGADO`, `NOVEDAD`], `signature_file`, `photo_evidence`).
-- **`logistica_delivery_lines`:** Facturas y pedidos montados en cada ruta de despacho.
-
-### 5.13. Módulo 13: Vertical Propiedad Horizontal (PH)
-- **`ph_properties`:** Unidades residenciales (apartamentos, casas, locales, parqueaderos) con sus coeficientes de copropiedad y propietarios vinculados.
-- **`ph_budgets`:** Presupuesto anual de ingresos y gastos aprobado en asamblea.
-- **`ph_invoices`:** Cuentas de cobro de administración generadas mensualmente.
-- **`ph_reservations`:** Reservas de zonas comunes (salones sociales, canchas, zona BBQ).
-- **`ph_pqrs`:** Peticiones, Quejas, Reclamos y Sugerencias de los copropietarios.
-
-### 5.14. Módulo 14: Vertical Inmobiliaria
-- **`inmo_properties`:** Inmuebles bajo administración y corretaje.
-- **`inmo_contracts`:** Contratos de arrendamiento entre propietario y arrendatario.
-- **`inmo_invoices`:** Cánones mensuales de arrendamiento y dispersión de comisiones.
-
-### 5.15. Módulo 15: Vertical Spa, Belleza y Citas
-- **`spa_clients`:** Ficha de clientes de estética y servicios.
-- **`appointments`:** Citas agendadas por especialista, fecha, hora y servicio contratado.
-- **`commission_rules`:** Reglas de comisión porcentual por profesional de belleza.
+### 5.3. Endpoints de Autenticación SSO, Registro Móvil y Contexto PH (`auth_via_hub.pb.js`, `public_owner_registration.pb.js`)
+* **`POST /api/tenant/auth-via-hub`** *(Público con `hub_token`)*
+  * Intercambia un token del HUB (`8089`) por un JWT válido en el tenant (`8090` / `8091+`).
+  * Payload: `{ "hub_token": "<jwt_hub>", "company_port": "8091" }`.
+* **`POST /api/session/heartbeat`** *(Autenticado)*
+  * Actualiza `last_activity_at` del usuario en sesión activa.
+* **`POST /api/public/owner-registration-check`** *(Público)*
+  * Verifica si una cédula/NIT corresponde a un propietario activo con unidades en `ph_properties` y si ya tiene usuario móvil asociado.
+  * Payload: `{ "documentNumber": "1020304050" }`.
+  * Respuestas: `200 { eligible: true, owner }`, `404` (no encontrado/sin unidades), `409 { code: "OWNER_ALREADY_LINKED", linkedUser }`.
+* **`POST /api/public/owner-register`** *(Público)*
+  * Registra de forma segura a un propietario verificado en `users` con `role = "propietario"` y `owner_id` vinculado.
+  * Payload: `{ "documentNumber": "1020304050", "email": "propietario@correo.com", "password": "********", "passwordConfirm": "********", "fullName": "Opcional" }`.
+  * Respuesta `201`: `{ "ok": true, "user": { "id", "email", "role": "propietario", "owner_id", "full_name" }, "owner": { ... } }`.
+* **`GET /api/public/owner-context`** *(Autenticado)*
+  * Resuelve el propietario (`owner`) y sus unidades activas (`properties` con `matricula_inmobiliaria` y `assigned_parking`) para la sesión actual, aplicando fallback automático si `owner_id` no viene pre-expandido.
 
 ---
 
-## 6. GUÍA DE DISEÑO ERGONÓMICO Y EXPERIENCIA MÓVIL (Diseñador UX/UI Senior)
-
-### 6.1. Ergonomía para Operación en Calle ("The Thumb Zone")
-Los asesores comerciales en ruta y los transportistas sostienen el teléfono con una sola mano mientras sostienen paquetes o interactúan con clientes.
-- **Zona Natural del Pulgar (Thumb Zone):** Los botones principales de acción (CTA como "Guardar Pedido", "Cobrar", "Escanear") deben ubicarse estrictamente en el tercio inferior de la pantalla (Bottom App Bar o Floating Action Buttons extendidos).
-- **Áreas Táctiles Mínimas:** Los elementos interactivos deben medir como mínimo **$48 \times 48 \text{ dp}$** para evitar pulsaciones erróneas en entornos de movimiento o vibración de vehículos.
-
----
-
-### 6.2. Accesibilidad y Contraste Solar WCAG AAA
-Bajo la luz solar directa en calles de Colombia, las pantallas sufren reflejos y baja legibilidad.
-- **Paleta de Colores de Alto Contraste:**
-  - Azul Corporativo GRAVY: `#1A4B8C` (Contraste 7.8:1 sobre blanco)
-  - Verde de Éxito / Cobro: `#0D7A3E` (Contraste 8.1:1 sobre blanco)
-  - Rojo de Alerta / Mora: `#C51919` (Contraste 6.5:1 sobre blanco)
-  - Fondo de Aplicación: `#F8FAFC` (Gris frío de baja fatiga visual)
-- Tipografía en negrita media (font-weight 600+) para precios, saldos de cartera y cantidades numéricas.
+### 5.4. Endpoints de Asistencia Móvil, Asambleas PH y Reportes (`attendance_engine.pb.js`, `ph_voting_engine.pb.js`, `reports_optimized.pb.js`)
+* **`POST /api/attendance/punch`** *(Autenticado)*
+  * Registra marcación biométrica/GPS (`source: "MOBILE_APP"`). Valida habilitación móvil (`allow_mobile_punch`), geocerca Haversine (`geo_fence_lat`, `geo_fence_lng`, `geo_fence_radius_meters`) y prevención de duplicados dentro de una ventana de 3 minutos.
+  * Payload: `{ "source": "MOBILE_APP", "employee_id": "...", "punch_type": "AUTO", "geo_lat": 4.65, "geo_lng": -74.05, "photo_data": "data:image/jpeg;base64,...", "device_name": "Samsung A54" }`.
+* **`GET /api/ph/assemblies/{id}/summary`** *(Autenticado)*
+  * Retorna quórum en tiempo real (coeficiente presente vs requerido) y escrutinio ponderado de votaciones activas/cerradas de la asamblea.
+* **`GET /api/gravy/report-balances`** *(Autenticado)*
+  * Parámetros: `startDate`, `endDate`, `includeProperty=true` (opcional para copropiedades).
+  * Cuando `includeProperty=true`, retorna `{ saldos: Record<accountId, number>, towers: Record<accountId, Record<towerName, number>> }` con desglose por torres (`Torre A`, `Torre B`, ..., `Sin Torre / General`).
 
 ---
 
-### 6.3. Semáforo Visual del Estado de Sincronización
-La barra superior (Top Bar) de la app móvil debe incluir un indicador persistente y legible del estado de conexión:
-- 🟢 **Verde Sólido ("En línea / Sincronizado"):** Conectado al servidor central, sin mutaciones pendientes en cola.
-- 🟡 **Amarillo Pulsante ("Sincronizando"):** Transmitiendo pedidos o cobros de la cola local (`sync_queue`).
-- 🔴 **Rojo con Contador ("Modo Desconectado [N]"):** Sin conexión a internet. El número $[N]$ indica la cantidad de pedidos o cobros resguardados localmente en SQLite listos para subirse.
+## 6. DICCIONARIO COMPLETO Y MODELO RELACIONAL DE DATOS (132 COLECCIONES)
+
+A continuación se presenta el mapa relacional exhaustivo de las **132 colecciones** activas en la base de datos de PocketBase:
+
+### 6.1. Seguridad, Usuarios y Licencias (6 Colecciones)
+1. **`users` (Auth):** Usuarios y operadores del sistema (`id`, `email`, `role`, `full_name`, `active`, `owner_id` $\rightarrow$ `third_parties`, `default_branch_id` $\rightarrow$ `branches`, `allowed_branches`, `default_warehouse_id` $\rightarrow$ `warehouses`, `allowed_warehouses`, `active_session_id`).
+2. **`_superusers` (Auth):** Administradores de infraestructura PocketBase.
+3. **`licenses`:** Licencias de módulos por empresa (`module_key`, `enabled`, `expires_at`, `plan`, `notes`).
+4. **`settings`:** Parámetros globales y serializaciones JSON del sistema (`key`, `value`).
+5. **`branches`:** Sedes y sucursales (`code`, `name`, `active`).
+6. **`cost_centers`:** Centros de costo (`code`, `name`, `parent_id` $\rightarrow$ `cost_centers`, `active`).
+
+### 6.2. Terceros, Rutas y CRM (7 Colecciones)
+7. **`third_parties`:** Clientes, proveedores, empleados y copropietarios (`type`, `doc_type`, `doc_number`, `dv`, `name`, `first_name`, `last_name`, `phone`, `email`, `address`, `city`, `department`, `tax_regime`, `credit_limit`, `payment_days`, `employee_roles`, `job_title`, `payroll_group`, `commission_scheme_id`, `commission_retefuente_rate`, `active`).
+8. **`third_party_branches`:** Sedes y puntos de entrega de terceros (`third_party_id`, `name`, `address`, `city`, `phone`).
+9. **`clientes`:** Vista/extensión simplificada de clientes.
+10. **`vendor_visits`:** Visitas comerciales con GPS (`seller_id`, `client_id`, `visit_date`, `status`, `objective`, `checkin_time`, `checkout_time`, `geo_lat`, `geo_lng`, `sales_order_id`, `notes`).
+11. **`seller_live_locations`:** Telemetría en tiempo real del asesor (`seller_id`, `lat`, `lng`, `accuracy`, `speed`, `battery_level`, `status`, `last_ping`).
+12. **`seller_tracking_logs`:** Histórico de posiciones GPS para auditoría y viáticos.
+13. **`crm_deals`:** Oportunidades del embudo de ventas (`title`, `customer_id`, `stage`, `expected_amount`, `closing_date`).
+14. **`crm_interactions`:** Bitácora de contactos y llamadas comerciales.
+
+### 6.3. División Geográfica DIVIPOLA (3 Colecciones)
+15. **`geo_countries`:** Países (Código ISO).
+16. **`geo_departments`:** Departamentos de Colombia (Código DANE).
+17. **`geo_municipalities`:** Municipios de Colombia (Código DANE, tarifas ReteICA).
+
+### 6.4. Catálogo de Productos e Inventarios (11 Colecciones)
+18. **`products`:** Catálogo de artículos y servicios (`code`, `barcode`, `name`, `description`, `category`, `unit_measure`, `base_price`, `cost_price`, `iva_rate`, `inc_rate`, `is_service`, `image`, `active`).
+19. **`product_components`:** Recetas y combos de productos.
+20. **`listas_precios`:** Listas de precios comerciales (`code`, `name`, `currency`, `active`).
+21. **`precios_producto`:** Precios por producto y lista (`price_list_id`, `product_id`, `price`).
+22. **`warehouses`:** Bodegas físicas y móviles (`code`, `name`, `branch_id`, `is_mobile`, `active`).
+23. **`inventory_stock`:** Existencias por bodega (`warehouse_id`, `product_id`, `stock`, `reserved_stock`).
+24. **`inventory_movements`:** Encabezado de movimientos de kárdex (`movement_type`, `source_warehouse_id`, `target_warehouse_id`, `date`, `concept_id`).
+25. **`inventory_movement_lines`:** Renglones de kárdex (`movement_id`, `product_id`, `qty`, `unit_cost`, `lot_id`).
+26. **`inventory_concepts`:** Conceptos de entrada/salida de inventario.
+27. **`inventory_lots`:** Control de lotes y vencimientos.
+28. **`inventory_pallets`:** Paletizado y almacenamiento en estibas.
+
+### 6.5. Consignaciones y Liquidaciones (2 Colecciones)
+29. **`consignment_settlements`:** Liquidaciones de mercancía en consignación.
+30. **`consignment_settlement_lines`:** Detalle de liquidación de consignaciones.
+
+### 6.6. Cotizaciones y Preventa (2 Colecciones)
+31. **`quotations`:** Ofertas y cotizaciones comerciales (`number`, `customer_id`, `date`, `due_date`, `validity_days`, `status`, `subtotal`, `iva_total`, `total`, `seller_id`, `warehouse_id`).
+32. **`quotation_lines`:** Renglones de cotización (`quotation_id`, `product_id`, `qty`, `unit_price`, `iva_rate`, `discount_pct`, `total`).
+
+### 6.7. Pedidos y Reservas de Ventas (4 Colecciones)
+33. **`sales_orders`:** Pedidos de venta (`number`, `customer_id`, `seller_id`, `warehouse_id`, `date`, `due_date`, `payment_form`, `subtotal`, `iva_total`, `total`, `status`, `fulfillment_status`, `delivery_id` $\rightarrow$ `logistica_deliveries`).
+34. **`sales_order_lines`:** Renglones de pedidos (`sales_order_id`, `product_id`, `qty`, `unit_price`, `discount_amount`, `iva_amount`, `total`).
+35. **`sales_reservations`:** Reservas de inventario para despachos futuros.
+36. **`sales_reservation_lines`:** Detalle de productos reservados.
+
+### 6.8. Ventas, Facturación y POS (6 Colecciones)
+37. **`invoices`:** Facturas de venta y tiquetes POS (`number`, `resolution_id`, `customer_id`, `seller_id`, `delivery_id` $\rightarrow$ `logistica_deliveries`, `date`, `due_date`, `payment_form`, `payment_method`, `subtotal`, `discount_amount`, `iva_total`, `payable_total`, `status`, `cufe`, `qr_code`, `is_electronic`, `pos_shift_id`, `commission_rate`, `commission_amount`).
+38. **`invoice_lines`:** Detalle de factura (`invoice_id`, `product_id`, `qty`, `unit_price`, `subtotal`, `iva_rate`, `iva_amount`, `total`).
+39. **`pos_registers`:** Cajas registradoras y terminales POS (`name`, `code`, `terminal_key`, `branch_id`, `active`).
+40. **`pos_shifts`:** Turnos de caja (`register_id`, `user_id`, `opened_at`, `closed_at`, `opening_balance`, `cash_sales`, `card_sales`, `closing_balance`).
+41. **`merchandise_returns`:** Devoluciones de mercancía (`number`, `return_type`, `third_party_id`, `warehouse_id`, `reason_code`, `total`, `status`, `invoice_id`).
+42. **`merchandise_return_lines`:** Detalle de ítems devueltos (`return_id`, `product_id`, `qty_returned`, `unit_price`, `subtotal`, `total`).
+
+### 6.9. Sistema de Comisiones Multi-Método (4 Colecciones)
+43. **`commission_schemes`:** Esquemas de comisión (`name`, `basis`, `time_reference`, `time_brackets`, `tax_treatment`, `include_withholdings_as_collected`, `active`).
+44. **`commission_rules`:** Reglas priorizadas (`name`, `type`, `rate`, `seller_id`, `product_id`, `category_name`, `scheme_id`, `priority`, `active`).
+45. **`commission_settlements`:** Liquidaciones oficiales (`code`, `seller_id`, `seller_type`, `period_from`, `period_to`, `gross_commission`, `retefuente_amount`, `net_payable`, `status`, `payroll_novelty_id`, `transaction_id`).
+46. **`commission_settlement_items`:** Renglones liquidados con `item_hash` deduplicado (`settlement_id`, `invoice_id`, `receipt_tx_id`, `base_amount`, `collected_amount`, `applied_rate`, `commission_amount`, `item_hash`).
+
+### 6.10. Compras y Órdenes de Abastecimiento (4 Colecciones)
+47. **`purchase_orders`:** Órdenes de compra a proveedores.
+48. **`purchase_order_lines`:** Detalle de ítems solicitados.
+49. **`purchase_invoices`:** Facturas de compras causadas.
+50. **`purchase_invoice_lines`:** Detalle de mercancía ingresada.
+
+### 6.11. Documento Soporte Electrónico (2 Colecciones)
+51. **`support_documents`:** Documento Soporte para no obligados a facturar (`number`, `supplier_id`, `date`, `subtotal`, `total`, `cuds`, `status`, `status_dian`).
+52. **`support_document_lines`:** Renglones de adquisiciones con retenciones calculadas.
+
+### 6.12. Contabilidad Financiera, PUC y DIAN (7 Colecciones)
+53. **`accounts`:** Plan Único de Cuentas PUC (`code`, `name`, `level`, `parent_id`, `nature`, `is_detail`, `active`).
+54. **`account_types`:** Clasificación de cuentas PUC.
+55. **`transaction_types`:** Tipos de comprobante contable (`code`: `FV`, `POS`, `RC`, `CE`, `NC`, `ND`, `name`).
+56. **`transactions`:** Comprobantes de contabilidad (`number`, `date`, `tx_type_id`, `concept`, `status`, `book_type`).
+57. **`tx_lines`:** Asientos contables con partida doble (`tx_id`, `account_id`, `third_party_id`, `cost_center_id`, `debit`, `credit`, `cross_doc_ref`).
+58. **`financial_notes`:** Notas contables y bancarias.
+59. **`homologation_rules`:** Reglas de homologación para reportes externos.
+
+### 6.13. Información Exógena DIAN (1 Colección)
+60. **`exogena_concepts`:** Mapeo de conceptos a formatos DIAN (1001, 1003, etc.).
+
+### 6.14. Facturación Electrónica y Buzón RADIAN (5 Colecciones)
+61. **`dian_resolutions`:** Resoluciones de facturación DIAN autorizadas (`prefix`, `resolution_number`, `from_number`, `to_number`, `current_number`, `technical_key`).
+62. **`electronic_documents`:** XMLs emitidos y timbrados ante la DIAN.
+63. **`electronic_document_items`:** Renglones de documentos electrónicos.
+64. **`electronic_document_taxes`:** Discriminación tributaria de XML.
+65. **`einvoice_docs`:** Facturas recibidas de proveedores para emisión de eventos RADIAN (030, 031, 032, 033, 034).
+
+### 6.15. Tesorería, Bancos y Cartera (7 Colecciones)
+66. **`bank_accounts`:** Cuentas corrientes, de ahorro y cajas (`account_number`, `bank_name`, `gl_account_id`, `current_balance`).
+67. **`bank_movements`:** Extractos y transacciones bancarias.
+68. **`bank_reconciliations`:** Conciliaciones bancarias periódicas.
+69. **`agenda_vencimientos`:** Cartera viva CxC y CxP (`type`, `document_number`, `third_party_id`, `issue_date`, `due_date`, `total_amount`, `paid_amount`, `balance`, `status`).
+70. **`payments`:** Recaudos y pagos efectuados (`invoice_id`, `amount`, `payment_method`, `bank_account_id`, `date`).
+71. **`cash_concepts`:** Conceptos de caja y tesorería.
+72. **`treasury_settings`:** Configuración de tesorería y topes de caja.
+
+### 6.16. Nómina Electrónica y Recursos Humanos (5 Colecciones)
+73. **`payroll_periods`:** Periodos de liquidación quincenal/mensual.
+74. **`payroll_documents`:** Desprendibles oficiales de nómina por trabajador.
+75. **`payroll_lines`:** Renglones de devengados y deducciones.
+76. **`payroll_novelties`:** Novedades de nómina (incapacidades, horas extras, licencias, comisiones liquidadas).
+77. **`electronic_payrolls`:** Transmisión del CUNE a la DIAN.
+78. **`payroll_settlements`:** Liquidaciones definitivas de prestaciones y contratos.
+
+### 6.17. Control de Asistencia y Turnos (4 Colecciones)
+79. **`attendance_logs`:** Marcaciones biométricas/GPS en campo (`employee_id`, `timestamp`, `punch_type`, `source`, `photo_data`, `geo_lat`, `geo_lng`, `geo_address`, `device_name`, `status`).
+80. **`attendance_shifts`:** Turnos laborales programados (`name`, `code`, `schedule_json`, `tolerance_entry_minutes`).
+81. **`attendance_daily_summaries`:** Consolidado diario de horas laboradas y atrasos por trabajador.
+82. **`employee_shifts`:** Asignación de turnos por empleado.
+
+### 6.18. Activos Fijos y Normas NIIF (7 Colecciones)
+83. **`niif_assets`:** Activos fijos (`name`, `code`, `category_id`, `purchase_date`, `cost_value`, `salvage_value`, `useful_life_months`).
+84. **`niif_asset_categories`:** Categorías de activos.
+85. **`niif_asset_events`:** Depreciaciones mensuales y bajas.
+86. **`niif_asset_inventories`:** Conteos físicos de placas de activos.
+87. **`niif_leases`:** Contratos de arrendamiento bajo NIIF 16.
+88. **`niif_policies`:** Políticas contables NIIF.
+89. **`niif_settings`:** Parámetros de depreciación.
+
+### 6.19. Comercio Exterior e Importaciones (8 Colecciones)
+90. **`imports`:** Documentos de Operación (D.O.) y carpetas de importación.
+91. **`import_invoices`:** Facturas del exterior (proveedores, agentes aduaneros).
+92. **`import_lines`:** Mercancía nacionalizada con prorrateo de aranceles y fletes.
+93. **`import_pallet_configs`:** Configuración de contenedores.
+94. **`import_lot_configs`:** Lotes de importación.
+95. **`import_simulations`:** Simulaciones previas de costeo de importación.
+96. **`import_simulation_lines`:** Detalle de simulaciones de costeo.
+
+### 6.20. Logística, Flota y Despachos (3 Colecciones)
+97. **`logistica_vehicles`:** Vehículos de flota (`plate`, `brand`, `driver_id` $\rightarrow$ `third_parties`, `capacity_kg`).
+98. **`logistica_deliveries`:** Manifiestos de despacho en ruta (`delivery_number`, `vehicle_id`, `driver_id`, `delivery_type`, `billing_status`, `sales_order_ids` $\rightarrow$ `sales_orders[]`, `invoice_id`, `status`, `signature_file`, `photo_evidence`).
+99. **`logistica_delivery_lines`:** Facturas y pedidos en la ruta de entrega (`delivery_id`, `sales_order_id`, `sales_order_line_id`, `product_id`, `qty_dispatched`, `qty_delivered`).
+
+### 6.21. Vertical Propiedad Horizontal (PH), Documentos y Asambleas (17 Colecciones)
+100. **`ph_properties`:** Unidades residenciales (casas, aptos, locales, parqueaderos) con su `coef_participacion` (suma 100%), `tower`, `matricula_inmobiliaria`, `assigned_parking` y `owner_id`.
+101. **`ph_budgets`:** Presupuesto anual de ingresos y gastos.
+102. **`ph_budget_lines`:** Renglones del presupuesto.
+103. **`ph_billing_concepts`:** Conceptos de cobro (administración, mora, parqueadero).
+104. **`ph_invoices`:** Cuentas de cobro de administración mensual.
+105. **`ph_invoice_lines`:** Renglones de cobro por unidad.
+106. **`ph_individual_charges`:** Cargos extraordinarios o multas individuales.
+107. **`ph_common_areas`:** Zonas comunes reservables (salón comunal, BBQ, canchas).
+108. **`ph_reservations`:** Reservas de áreas comunes.
+109. **`ph_pqrs`:** Peticiones, Quejas, Reclamos y Solicitudes de copropietarios.
+110. **`ph_assemblies`:** Asambleas generales ordinarias y extraordinarias (`code`, `title`, `assembly_type`, `scheduled_at`, `quorum_required_pct`).
+111. **`ph_assembly_attendees`:** Registro de quórum presencial/virtual.
+112. **`ph_polls`:** Preguntas y votaciones sometidas a la asamblea.
+113. **`ph_votes`:** Votos individuales ponderados por coeficiente (`poll_id`, `property_id`, `selected_option`, `coef_weight`, `vote_hash`).
+114. **`ph_proxies`:** Poderes de representación registrados y validados.
+115. **`ph_announcements`:** Cartelera digital de comunicados y avisos (`code`, `title`, `summary`, `body`, `category`, `audience_type`, `audience_target`, `attachments`, `is_pinned`, `published_at`, `expires_at`, `status`).
+116. **`ph_documents`:** Biblioteca documental oficial de la copropiedad (`code`, `title`, `description`, `category`, `fiscal_year`, `period`, `file`, `source_type`, `source_id`, `published_at`, `status`).
+117. **`ph_notice_reads`:** Acuses de lectura trazables desde la app móvil (`record_type`, `record_id`, `user_id`, `property_id`, `read_at`, índice único por usuario/registro).
+
+### 6.22. Vertical Inmobiliaria (7 Colecciones)
+118. **`inmo_properties`:** Inmuebles en administración y corretaje.
+119. **`inmo_contracts`:** Contratos de arrendamiento entre propietario y arrendador.
+120. **`inmo_invoices`:** Cánones de arrendamiento facturados.
+121. **`inmo_invoice_lines`:** Detalle de cánones y comisiones de corretaje.
+122. **`inmo_property_history`:** Bitácora de cambios de arrendatarios y precios.
+123. **`inmo_documents`:** Gestión documental digital de escrituras y contratos.
+124. **`inmo_maintenance`:** Reportes y órdenes de mantenimiento de inmuebles.
+
+### 6.23. Vertical Spa, Estética y Mascotas (3 Colecciones)
+125. **`spa_clients`:** Ficha de clientes de estética y servicios.
+126. **`appointments`:** Citas agendadas por especialista y cliente (`stylist_id`, `service_id`, `start_time`, `end_time`, `status`).
+127. **`pets`:** Expediente clínico de mascotas (en modalidad veterinaria).
+
+### 6.24. Auditoría y Sistema Interno PocketBase (5 Colecciones)
+128. **`audit_log`:** Trazabilidad inmutable de eventos de usuario.
+129. **`_authOrigins`:** Orígenes web autorizados para autenticación.
+130. **`_externalAuths`:** Vinculación OAuth.
+131. **`_mfas`:** Doble factor de autenticación (MFA).
+132. **`_otps`:** Códigos de un solo uso para validación segura.
 
 ---
 
-### 6.4. Captura Háptica y Auditiva en Escaneo de Códigos
-Al escanear códigos de barras de productos (EAN-13, Code-128) con la cámara o con escáner láser Bluetooth integrado:
-1. Retroalimentación táctil de vibración corta de 50 milisegundos (`HapticFeedback.lightImpact()`).
-2. Sonido acústico positivo de confirmación (`Beep` en frecuencia 1200 Hz).
-3. Suma inmediata de +1 unidad en el carrito de compras sin cerrar la cámara (modo de escaneo continuo para inventarios).
+## 7. SISTEMA DE ASISTENCIA Y MARCACIÓN BIOMÉTRICA/GPS EN CAMPO
+
+Para dotar a la aplicación móvil con la capacidad de reloj de control de ingreso/salida para personal en campo:
+1. **Colección Destino:** `attendance_logs`.
+2. **Campos Requeridos en el Registro:**
+   * `employee_id`: ID del tercero con rol operativo asignado.
+   * `timestamp`: Fecha y hora en formato ISO 8601 (`YYYY-MM-DD HH:mm:ss`).
+   * `punch_type`: `ENTRY` (Entrada), `LUNCH_OUT` (Salida a refrigerio), `LUNCH_IN` (Regreso de refrigerio), `EXIT` (Salida de jornada).
+   * `source`: `'MOBILE_APP'`.
+   * `geo_lat` y `geo_lng`: Coordenadas de geolocalización satelital.
+   * `geo_address`: Dirección aproximada por Geocodificación inversa.
+   * `photo_data`: Fotografía tipo selfie capturada al instante (Base64 comprimido o subida como archivo).
+   * `device_name`: Identificador único del teléfono inteligente.
+   * `status`: `'VALID'` si está dentro de la geocerca permitida, o `'ALERT'` si marcó fuera de radio.
 
 ---
 
-### 6.5. Canvas Vectorial de Firma Táctil
-Para recepciones de despacho (`logistica_deliveries`) y recibos de pago:
-- Módulo de firma táctil con suavizado Bézier para trazo fluido.
-- Captura de coordenadas del trazo y exportación a PNG con fondo transparente con compresión máxima (tamaño < 40 KB).
-- Envío al servidor mediante `multipart/form-data` asociado al campo `signature_file`.
+## 8. SISTEMA DE ASAMBLEAS Y VOTACIÓN PONDERADA PH (LEY 675)
+
+La vertical de copropiedades permite que la app móvil funcione como terminal de votación digital para residentes:
+1. **Cálculo de Quórum:** Al ingresar a la pantalla de la asamblea, se inserta la asistencia en `ph_assembly_attendees`. El backend suma los coeficientes presentes:
+   $$\text{Quórum Total} = \sum_{i=1}^{N} \text{coeficiente}_i$$
+   Si el total supera `quorum_required_pct` (usualmente 50.0001%), la asamblea queda válidamente constituida.
+2. **Emisión del Sufragio:**
+   * Se crea un registro en `ph_votes`.
+   * Se asigna `coef_weight` igual al coeficiente de copropiedad de la unidad inmobiliaria.
+   * Se calcula el `vote_hash`:
+     $$\text{vote\_hash} = \text{SHA-256}(\text{poll\_id} + \text{property\_id} + \text{selected\_option} + \text{cast\_at})$$
+   * La votación no puede ser alterada una vez enviada.
 
 ---
 
-## 7. INFRAESTRUCTURA DE DESPLIEGUE Y DEVOPS (Ingeniero DevOps)
+## 9. GUÍA DE DISEÑO ERGONÓMICO Y EXPERIENCIA MÓVIL (Diseñador UX/UI Senior)
 
-### 7.1. Acceso Seguro vía Cloudflare Tunnel Zero Trust
-- El backend PocketBase y el Hub Orchestrator operan protegidos tras el demonio `cloudflared`.
-- **Ventaja de Seguridad:** La empresa no requiere IP pública fija ni apertura de puertos en el enrutador local (sin riesgos de escaneo de puertos o ataques DDoS).
-- **Configuración de Conexión en la App:** El cliente móvil negocia HTTPS con TLS 1.3 con certificados gestionados por Cloudflare.
-
----
-
-### 7.2. Tareas en Segundo Plano (Background Sync)
-- **Android:** Implementar `WorkManager` con política de reintento exponencial (`BackoffPolicy.EXPONENTIAL`) y restricción de red `NetworkType.CONNECTED`.
-- **iOS:** Configurar `BGAppRefreshTask` en el archivo `Info.plist` para despertar la app silenciosamente cuando el dispositivo cuente con conexión Wi-Fi o celular óptima.
-- **Geocercas (Geofencing):** Al detectar que el vendedor ingresa al perímetro de 100 metros de un cliente programado, la app despierta la notificación de inicio de visita.
+* **Zonas Táctiles Seguras (Thumb Zone):** Disposición de acciones críticas (Guardar Pedido, Marcar Entrada, Registrar Pago) ancladas al tercio inferior de la pantalla.
+* **Tamaño Mínimo de Botones:** $48 \times 48 \text{ dp}$ para facilitar la interacción con guantes o en vehículos en movimiento.
+* **Semáforo Visual de Sincronización:**
+  * 🟢 **Verde Sólido:** En línea con servidor PocketBase sincronizado.
+  * 🟡 **Amarillo Parpadeante:** Sincronizando registros en cola.
+  * 🔴 **Rojo con Contador `[N]`:** Desconectado. Hay $[N]$ operaciones guardadas de forma segura en SQLite local esperando internet.
 
 ---
 
-### 7.3. Manejo de Redes Celulares Inestables (Jitter y Reintentos)
-Las redes 3G/4G en trayectos intermunicipales sufren latencias variables y cortes abruptos.
-- **Timeout HTTP Ajustado:** Timeout de conexión de 5 segundos y timeout de lectura de 15 segundos.
-- **Reintentos con Jitter:**
+## 10. INFRAESTRUCTURA DE DESPLIEGUE Y DEVOPS (Ingeniero DevOps)
+
+* **Conexión Cero Riesgo vía Cloudflare:** El servidor opera tras el túnel `cloudflared`. No se requieren puertos abiertos en el router de la empresa ni IP fija pública.
+* **Políticas de Reintento con Jitter:**
   $$T_{\text{espera}} = 2^{\text{intento}} \times 1000\text{ ms} + \text{Random}(0, 500\text{ ms})$$
-  Esto evita que múltiples dispositivos saturen el servidor al recuperar cobertura simultáneamente tras un túnel o zona oscura.
+  Esto previene la saturación del backend cuando un grupo de vendedores recupera señal simultáneamente.
+* **Procesamiento en Segundo Plano:** En Android utilizar `WorkManager` con `Constraints(networkType = NetworkType.CONNECTED)` para vaciar la cola `sync_queue` de manera transparente.
 
 ---
 
-## 8. ESTRATEGIA Y MATRIZ DE CALIDAD (QA Engineer / Tester)
+## 11. ESTRATEGIA Y MATRIZ DE CALIDAD (QA Engineer / Tester)
 
-### 8.1. Matriz de Pruebas End-to-End (E2E)
-
-| ID Prueba | Escenario de Prueba | Comportamiento Esperado | Criterio de Aprobación |
+| ID Caso | Escenario de Prueba | Resultado Esperado | Criterio de Éxito |
 | :---: | :--- | :--- | :--- |
-| **TC-MOB-01** | Inicio de sesión con credenciales válidas en red LAN. | Respuesta en <200ms, token guardado en Secure Storage, descarga de catálogos iniciales. | Token presente y válido. |
-| **TC-MOB-02** | Toma de pedido con 5 productos en Modo Avión (Offline). | Pedido guardado en SQLite local, ID temporal asignado, registro en `sync_queue` con status 'PENDING'. | Carrito vaciado, confirmación en pantalla. |
-| **TC-MOB-03** | Reconexión a internet tras tomar 3 pedidos offline. | `SyncWorker` despierta, envía pedidos en orden FIFO, mapea IDs temporales a IDs definitivos de PocketBase. | `sync_queue` queda vacía, pedidos visibles en web. |
-| **TC-MOB-04** | Intento de registrar asiento contable descuadrado ($\sum D \ne \sum C$). | El motor de validación local y el servidor rechazan la transacción con HTTP 400. | Error explícito de "Partida doble no balanceada". |
-| **TC-MOB-05** | Check-in de visita sin permisos de GPS. | La app solicita el permiso en tiempo de ejecución. Si se deniega, no permite check-in y sugiere activar ubicación. | Bloqueo controlado con mensaje amigable. |
-| **TC-MOB-06** | Generación de CUFE con NIT erróneo. | Validación previa de Dígito de Verificación rechaza el documento antes de emitir a DIAN. | Notificación de error al usuario. |
-| **TC-MOB-07** | Captura y subida de firma digital en remisión de entrega. | Firma exportada en PNG de <50KB, subida vía Multipart y renderizada en el backend. | Archivo legible en `/api/files/...`. |
+| **TC-MOB-01** | Búsqueda de asesores comerciales para un pedido. | La app solo lista terceros que tengan `employee_roles` conteniendo `'VENDEDOR'`. | Ningún conductor o administrativo aparece en la lista. |
+| **TC-MOB-02** | Toma de pedido con descuento en cabecera y en líneas. | Se aplica la fórmula unificada de `api.ts` sin duplicación de descuentos. | Totales coinciden al centavo con el servidor. |
+| **TC-MOB-03** | Emisión de tiquete POS a la DIAN con respuesta HTTP 202 (`pendingValidation`). | La app no muestra error; actualiza estado a `en_validacion` y permite consultar luego. | Tiquete impreso con leyenda "En validación DIAN". |
+| **TC-MOB-04** | Registro de asistencia sin conexión de datos. | Marcación con foto y GPS guardada en SQLite local; subida automática al recuperar señal. | Registro visible en `attendance_logs` en backend. |
+| **TC-MOB-05** | Voto en asamblea PH por parte de copropietario. | Voto ponderado por coeficiente exacto con hash inmutable generado. | Quórum y porcentajes calculados a 4 decimales. |
+| **TC-MOB-06** | Liquidación de comisiones con factura ya pagada previamente. | El backend rechaza doble liquidación gracias al `item_hash` deduplicado. | Error HTTP 409 o aviso de ítem ya liquidado. |
+| **TC-MOB-07** | Registro móvil de propietario PH por cédula. | `owner-registration-check` valida unidad activa y `owner-register` crea usuario con `role = 'propietario'` y `owner_id`. | Login posterior exitoso y `GET /api/public/owner-context` retorna sus unidades. |
+| **TC-MOB-08** | Lectura de comunicado o acta en Cartelera PH. | La app consulta `ph_announcements` / `ph_documents` (`status = 'published'`) y registra el acuse en `ph_notice_reads`. | Acuse único creado sin duplicados (`idx_ph_read_unique`). |
+| **TC-MOB-09** | Actualización de despacho en ruta por conductor. | Usuario con `role = 'conductor'` actualiza `logistica_deliveries` (estado, firma y foto) vinculada a `sales_order_ids`. | Registro guardado sin HTTP 403 y `sales_orders.fulfillment_status` actualizado. |
+| **TC-MOB-10** | Conexión Multi-Empresa vía SSO HUB. | App intercambia `hub_token` en `POST /api/tenant/auth-via-hub` con `company_port` destino. | JWT válido del tenant recibido y sesión única registrada en `active_session_id`. |
 
 ---
 
-### 8.2. Chaos Network Testing (Pruebas de Caos de Red)
-El equipo de QA debe someter la app móvil a la herramienta de simulación de red con perfiles degradados:
-- **Perfil 1 (Edge / 2G Rural):** Ancho de banda 128 kbps, latencia 800ms, 15% packet loss.
-- **Perfil 2 (Túnel Ferroviario):** Conexión activa que se corta abruptamente a la mitad de una petición POST `/api/batch`. La cola local debe conservar el estado 'PENDING' y no duplicar transacciones al reconectar (verificación de Idempotencia por UUID).
+## 12. CONTROL DE VERSIONES Y HOMOLOGACIÓN
 
----
-
-## 9. CONCLUSIÓN Y HOJA DE RUTA PARA EQUIPOS DE DESARROLLO
-
-Este manual concentra toda la inteligencia de negocio, fiscal y técnica acumulada en **ERP GRAVY v2.0**.
-Cualquier equipo de desarrollo móvil puede iniciar la construcción de la app siguiendo la siguiente secuencia técnica:
-
-1. **Configurar el cliente HTTP y PocketBase SDK** apuntando al selector de red dual (LAN / Cloudflare).
-2. **Generar el esquema de base de datos local SQLite** utilizando las definiciones de campos y la tabla `sync_queue` detalladas en la Sección 3.
-3. **Implementar los algoritmos tributarios obligatorios** (Dígito de verificación DIAN y liquidación de impuestos de la Sección 2).
-4. **Implementar los flujos operacionales del MVP Fase 1** (Visitas con check-in georreferenciado, toma de pedidos y cobranza de cartera).
-5. **Ejecutar la batería de pruebas de control de calidad** de la Sección 8 antes de someter a pruebas piloto de campo.
+| Versión | Fecha | Resumen de Cambios Principales |
+| :---: | :---: | :--- |
+| **v1.0** | Noviembre 2026 | Arquitectura inicial de datos para preventa y cobranza en ruta. |
+| **v2.0** | 23-Nov-2026 | Integración de 102 colecciones, DIAN UBL 2.1, RADIAN y Propiedad Horizontal. |
+| **v2.1** | 25-Nov-2026 | Segmentación `employee_roles`, 129 colecciones activas, motor de comisiones anti-doble-pago, POS electrónico con validación asíncrona (HTTP 202), control biométrico de asistencia y asambleas PH con votación ponderada. |
+| **v2.2** | **30-Nov-2026** | **Actualización integral de conectividad y esquema (132 colecciones):** Cartelera y Gestión Documental PH (`ph_announcements`, `ph_documents`, `ph_notice_reads`), flujo completo de onboarding móvil de propietarios (`owner-registration-check`, `owner-register`, `owner-context`), trazabilidad logística multi-pedido, permisos móviles para `vendedor` y `conductor`, protocolo SSO HUB (`auth-via-hub`) y reportes PH con `includeProperty=true`. |
 
 ---
 **Elaborado y Aprobado por el Equipo Multidisciplinario de Ingeniería de GRAVY:**
@@ -775,4 +670,4 @@ Cualquier equipo de desarrollo móvil puede iniciar la construcción de la app s
 - *DevOps & Cloud Infrastructure Operations*
 - *Quality Assurance & Test Automation Guild*
 
-*Para el Líder de Proyecto — Noviembre de 2026.*
+*Para el Líder de Proyecto — 30 de Noviembre de 2026.*

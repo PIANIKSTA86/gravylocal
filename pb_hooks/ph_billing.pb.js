@@ -201,11 +201,11 @@ routerAdd("POST", "/api/ph/generate-period", (e) => {
       }
     }
 
-    // 6. Pre-cargar cartera contable de períodos anteriores para liquidación de mora
+    // 6. Pre-cargar cartera contable de períodos anteriores para liquidación de mora (por property_id)
     const overdueInvoicesByPropId = {};
     const paidByInvoiceNumber = {};
-    const netDebtByOwnerId = {};
-    const anticiposByOwnerId = {};
+    const netDebtByPropId = {};
+    const anticiposByPropId = {};
     const linesByOverdueInvoiceId = {};
 
     if (lateFeeRate > 0 && lateConceptSet.size > 0) {
@@ -219,8 +219,11 @@ routerAdd("POST", "/api/ph/generate-period", (e) => {
         ) || [];
 
         const oldInvIds = [];
+        const propIdByInvNum = {};
         for (const oi of oldInvs) {
           const pid = oi.getString("property_id");
+          const invNum = String(oi.getString("number") || "").trim().toUpperCase();
+          if (invNum) propIdByInvNum[invNum] = pid;
           if (!overdueInvoicesByPropId[pid]) overdueInvoicesByPropId[pid] = [];
           overdueInvoicesByPropId[pid].push(oi);
           oldInvIds.push("'" + oi.id + "'");
@@ -248,24 +251,35 @@ routerAdd("POST", "/api/ph/generate-period", (e) => {
           }
         }
 
-        const balanceRows = arrayOf(new DynamicModel({ third_party_id: "", net_13: -0, net_28: -0 }));
+        // Calcular deuda neta (13%) y anticipos (28%) por unidad (property_id) vía cross_doc_ref
+        const unitBalanceRows = arrayOf(new DynamicModel({ cross_doc_ref: "", net_13: -0, net_28: -0 }));
         $app.db().newQuery(
-          "SELECT t.third_party_id, " +
+          "SELECT tl.cross_doc_ref, " +
           "SUM(CASE WHEN a.code LIKE '13%' THEN (tl.debit - tl.credit) ELSE 0 END) AS net_13, " +
           "SUM(CASE WHEN a.code LIKE '28%' THEN (tl.credit - tl.debit) ELSE 0 END) AS net_28 " +
           "FROM tx_lines tl " +
           "JOIN transactions t ON t.id = tl.tx_id " +
           "JOIN accounts a ON a.id = tl.account_id " +
-          "WHERE t.status = 'active' AND t.date < '" + asOfStr + "' " +
-          "GROUP BY t.third_party_id"
-        ).all(balanceRows);
+          "WHERE t.status = 'active' AND t.date < {:asOfStr} " +
+          "GROUP BY tl.cross_doc_ref"
+        ).bind({ asOfStr }).all(unitBalanceRows);
 
-        for (const br of balanceRows) {
-          const tid = String(br.third_party_id || "").trim();
-          if (tid) {
-            netDebtByOwnerId[tid] = Math.max(0, Number(br.net_13 || 0) - Number(br.net_28 || 0));
-            anticiposByOwnerId[tid] = Math.max(0, Number(br.net_28 || 0) - Number(br.net_13 || 0));
+        for (const br of unitBalanceRows) {
+          const ref = String(br.cross_doc_ref || "").trim().toUpperCase();
+          if (!ref) continue;
+          let pid = "";
+          if (ref.startsWith("ANT-")) {
+            pid = ref.substring(4).toLowerCase();
+          } else if (ref.startsWith("ANTICIPO-")) {
+            const pts = ref.split("-");
+            if (pts.length >= 3) pid = pts.slice(2).join("-").toLowerCase();
+          } else {
+            const baseRef = ref.split("-").slice(0, 3).join("-");
+            pid = propIdByInvNum[baseRef] || propIdByInvNum[ref] || "";
           }
+          if (!pid) continue;
+          netDebtByPropId[pid] = (netDebtByPropId[pid] || 0) + Number(br.net_13 || 0);
+          anticiposByPropId[pid] = (anticiposByPropId[pid] || 0) + Number(br.net_28 || 0);
         }
 
         if (oldInvIds.length > 0) {
@@ -310,7 +324,7 @@ routerAdd("POST", "/api/ph/generate-period", (e) => {
             isDeliveryMonth = true;
             const [dYear, dMonth, dDay] = rawDelivery.split("-").map(Number);
             totalDaysInMonth = new Date(dYear, dMonth, 0).getDate();
-            billableDays = dDay <= 1 ? totalDaysInMonth : Math.max(1, totalDaysInMonth - dDay);
+            billableDays = dDay <= 1 ? totalDaysInMonth : Math.min(totalDaysInMonth, Math.max(1, totalDaysInMonth - dDay + 1));
             deliveryProportion = Math.min(1, Math.max(0.01, billableDays / totalDaysInMonth));
           }
         }
@@ -351,12 +365,12 @@ routerAdd("POST", "/api/ph/generate-period", (e) => {
           });
         }
 
-        // Cálculo de intereses de mora si aplica
+        // Cálculo de intereses de mora si aplica (evaluado estrictamente por property_id)
         if (lateFeeRate > 0 && lateConceptSet.size > 0) {
-          const ownerId = prop.getString("owner_id");
-          const netDebt = ownerId ? (netDebtByOwnerId[ownerId] ?? 999999) : 999999;
-          let anticipoDisp = ownerId ? (anticiposByOwnerId[ownerId] || 0) : 0;
+          const rawNet13 = Number(netDebtByPropId[prop.id] || 0);
+          let anticipoDisp = Math.max(0, Number(anticiposByPropId[prop.id] || 0));
           const overdueInvs = overdueInvoicesByPropId[prop.id] || [];
+          const netDebt = overdueInvs.length > 0 ? Math.max(0, rawNet13 - anticipoDisp) : 0;
 
           if (netDebt >= 0.01 && overdueInvs.length > 0) {
             let totalLate = 0;

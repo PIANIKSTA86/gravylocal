@@ -72,7 +72,7 @@ const pb = {
   },
 
   /** GET /api/collections/:col/records con filtro y paginación */
-  async list(collection, { filter = '', sort = '', page = 1, perPage = 200, expand = '', ignoreBranch = false, ignoreCostCenter = false } = {}) {
+  async list(collection, { filter = '', sort = '', page = 1, perPage = 200, expand = '', fields = '', skipTotal = false, ignoreBranch = false, ignoreCostCenter = false } = {}) {
     const branchScoped = ['transactions', 'tx_lines', 'invoices', 'purchase_invoices', 'inventory_movements', 'payroll_periods', 'pos_registers', 'pos_shifts', 'sales_orders', 'purchase_orders', 'niif_assets'];
     const activeBranchId = localStorage.getItem('active_branch_id');
     if (activeBranchId && activeBranchId !== 'TODAS' && activeBranchId !== 'ALL' && branchScoped.includes(collection) && !ignoreBranch) {
@@ -91,6 +91,8 @@ const pb = {
     if (filter) params.set('filter', filter);
     if (sort) params.set('sort', sort);
     if (expand) params.set('expand', expand);
+    if (fields) params.set('fields', fields);
+    if (skipTotal) params.set('skipTotal', '1');
     const res = await fetch(`${pb.baseUrl}/api/collections/${collection}/records?${params}`, {
       headers: this.headers(),
     });
@@ -98,17 +100,75 @@ const pb = {
     return res.json(); // { page, perPage, totalItems, totalPages, items: [...] }
   },
 
-  /** GET todos los registros paginando automaticamente */
-  async listAll(collection, options = {}) {
-    let page = 1;
-    const all = [];
-    while (true) {
-      const r = await this.list(collection, { ...options, page, perPage: (options as any)?.perPage || 200 });
-      all.push(...r.items);
-      if (page >= r.totalPages) break;
-      page++;
+  _catalogCache: new Map<string, { ts: number; data: any[] }>(),
+  _inFlightListAll: new Map<string, Promise<any[]>>(),
+  _cacheableCatalogs: new Set([
+    'accounts', 'account_types', 'third_parties', 'products',
+    'transaction_types', 'warehouses', 'branches', 'cost_centers',
+    'settings', 'dian_resolutions', 'bank_accounts'
+  ]),
+
+  _invalidateCache(collection: string) {
+    for (const key of Array.from(this._catalogCache.keys())) {
+      if (String(key).includes(`::${collection}::`)) {
+        this._catalogCache.delete(key as string);
+      }
     }
-    return all;
+  },
+
+  /** GET todos los registros paginando en paralelo (con caché de catálogos e in-flight dedup) */
+  async listAll(collection, options = {}) {
+    const opts: any = options || {};
+    const noCache = opts._noCache === true;
+    const isCacheable = !noCache && this._cacheableCatalogs.has(collection);
+    const cacheKey = `${this.baseUrl || ''}::${collection}::${JSON.stringify(opts)}`;
+
+    if (isCacheable) {
+      const cached = this._catalogCache.get(cacheKey);
+      if (cached && (Date.now() - cached.ts) < 30000) {
+        return cached.data;
+      }
+      const inFlight = this._inFlightListAll.get(cacheKey);
+      if (inFlight) return inFlight;
+    }
+
+    const fetchPromise = (async () => {
+      const perPage = opts.perPage || 500;
+      const first = await this.list(collection, { ...opts, page: 1, perPage });
+      const all = [...(first.items || [])];
+      const totalPages = Number(first.totalPages || 1);
+
+      if (totalPages > 1) {
+        const BATCH_SIZE = 4;
+        for (let start = 2; start <= totalPages; start += BATCH_SIZE) {
+          const end = Math.min(totalPages, start + BATCH_SIZE - 1);
+          const promises: Promise<any>[] = [];
+          for (let p = start; p <= end; p++) {
+            promises.push(this.list(collection, { ...opts, page: p, perPage, skipTotal: true }));
+          }
+          const results = await Promise.all(promises);
+          for (const r of results) {
+            if (r && r.items) all.push(...r.items);
+          }
+        }
+      }
+
+      if (isCacheable) {
+        this._catalogCache.set(cacheKey, { ts: Date.now(), data: all });
+      }
+      return all;
+    })();
+
+    if (isCacheable) {
+      this._inFlightListAll.set(cacheKey, fetchPromise);
+      try {
+        return await fetchPromise;
+      } finally {
+        this._inFlightListAll.delete(cacheKey);
+      }
+    }
+
+    return fetchPromise;
   },
 
   /** GET /api/collections/:col/records/:id */
@@ -165,6 +225,7 @@ const pb = {
       body,
     });
     if (!res.ok) throw await this._err(res);
+    this._invalidateCache(collection);
     return res.json();
   },
 
@@ -201,6 +262,7 @@ const pb = {
       body,
     });
     if (!res.ok) throw await this._err(res);
+    this._invalidateCache(collection);
     return res.json();
   },
 
@@ -211,6 +273,7 @@ const pb = {
       headers: this.headers(),
     });
     if (!res.ok && res.status !== 204) throw await this._err(res);
+    this._invalidateCache(collection);
     return true;
   },
 
@@ -248,6 +311,23 @@ const pb = {
   /** Verificar si el token actual sigue siendo valido */
   async authRefresh() {
     if (!this.authToken) return null;
+    try {
+      const parts = String(this.authToken).split('.');
+      if (parts.length === 3) {
+        const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const payload = JSON.parse(atob(b64));
+        if (payload && typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+          this.authToken = null;
+          this.currentUser = null;
+          return null;
+        }
+      }
+    } catch (_) {
+      // Si el token está malformado, limpiar sesión sin enviar petición 401
+      this.authToken = null;
+      this.currentUser = null;
+      return null;
+    }
     const res = await fetch(`${pb.baseUrl}/api/collections/users/auth-refresh`, {
       method: 'POST',
       headers: this.headers(),
@@ -324,9 +404,12 @@ const pb = {
       }
     }
     // Si hay errores de campo especificos, mostrarlos; si no, usar el mensaje generico
-    const msg = fieldErrors.length > 0
+    const rawMsg = fieldErrors.length > 0
       ? fieldErrors.join(' | ')
       : (body && body.message) || 'Error desconocido';
+    const msg = (typeof window !== 'undefined' && (window as any).translateText)
+      ? (window as any).translateText(rawMsg)
+      : rawMsg;
     const err: any = new Error(msg);
     err.status = res.status;
     err.data = body;
@@ -907,6 +990,10 @@ const API = {
   async approveTx(txId) {
     const tx = await pb.get('transactions', txId);
     if (tx.status !== 'draft') throw new Error('Solo se pueden aprobar transacciones en estado Borrador.');
+    if (typeof (window as any).isPeriodClosed === 'function' && tx.date) {
+      const closed = await (window as any).isPeriodClosed(tx.date);
+      if (closed) throw new Error(`El período ${String(tx.date).slice(0, 7)} está cerrado. No se puede aprobar la transacción.`);
+    }
     await pb.update('transactions', txId, { status: 'active' });
     await this.logAudit('APPROVE', 'transactions', txId, `TransacciÃ³n ${tx.number} aprobada`);
     return tx;
@@ -915,6 +1002,10 @@ const API = {
   async revertTxToDraft(txId) {
     const tx = await pb.get('transactions', txId);
     if (tx.status !== 'active') throw new Error('Solo se pueden revertir transacciones Activas a Borrador.');
+    if (typeof (window as any).isPeriodClosed === 'function' && tx.date) {
+      const closed = await (window as any).isPeriodClosed(tx.date);
+      if (closed) throw new Error(`El período ${String(tx.date).slice(0, 7)} está cerrado. No se puede revertir a Borrador.`);
+    }
     await pb.update('transactions', txId, { status: 'draft' });
     await this.logAudit('REVERT_DRAFT', 'transactions', txId, `TransacciÃ³n ${tx.number} revertida a Borrador`);
     return tx;
@@ -1834,7 +1925,7 @@ const API = {
   async updateInventoryMovement(movId: string, payload: any, linesData: any[]) {
     const mov = await pb.get('inventory_movements', movId);
     if (mov.status !== 'draft') {
-      throw new Error('Solo se pueden actualizar movimientos en estado borrador (draft).');
+      throw new Error('Solo se pueden actualizar movimientos en estado Borrador.');
     }
 
     const updatedMov = await pb.update('inventory_movements', movId, payload);
@@ -2921,11 +3012,96 @@ const API = {
 
   // ── Documento Soporte Electrónico (DS / NDS) — Módulo Desacoplado ──
 
+  /** Calcula el siguiente consecutivo disponible cruzando dian_resolutions y support_documents */
+  async getNextSupportDocumentNumber(resolutionId: string | null = null, prefixHint = '') {
+    let resolution: any = null;
+    if (resolutionId) {
+      resolution = await pb.get('dian_resolutions', resolutionId).catch(() => null);
+    }
+    const cleanHint = String(prefixHint || '').trim();
+    if (!resolution && cleanHint) {
+      const rList = await pb.list('dian_resolutions', {
+        filter: `active=true && prefix="${pb.escapeFilterValue(cleanHint)}"`,
+        perPage: 1,
+      }).catch(() => ({ items: [] }));
+      resolution = rList?.items?.[0] || null;
+    }
+
+    const prefix = String(resolution?.prefix || cleanHint || '').trim();
+    const minFrom = Number(resolution?.number_from || 1);
+    let maxUsed = Math.max(Number(resolution?.current_number || 0), minFrom - 1);
+
+    try {
+      const filter = prefix
+        ? `number ~ "${pb.escapeFilterValue(prefix)}"`
+        : 'number != ""';
+      const docs = await pb.listAll('support_documents', { filter, fields: 'number' }).catch(() => []);
+      for (const d of docs) {
+        const s = String(d?.number || '').trim();
+        if (!s || s.startsWith('BORR-') || s.startsWith('TEMP-')) continue;
+        if (prefix && !s.toUpperCase().startsWith(prefix.toUpperCase())) continue;
+        const m = s.match(/(\d+)$/);
+        if (m) {
+          const val = parseInt(m[1], 10);
+          if (!isNaN(val) && val > maxUsed) maxUsed = val;
+        }
+      }
+    } catch (_) { }
+
+    const nextNum = maxUsed + 1;
+    const formatted = prefix ? `${prefix}-${String(nextNum).padStart(8, '0')}` : String(nextNum).padStart(8, '0');
+    return { nextNum, formatted, resolution };
+  },
+
+  /** Actualiza current_number en dian_resolutions si el número asignado es mayor */
+  async advanceSupportDocumentResolution(resolutionId: string | null, docNumber: string) {
+    const raw = String(docNumber || '').trim();
+    if (!raw || raw === 'AUTO' || raw.startsWith('BORR-') || raw.startsWith('TEMP-')) return;
+    const m = raw.match(/(\d+)$/);
+    if (!m) return;
+    const numInt = parseInt(m[1], 10);
+    if (isNaN(numInt) || numInt <= 0) return;
+
+    try {
+      let res: any = null;
+      if (resolutionId) {
+        res = await pb.get('dian_resolutions', resolutionId).catch(() => null);
+      }
+      if (!res) {
+        const prefixMatch = raw.match(/^([A-Za-z0-9]+)-/);
+        if (prefixMatch) {
+          const rList = await pb.list('dian_resolutions', {
+            filter: `active=true && prefix="${pb.escapeFilterValue(prefixMatch[1])}"`,
+            perPage: 1,
+          }).catch(() => ({ items: [] }));
+          res = rList?.items?.[0] || null;
+        }
+      }
+      if (res && numInt > (Number(res.current_number) || 0)) {
+        await pb.update('dian_resolutions', res.id, { current_number: numInt });
+      }
+    } catch (_) { }
+  },
+
   async createSupportDocument(header: any, lines: any[]) {
     const self: any = (this && typeof this.logAudit === 'function') ? this : API;
-    const txTypeId = String(header?.tx_type_id || '').trim();
-    const docNumber = String(header?.number || '').trim();
+    let docNumber = String(header?.number || '').trim();
     if (!docNumber) throw new Error('El documento soporte debe tener un número asignado.');
+
+    // Evitar colisiones o número 'AUTO' verificando si ya existe en support_documents
+    const needsAuto = (docNumber === 'AUTO');
+    const dupList = !needsAuto
+      ? await pb.list('support_documents', {
+          filter: `number="${pb.escapeFilterValue(docNumber)}"`,
+          perPage: 1,
+        }).catch(() => ({ items: [] }))
+      : { items: [] };
+    const duplicate = dupList?.items?.[0] || null;
+    if (needsAuto || duplicate) {
+      const prefixHint = docNumber.includes('-') ? docNumber.split('-')[0] : '';
+      const nextInfo = await self.getNextSupportDocumentNumber(header?.dian_resolution_id || null, prefixHint);
+      docNumber = nextInfo.formatted;
+    }
 
     let subtotal = 0;
     let retTot = Number(header?.ret_total || 0);
@@ -2936,6 +3112,9 @@ const API = {
 
     const doc = await pb.create('support_documents', {
       ...header,
+      number: docNumber,
+      tx_number: (header?.tx_number && header.tx_number !== 'AUTO' && !duplicate) ? header.tx_number : docNumber,
+      supplier_ref: (header?.supplier_ref && header.supplier_ref !== 'AUTO' && !duplicate) ? header.supplier_ref : docNumber,
       doc_type: header.doc_type || 'DS',
       subtotal,
       total: subtotal,
@@ -2953,6 +3132,7 @@ const API = {
       });
     }
 
+    await self.advanceSupportDocumentResolution(header?.dian_resolution_id || null, doc.number);
     await self.logAudit('CREATE', 'SupportDocument', doc.id, `Creado borrador de Documento Soporte ${doc.number}`);
     return doc;
   },
@@ -3342,6 +3522,7 @@ const API = {
       supplier_ref: effectiveCrossDoc,
     });
 
+    await self.advanceSupportDocumentResolution(doc.dian_resolution_id || null, tx.number || doc.number);
     await self.logAudit('POST', 'SupportDocument', doc.id, `Contabilizado Documento Soporte ${tx.number || doc.number}`);
     return { doc, tx };
   },
@@ -3540,7 +3721,16 @@ const API = {
       } catch (_) { }
 
       const isPOS = !!inv.pos_shift_id;
-      const immediatePosting = isPOS || !!salesConfig?.operational?.immediate_posting;
+      let posConfig: any = null;
+      if (isPOS) {
+        try {
+          const rawPosCfg = await this.getSetting('pos_settings_v1');
+          if (rawPosCfg) posConfig = JSON.parse(rawPosCfg);
+        } catch (_) { }
+      }
+      const pendingDeliveryMode = !!inv.has_pending_delivery || inv.delivery_fulfillment_status === 'PENDIENTE_ENTREGA';
+      const fmtN = (v: any) => Number(v || 0).toLocaleString('es-CO', { maximumFractionDigits: 4 });
+      const immediatePosting = isPOS || !!salesConfig?.operational?.immediate_posting || !!salesConfig?.operational?.dian_dependent_posting;
       const isImportReservationMode = inv.delivery_fulfillment_status === 'RESERVADO_IMPORTACION' || !!inv.is_import_reservation;
 
       if (isImportReservationMode) {
@@ -3915,8 +4105,13 @@ const API = {
           }
         } catch (_) { }
 
-        const acc = await findAccByCode('233501');
-        return acc.id;
+        for (const fb of ['240805', '240801', '2408', '233501']) {
+          try {
+            const acc = await findAccByCode(fb);
+            if (acc) return acc.id;
+          } catch (_) { }
+        }
+        throw new Error('No se encontró cuenta contable para IVA Generado (2408).');
       };
 
       // ── Registro de Ingresos e IVA Consolidados ───────────────────────────
@@ -4032,12 +4227,12 @@ const API = {
         }
       }
 
-      // Unificación de Descuento (Header o Acumulado de Líneas)
+      // Unificación de Descuento (Header + Acumulado de Líneas sin duplicar)
       const headerDiscount = rDec(inv.discount_amount || 0);
-      // Si la factura tiene descuento en cabecera se respeta; de lo contrario solo si las líneas acumulan descuento comercial real (>= $1.00 COP)
-      const effectiveDiscount = headerDiscount >= 0.50
-        ? headerDiscount
-        : (totalLineDiscount >= 1.0 ? rDec(totalLineDiscount) : 0);
+      const effectiveDiscount = rDec(
+        (headerDiscount >= 0.50 ? headerDiscount : 0) +
+        (totalLineDiscount >= 1.0 ? totalLineDiscount : 0)
+      );
 
       // Débito de Descuento (UNICA LÍNEA si existe descuento comercial real)
       if (effectiveDiscount >= 0.50) {
@@ -4092,6 +4287,61 @@ const API = {
         }
       }
 
+      // ── Crédito de impuestos especiales POS (INC / Bolsas / ICUI-IBUA) ──
+      let posTaxMetaParsed: any = null;
+      const posTaxMatch = String(inv.notes || '').match(/\[POS_TAX_META:(.*?)\]/);
+      if (posTaxMatch && posTaxMatch[1]) {
+        try { posTaxMetaParsed = JSON.parse(posTaxMatch[1]); } catch (_) {}
+      }
+      const incTotalAmt = rDec(posTaxMetaParsed?.incTotal || lines.reduce((a: number, l: any) => a + Number(l.inc_amount || 0), 0));
+      const bagTotalAmt = rDec(posTaxMetaParsed?.bagTaxTotal || lines.reduce((a: number, l: any) => a + Number(l.bag_tax_amount || 0), 0));
+      const otherTaxTotalAmt = rDec(posTaxMetaParsed?.otherTaxTotal || lines.reduce((a: number, l: any) => a + Number(l.other_tax_amount || 0), 0));
+
+      const resolveOtherTaxAccount = async (prefCode: string, fallbacks: string[]) => {
+        const list = [prefCode, ...fallbacks].filter(Boolean);
+        for (const c of list) {
+          try {
+            const acc = await findAccByCode(c);
+            if (acc) return acc.id;
+          } catch (_) { }
+        }
+        return await resolveIvaAccount(0);
+      };
+
+      if (incTotalAmt > 0) {
+        const incAccId = await resolveOtherTaxAccount(posConfig?.accounting?.accounts?.inc_code || '249505', ['249505', '249501', '2495', '240805']);
+        txLines.push(await buildTxLine({
+          accountId: incAccId,
+          thirdPartyId: inv.customer_id,
+          debit: 0,
+          credit: incTotalAmt,
+          description: `Impoconsumo (INC) venta ${inv.number}`,
+          crossDocRef: inv.number,
+        }));
+      }
+      if (bagTotalAmt > 0) {
+        const bagAccId = await resolveOtherTaxAccount(posConfig?.accounting?.accounts?.bag_tax_code || '249510', ['249510', '249505', '2495', '240805']);
+        txLines.push(await buildTxLine({
+          accountId: bagAccId,
+          thirdPartyId: inv.customer_id,
+          debit: 0,
+          credit: bagTotalAmt,
+          description: `Impuesto Bolsas Plásticas venta ${inv.number}`,
+          crossDocRef: inv.number,
+        }));
+      }
+      if (otherTaxTotalAmt > 0) {
+        const otherAccId = await resolveOtherTaxAccount(posConfig?.accounting?.accounts?.other_tax_code || '249515', ['249515', '249505', '2495', '240805']);
+        txLines.push(await buildTxLine({
+          accountId: otherAccId,
+          thirdPartyId: inv.customer_id,
+          debit: 0,
+          credit: otherTaxTotalAmt,
+          description: `Otros impuestos (ICUI/IBUA) venta ${inv.number}`,
+          crossDocRef: inv.number,
+        }));
+      }
+
       // ── Desglose de retenciones aplicadas (Débito - Activo) ─────────────
       if (rDec(inv.ret_total || 0) > 0) {
         const mapToSalesRetAccount = (code) => {
@@ -4130,9 +4380,12 @@ const API = {
               if (rule) {
                 const minBase = Number(rule.min_base || 0) || 0;
                 const lineSub = rDec(line.subtotal || 0);
+                const lineIva = rDec(line.iva_amount || 0);
+                const baseType = String(rule.base_type || 'SUBTOTAL').toUpperCase();
+                const targetBase = baseType === 'IVA' ? lineIva : (baseType === 'TOTAL' ? rDec(lineSub + lineIva) : lineSub);
                 // En Nota Crédito NO se exige base mínima (Art. 1.2.4.16 DUT 1625/2016)
-                if (lineSub > 0 && (isCreditNote || lineSub >= minBase)) {
-                  const amt = rDec(lineSub * Number(rule.rate || 0) / 100);
+                if (targetBase > 0 && (isCreditNote || targetBase >= minBase)) {
+                  const amt = rDec(targetBase * Number(rule.rate || 0) / 100);
                   if (amt > 0) {
                     const acct = mapToSalesRetAccount(rule.account_code);
                     if (!retByAccount[acct]) retByAccount[acct] = { concept: rule.concept || 'Retención', amount: 0 };
@@ -4180,7 +4433,7 @@ const API = {
             const amt = rDec(base * Number(rule.rate || 0) / 100);
             if (amt <= 0) continue;
 
-            const assetCode = mapToSalesRetAccount(rule.account_code || '236540');
+            const assetCode = mapToSalesRetAccount(rule.account_code || '135515');
             const acc = await findAccByCode(assetCode);
             txLines.push(await buildTxLine({
               accountId: acc.id,
@@ -4330,7 +4583,7 @@ const API = {
       // ── Crear Transacción Contable ──────────────────────────────────
       let effectiveTxTypeId = String(inv.tx_type_id || '').trim();
       if (!effectiveTxTypeId) {
-        const code = inv.pos_shift_id ? 'POS' : 'FV';
+        const code = (inv.pos_shift_id && !inv.is_electronic) ? 'POS' : 'FV';
 
         // Intentar buscar por el prefijo del número de factura para asociarla a la serie contable correspondiente
         const invNum = String(inv.number || "").trim();
@@ -4364,7 +4617,8 @@ const API = {
       const txNumber = String(inv.tx_number || inv.number || 'AUTO').trim();
 
       let txCreated = null;
-      let movCreated = null;
+      const createdMovements: any[] = [];
+      const createdMovIds: string[] = [];
       try {
         // Buscar si ya existe una transacción vinculada o en borrador con este número
         let existingTx = null;
@@ -4410,8 +4664,6 @@ const API = {
 
         // ── Movimientos de Inventario (Soporte Multi-Bodega) ──────────────────
         let invMovId = inv.inv_movement_id || null;
-        const createdMovements: any[] = [];
-        const createdMovIds: string[] = [];
 
         if (invMovId) {
           const existingMov = await pb.get('inventory_movements', invMovId).catch(() => null);
@@ -6311,7 +6563,7 @@ const API = {
   },
 
   async billPhReservationDeposit(reservationId) {
-    const token = pb.token || localStorage.getItem('pb_token') || '';
+    const token = pb.authToken || localStorage.getItem('pb_token') || '';
     const res = await fetch(`${pb.baseUrl || ''}/api/ph/reservations/bill-deposit`, {
       method: 'POST',
       headers: {
@@ -6334,7 +6586,7 @@ const API = {
   },
 
   async getPhAssemblySummary(assemblyId) {
-    const token = pb.token || localStorage.getItem('pb_token') || '';
+    const token = pb.authToken || localStorage.getItem('pb_token') || '';
     const res = await fetch(`${pb.baseUrl || ''}/api/ph/assemblies/${encodeURIComponent(assemblyId)}/summary`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
@@ -6348,7 +6600,6 @@ const API = {
   async getPhPolls(assemblyId) {
     return pb.listAll('ph_polls', {
       filter: `assembly_id="${pb.escapeFilterValue(assemblyId)}"`,
-      sort: 'created',
     });
   },
 
@@ -6356,7 +6607,6 @@ const API = {
     return pb.listAll('ph_proxies', {
       filter: `assembly_id="${pb.escapeFilterValue(assemblyId)}"`,
       expand: 'property_id',
-      sort: '-created',
     });
   },
 
@@ -6365,6 +6615,32 @@ const API = {
       filter: `assembly_id="${pb.escapeFilterValue(assemblyId)}"`,
       expand: 'property_id',
       sort: '-checkin_at',
+    });
+  },
+
+  /** Gestión Documental y Cartelera Digital PH */
+  async getPhAnnouncements(opts = {}) {
+    const { page = 1, perPage = 50, filter = '', sort = '-is_pinned,-published_at' } = opts;
+    return pb.list('ph_announcements', { page, perPage, filter, sort });
+  },
+
+  async getPhDocuments(opts = {}) {
+    const { page = 1, perPage = 50, filter = '', sort = '-fiscal_year,-published_at' } = opts;
+    return pb.list('ph_documents', { page, perPage, filter, sort });
+  },
+
+  async getPhNoticeReads(recordType, recordId) {
+    return pb.listAll('ph_notice_reads', {
+      filter: `record_type="${pb.escapeFilterValue(recordType)}" && record_id="${pb.escapeFilterValue(recordId)}"`,
+      expand: 'user_id,property_id',
+      sort: '-read_at',
+    });
+  },
+
+  async getPhMobileUsersByProperty(propertyId) {
+    return pb.listAll('ph_mobile_users', {
+      filter: `property_ids ~ "${pb.escapeFilterValue(propertyId)}"`,
+      expand: 'third_party_id',
     });
   },
 
@@ -8411,6 +8687,70 @@ const API = {
   },
 
   /** Crea una importaciÃ³n con FormData para soporte de archivos */
+  /**
+   * Sincroniza propiedades adicionales (pesos unitarios, dimensiones, aduanas y empaque)
+   * desde líneas de importación hacia el maestro `products`, sin sobrescribir con vacíos.
+   */
+  async syncImportLinesToProducts(lines: any[], palletConfigs: any[] = [], markTraceability = false) {
+    if (!Array.isArray(lines) || !lines.length) return;
+    for (const l of lines) {
+      const prodId = String(l?.product_id || '').trim();
+      if (!prodId) continue;
+
+      const qty = Number(l.qty || 0);
+      const patch: Record<string, any> = {};
+
+      if (markTraceability) {
+        patch.track_lots = true;
+        patch.track_pallets = true;
+      }
+
+      const pesoNetoTot = Number(l.peso_neto_total || 0);
+      const pesoBrutoTot = Number(l.peso_bruto_total || 0);
+      if (pesoNetoTot > 0 && pesoBrutoTot > 0 && pesoBrutoTot >= pesoNetoTot && qty > 0) {
+        patch.peso_neto = Math.round((pesoNetoTot / qty) * 1000) / 1000;
+        patch.peso_bruto = Math.round((pesoBrutoTot / qty) * 1000) / 1000;
+      }
+
+      const largo = Number(l.largo_cm || 0);
+      const ancho = Number(l.ancho_cm || 0);
+      const alto = Number(l.alto_cm || 0);
+      if (largo > 0) patch.largo_cm = largo;
+      if (ancho > 0) patch.ancho_cm = ancho;
+      if (alto > 0) patch.alto_cm = alto;
+
+      const posArancel = String(l.posicion_arancelaria || '').trim();
+      if (posArancel) patch.posicion_arancelaria = posArancel;
+
+      const arancelRate = Number(l.arancel_rate);
+      if (Number.isFinite(arancelRate) && arancelRate >= 0 && l.arancel_rate !== undefined && l.arancel_rate !== null && l.arancel_rate !== '') {
+        patch.arancel_rate_default = arancelRate;
+      }
+
+      const paisOrigen = String(l.pais_origen || '').trim();
+      if (paisOrigen) patch.pais_origen = paisOrigen;
+
+      if (Array.isArray(palletConfigs) && palletConfigs.length) {
+        const linePallets = palletConfigs.filter((pc: any) =>
+          (l.id && pc.import_line_id === l.id) || (!pc.import_line_id && pc.product_id === prodId)
+        );
+        const firstPallet = linePallets[0];
+        if (firstPallet) {
+          const boxesPerPallet = Number(firstPallet.boxes_per_pallet || 0);
+          const unitsPerBox = Number(firstPallet.units_per_box || 0);
+          if (boxesPerPallet > 0) patch.cajas_en_pallet = boxesPerPallet;
+          if (unitsPerBox > 0) patch.und_empaque = unitsPerBox;
+        }
+      }
+
+      if (Object.keys(patch).length > 0) {
+        await pb.update('products', prodId, patch).catch((err: any) => {
+          console.warn(`[syncImportLinesToProducts] Aviso al sincronizar producto ${prodId}:`, err);
+        });
+      }
+    }
+  },
+
   async createImport(header: any, lines: any[], files: any = {}) {
     const formData = new FormData();
     // Incluir header; filtrar null, undefined y NaN para evitar valores invalidos en PocketBase
@@ -8496,6 +8836,7 @@ const API = {
       await pb.create('import_lines', lineData);
     }
 
+    await this.syncImportLinesToProducts(lines, [], false);
     await this.logAudit('CREATE', 'Import', record.id, `ImportaciÃ³n creada ${record.number}`);
     return record;
   },
@@ -8590,6 +8931,7 @@ const API = {
       }
     }
 
+    await this.syncImportLinesToProducts(lines, [], false);
     await this.logAudit('UPDATE', 'Import', importId, `ImportaciÃ³n actualizada ${record.number}`);
     return pb.get('imports', importId);
   },
@@ -9719,6 +10061,54 @@ const API = {
   },
 
   /** Finaliza la importación, traslada costo de Tránsito a Inventario y registra stock respetando estrictamente el % por proveedor */
+  /**
+   * Resuelve el registro en `third_parties` correspondiente a la empresa propia (ej. DOMESTIKO SAS)
+   * usando company_nit, settings.company.nit o company_name. Nunca hace fallback a proveedores.
+   */
+  async resolveCompanyThirdParty(): Promise<any | null> {
+    try {
+      const companyNit = (await this.getSetting('company_nit').catch(() => '')) || '';
+      const cleanNit = String(companyNit || '').replace(/\D/g, '');
+      if (cleanNit) {
+        const foundThird = await pb.list('third_parties', {
+          filter: `doc_number ~ "${pb.escapeFilterValue(cleanNit)}" || doc_number = "${pb.escapeFilterValue(cleanNit)}"`,
+          perPage: 1
+        }).catch(() => ({ items: [] }));
+        if (foundThird.items && foundThird.items.length) {
+          return foundThird.items[0];
+        }
+      }
+      const rawComp = await this.getSetting('company').catch(() => '');
+      if (rawComp) {
+        const compObj = typeof rawComp === 'string' ? JSON.parse(rawComp) : rawComp;
+        const cNit = String(compObj?.nit || '').replace(/\D/g, '');
+        if (cNit) {
+          const foundByCNit = await pb.list('third_parties', {
+            filter: `doc_number ~ "${pb.escapeFilterValue(cNit)}" || doc_number = "${pb.escapeFilterValue(cNit)}"`,
+            perPage: 1
+          }).catch(() => ({ items: [] }));
+          if (foundByCNit.items && foundByCNit.items.length) {
+            return foundByCNit.items[0];
+          }
+        }
+      }
+      const companyName = (await this.getSetting('company_name').catch(() => '')) || '';
+      const searchWord = String(companyName).trim().split(/\s+/)[0] || '';
+      if (searchWord && searchWord.length >= 3) {
+        const foundByName = await pb.list('third_parties', {
+          filter: `name ~ "${pb.escapeFilterValue(searchWord)}" || commercial_name ~ "${pb.escapeFilterValue(searchWord)}"`,
+          perPage: 1
+        }).catch(() => ({ items: [] }));
+        if (foundByName.items && foundByName.items.length) {
+          return foundByName.items[0];
+        }
+      }
+    } catch (e) {
+      console.warn('[resolveCompanyThirdParty] Aviso al resolver tercero de la empresa importadora:', e);
+    }
+    return null;
+  },
+
   async capitalizeImport(
     importId: string,
     warehouseId: string,
@@ -9752,54 +10142,12 @@ const API = {
       throw new Error('El valor total acumulado de la importación debe ser mayor a cero para capitalizar.');
     }
 
-    // Resolución dinámica del tercero de la empresa que realiza la importación (ej. DOMESTIKO SAS)
-    let companyThirdPartyId = '';
-    try {
-      const companyNit = (await this.getSetting('company_nit').catch(() => '')) || '';
-      const cleanNit = String(companyNit || '').replace(/\D/g, '');
-      if (cleanNit) {
-        const foundThird = await pb.list('third_parties', {
-          filter: `doc_number ~ "${pb.escapeFilterValue(cleanNit)}" || doc_number = "${pb.escapeFilterValue(cleanNit)}"`,
-          perPage: 1
-        }).catch(() => ({ items: [] }));
-        if (foundThird.items && foundThird.items.length) {
-          companyThirdPartyId = foundThird.items[0].id;
-        }
-      }
-      if (!companyThirdPartyId) {
-        const rawComp = await this.getSetting('company').catch(() => '');
-        if (rawComp) {
-          const compObj = typeof rawComp === 'string' ? JSON.parse(rawComp) : rawComp;
-          const cNit = String(compObj?.nit || '').replace(/\D/g, '');
-          if (cNit) {
-            const foundByCNit = await pb.list('third_parties', {
-              filter: `doc_number ~ "${pb.escapeFilterValue(cNit)}" || doc_number = "${pb.escapeFilterValue(cNit)}"`,
-              perPage: 1
-            }).catch(() => ({ items: [] }));
-            if (foundByCNit.items && foundByCNit.items.length) {
-              companyThirdPartyId = foundByCNit.items[0].id;
-            }
-          }
-        }
-      }
-      if (!companyThirdPartyId) {
-        // Fallback por nombre comercial o razón social (ej. DOMESTIKO SAS)
-        const companyName = (await this.getSetting('company_name').catch(() => '')) || 'DOMESTIKO';
-        const searchWord = companyName.split(/\s+/)[0] || 'DOMESTIKO';
-        const foundByName = await pb.list('third_parties', {
-          filter: `name ~ "${pb.escapeFilterValue(searchWord)}" || commercial_name ~ "${pb.escapeFilterValue(searchWord)}"`,
-          perPage: 1
-        }).catch(() => ({ items: [] }));
-        if (foundByName.items && foundByName.items.length) {
-          companyThirdPartyId = foundByName.items[0].id;
-        }
-      }
-    } catch (e) {
-      console.warn('[capitalizeImport] Aviso al resolver tercero de la empresa importadora:', e);
+    // El cierre en contabilidad y movimiento de entrada a bodega debe pertenecer estrictamente a la empresa importadora
+    const companyThirdParty = await this.resolveCompanyThirdParty();
+    if (!companyThirdParty?.id) {
+      throw new Error('No se encontró el tercero propio de la empresa importadora en Terceros (coincidente con el NIT/nombre configurado en Empresa). Regístralo antes de capitalizar para no asignar el cierre al proveedor internacional.');
     }
-
-    // El cierre en contabilidad y movimiento de entrada a bodega debe pertenecer a la empresa importadora
-    const thirdPartyCapitalize = companyThirdPartyId || imp.supplier_id || imp.forwarder_supplier_id || (lines.length ? lines[0].supplier_id : '') || pb.currentUser?.id || '';
+    const thirdPartyCapitalize = companyThirdParty.id;
 
     const wh = await pb.get('warehouses', warehouseId).catch(() => null);
     const whBranchId = wh?.branch_id || null;
@@ -10013,7 +10361,15 @@ const API = {
       }
     }
 
-    const lotConfigs = await this.getImportLotConfigs(importId).catch(() => []);
+    const [lotConfigs, palletConfigsForSync] = await Promise.all([
+      this.getImportLotConfigs(importId).catch(() => []),
+      pb.listAll('import_pallet_configs', {
+        filter: `import_id="${pb.escapeFilterValue(importId)}"`,
+        sort: 'created'
+      }).catch(() => []),
+    ]);
+
+    await this.syncImportLinesToProducts(lines, palletConfigsForSync, true);
 
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
@@ -10025,12 +10381,6 @@ const API = {
         notes: `Importación ${imp.number} - Línea ${i + 1}${l.lot_number ? ` (Lote: ${l.lot_number})` : ''}`,
         line_order: i + 1
       });
-
-      // Auto-habilitar trazabilidad de lotes y estibas en el producto maestro
-      await pb.update('products', l.product_id, {
-        track_lots: true,
-        track_pallets: true
-      }).catch(() => { });
 
       // Registrar o actualizar lotes en inventory_lots (multi-lote o fallback legacy)
       const lineLots = lotConfigs.filter((lc: any) => lc.import_line_id === l.id || (!lc.import_line_id && lc.product_id === l.product_id));
@@ -10820,7 +11170,7 @@ const API = {
       'UNPOST_PERIOD',
       'InmoInvoices',
       period,
-      `PerÃ­odo ${period}: descontabilizadas ${reverted}, omitidas ${skipped}, TX->draft ${txDraft}, TX->voided ${txVoided}`,
+      `Período ${period}: descontabilizadas ${reverted}, omitidas ${skipped}, TX a Borrador: ${txDraft}, TX Anuladas: ${txVoided}`,
     );
 
     return { period, total: invoices.length, reverted, skipped, txDraft, txVoided };
@@ -11853,6 +12203,15 @@ const API = {
       const rawCfg = await this.getSetting('returns_settings_v1');
       if (rawCfg) returnsConfig = JSON.parse(rawCfg);
     } catch (_) { }
+    let salesConfig: any = {};
+    try {
+      const rawSalesCfg = await this.getSetting('sales_settings_v2');
+      if (rawSalesCfg) salesConfig = JSON.parse(rawSalesCfg);
+    } catch (_) { }
+
+    const retAccCfg = returnsConfig.accounting || returnsConfig || {};
+    const salesRefundPolicy = salesConfig.refund_policy || {};
+    const salesAccCfg = salesConfig.accounting?.accounts || {};
 
     const isSale = ret.return_type === 'VENTA';
     const docLabel = isSale ? 'Devolución de Venta' : 'Devolución a Proveedor';
@@ -11887,15 +12246,21 @@ const API = {
       };
     };
 
-    let txTypeCode = isSale ? 'NC' : 'NDS';
-    let txTypeRes = await pb.list('transaction_types', { filter: `active=true && code="${txTypeCode}"`, perPage: 1 });
-    if (!txTypeRes.items.length && !isSale) {
-      txTypeRes = await pb.list('transaction_types', { filter: `active=true && (code="CM" || code="NC" || code="AJ")`, perPage: 1 });
+    let effectiveTxTypeId = '';
+    if (isSale && salesRefundPolicy.default_tx_type_id) {
+      effectiveTxTypeId = salesRefundPolicy.default_tx_type_id;
     }
-    if (!txTypeRes.items.length) {
-      txTypeRes = await pb.list('transaction_types', { filter: `active=true`, perPage: 1 });
+    if (!effectiveTxTypeId) {
+      let txTypeCode = isSale ? 'NC' : 'NDS';
+      let txTypeRes = await pb.list('transaction_types', { filter: `active=true && code="${txTypeCode}"`, perPage: 1 });
+      if (!txTypeRes.items.length && !isSale) {
+        txTypeRes = await pb.list('transaction_types', { filter: `active=true && (code="CM" || code="NC" || code="AJ")`, perPage: 1 });
+      }
+      if (!txTypeRes.items.length) {
+        txTypeRes = await pb.list('transaction_types', { filter: `active=true`, perPage: 1 });
+      }
+      effectiveTxTypeId = txTypeRes.items[0]?.id;
     }
-    const effectiveTxTypeId = txTypeRes.items[0]?.id;
 
     const crossRef = ret.settlement_mode === 'CRUCE_DOC_ORIGINAL'
       ? (ret.expand?.invoice_id?.number || ret.expand?.purchase_invoice_id?.number || ret.number)
@@ -11903,7 +12268,7 @@ const API = {
 
     if (isSale) {
       // 1. Débito a Devoluciones en Ventas (417505)
-      const salesRefundCode = returnsConfig.refund_sale_code || '417505';
+      const salesRefundCode = retAccCfg.refund_sale_code || salesRefundPolicy.refund_account_code || salesAccCfg.refund_code || '417505';
       const refAcc = await findAccByCode(salesRefundCode);
       txLines.push(await buildTxLine({
         accountId: refAcc.id,
@@ -11916,7 +12281,7 @@ const API = {
 
       // 2. Débito a IVA Reversado (240805)
       if (ret.iva_total > 0) {
-        const ivaAcc = await findAccByCode(returnsConfig.iva_sale_code || '240805');
+        const ivaAcc = await findAccByCode(retAccCfg.iva_sale_code || '240805');
         txLines.push(await buildTxLine({
           accountId: ivaAcc.id,
           thirdPartyId: ret.third_party_id,
@@ -11925,6 +12290,37 @@ const API = {
           description: `IVA reversado por devolución ${ret.number}`,
           crossDocRef: crossRef,
         }));
+      }
+
+      // 2B. Débito a INC / Bolsas / ICUI reversados si aplica
+      const retTaxMatch = String(ret.reason_notes || '').match(/\[RET_TAX_META:(.*?)\]/);
+      if (retTaxMatch && retTaxMatch[1]) {
+        try {
+          const rtm = JSON.parse(retTaxMatch[1]);
+          const revOtherTaxes = [
+            { amt: rDec(rtm.incSum || 0), codes: ['249505', '249501', '240805'], label: 'INC reversado' },
+            { amt: rDec(rtm.bagSum || 0), codes: ['249510', '249505', '240805'], label: 'Imp. Bolsas reversado' },
+            { amt: rDec(rtm.otherTaxSum || 0), codes: ['249515', '249505', '240805'], label: 'ICUI/IBUA reversado' },
+          ];
+          for (const ot of revOtherTaxes) {
+            if (ot.amt > 0) {
+              let otAcc = null;
+              for (const c of ot.codes) {
+                try { otAcc = await findAccByCode(c); if (otAcc) break; } catch (_) {}
+              }
+              if (otAcc) {
+                txLines.push(await buildTxLine({
+                  accountId: otAcc.id,
+                  thirdPartyId: ret.third_party_id,
+                  debit: ot.amt,
+                  credit: 0,
+                  description: `${ot.label} por devolución ${ret.number}`,
+                  crossDocRef: crossRef,
+                }));
+              }
+            }
+          }
+        } catch (_) {}
       }
 
       // 3. Crédito a Retenciones reversadas
@@ -11942,7 +12338,7 @@ const API = {
 
       // 4. Contrapartida Financiera (Crédito a Cartera / Anticipo / Caja)
       if (ret.settlement_mode === 'SALDO_A_FAVOR') {
-        const antAcc = await findAccByCode(returnsConfig.advance_customer_code || '280505');
+        const antAcc = await findAccByCode(retAccCfg.advance_customer_code || '280505');
         txLines.push(await buildTxLine({
           accountId: antAcc.id,
           thirdPartyId: ret.third_party_id,
@@ -11952,7 +12348,7 @@ const API = {
           crossDocRef: ret.number,
         }));
       } else if (ret.settlement_mode === 'REEMBOLSO_INMEDIATO') {
-        const cashAcc = await findAccByCode(returnsConfig.cash_code || '110505');
+        const cashAcc = await findAccByCode(retAccCfg.cash_code || salesAccCfg.cash_code || '110505');
         txLines.push(await buildTxLine({
           accountId: cashAcc.id,
           thirdPartyId: ret.third_party_id,
@@ -11962,7 +12358,7 @@ const API = {
           crossDocRef: ret.number,
         }));
       } else {
-        const cxcAcc = await findAccByCode(returnsConfig.cxc_code || '130505');
+        const cxcAcc = await findAccByCode(retAccCfg.cxc_code || salesAccCfg.receivable_code || '130505');
         txLines.push(await buildTxLine({
           accountId: cxcAcc.id,
           thirdPartyId: ret.third_party_id,

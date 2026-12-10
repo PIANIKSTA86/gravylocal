@@ -89,14 +89,17 @@ export async function renderMisReservasVendedor(container: HTMLElement) {
         
         <!-- Top Header Móvil -->
         <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <div>
+          <div class="flex items-center gap-2">
             <h3 class="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
               <span class="w-8 h-8 rounded-xl bg-[#006876] text-white flex items-center justify-center text-sm shadow-xs">
                 <i class="fas fa-boxes-packing"></i>
               </span>
               <span>Mis Reservas de Preventa</span>
             </h3>
-            <p class="text-xs text-slate-500 mt-0.5">Seguimiento a pedidos de mercancía en tránsito y fechas de arribo (ETA).</p>
+            ${((window as any).gravyInfoTip || (() => ''))({
+              title: 'Mis Reservas de Preventa',
+              whatIs: 'Seguimiento en tiempo real a pedidos de mercancía en tránsito y fechas estimadas de arribo (ETA).',
+            })}
           </div>
 
           <div class="flex items-center gap-2">

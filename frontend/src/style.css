@@ -68,6 +68,27 @@
     --accent-violet-strong: #6D28D9;
     --accent-soft: #F5F3FF;
     --accent-glow: rgba(124, 58, 237, 0.12);
+
+    /* Tokens semánticos web-design-system para Módulo de Importaciones */
+    --imp-primary: hsl(222, 89%, 60%);
+    --imp-bg-surface: hsl(0, 0%, 100%);
+    --imp-bg-subtle: hsl(220, 20%, 97%);
+    --imp-bg-kpi: #F5F3FF;
+    --imp-border-kpi: #DDD6FE;
+    --imp-text-main: hsl(222, 47%, 11%);
+    --imp-text-muted: hsl(215, 16%, 47%);
+    --imp-border-subtle: hsl(214, 32%, 91%);
+    --imp-border-strong: hsl(214, 20%, 82%);
+  }
+  [data-theme="dark"], .dark {
+    --imp-bg-surface: hsl(222, 47%, 7%);
+    --imp-bg-subtle: hsl(220, 40%, 11%);
+    --imp-bg-kpi: hsla(262, 60%, 25%, 0.25);
+    --imp-border-kpi: hsla(262, 60%, 50%, 0.35);
+    --imp-text-main: hsl(210, 40%, 98%);
+    --imp-text-muted: hsl(215, 20%, 65%);
+    --imp-border-subtle: hsl(217, 33%, 17%);
+    --imp-border-strong: hsl(217, 33%, 25%);
   }
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #DDD6FE var(--bg-deep); }
   ::-webkit-scrollbar { width: 5px; height: 5px; }
@@ -1499,4 +1520,178 @@
     display: flex;
     align-items: center;
   }
-  
+
+  /* Módulo de Importaciones — web-design-system */
+  .imp-surface {
+    background: var(--imp-bg-surface);
+    color: var(--imp-text-main);
+    border: 1px solid var(--imp-border-subtle);
+  }
+  .imp-kpi-card {
+    background: var(--imp-bg-kpi);
+    border: 1px solid var(--imp-border-kpi);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: 0 1px 3px rgba(124, 58, 237, 0.04);
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .imp-kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.08);
+  }
+  .imp-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+  .imp-drawer-panel {
+    animation: slideInRight 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @media (max-width: 767px) {
+    .imp-touch-target {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
+
+  /* ── Ayuda Contextual Global (gravyInfoTip) ── */
+  .gravy-info-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: hsl(215, 16%, 55%);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    vertical-align: middle;
+    margin-left: 5px;
+    flex-shrink: 0;
+    transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  @media (pointer: coarse), (max-width: 767px) {
+    .gravy-info-btn::after {
+      content: "";
+      position: absolute;
+      inset: -12px;
+    }
+  }
+  .gravy-info-btn:hover,
+  .gravy-info-btn:focus-visible,
+  .gravy-info-btn[aria-expanded="true"] {
+    background: hsl(226, 100%, 97%);
+    border-color: hsl(239, 84%, 74%);
+    color: hsl(243, 75%, 52%);
+    outline: none;
+  }
+  .gravy-info-btn:focus-visible {
+    outline: 2px solid hsl(239, 84%, 67%);
+    outline-offset: 2px;
+  }
+  .gravy-info-btn:active {
+    transform: scale(0.94);
+  }
+  .gravy-info-popover {
+    position: fixed;
+    z-index: 99999;
+    width: min(350px, calc(100vw - 24px));
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    color: hsl(222, 47%, 18%);
+    border: 1px solid hsl(214, 32%, 89%);
+    border-radius: 12px;
+    padding: 12px 14px;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.06),
+      0 10px 22px -4px rgba(15, 23, 42, 0.14),
+      0 20px 32px -12px rgba(79, 70, 229, 0.14);
+    font-size: 12px;
+    line-height: 1.48;
+    pointer-events: auto;
+    animation: gravyInfoPopIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .gravy-info-popover-title {
+    font-weight: 700;
+    font-size: 12.5px;
+    color: hsl(222, 47%, 11%);
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .gravy-info-close {
+    color: hsl(215, 16%, 55%);
+    font-size: 14px;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .gravy-info-close:hover {
+    background: hsl(210, 40%, 96%);
+    color: hsl(222, 47%, 11%);
+  }
+  .gravy-info-normative {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: hsl(243, 60%, 46%);
+    background: hsl(226, 100%, 96%);
+    border: 1px solid hsl(226, 90%, 90%);
+    border-radius: 6px;
+    padding: 2px 7px;
+    margin-bottom: 6px;
+  }
+  .gravy-info-popover-row {
+    margin-top: 5px;
+    color: hsl(215, 19%, 35%);
+  }
+  .gravy-info-popover-row strong {
+    color: hsl(222, 47%, 20%);
+    font-weight: 600;
+  }
+  .gravy-info-bullets {
+    margin: 6px 0 0 0;
+    padding-left: 16px;
+    list-style: disc;
+    color: hsl(215, 19%, 35%);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  [data-theme="dark"] .gravy-info-popover,
+  .dark .gravy-info-popover {
+    background: rgba(15, 23, 42, 0.92);
+    color: hsl(210, 40%, 94%);
+    border-color: hsl(217, 33%, 22%);
+  }
+  [data-theme="dark"] .gravy-info-popover-title,
+  .dark .gravy-info-popover-title,
+  [data-theme="dark"] .gravy-info-popover-row strong,
+  .dark .gravy-info-popover-row strong {
+    color: hsl(210, 40%, 98%);
+  }
+  [data-theme="dark"] .gravy-info-popover-row,
+  .dark .gravy-info-popover-row,
+  [data-theme="dark"] .gravy-info-bullets,
+  .dark .gravy-info-bullets {
+    color: hsl(215, 20%, 72%);
+  }
+  @keyframes gravyInfoPopIn {
+    from { opacity: 0; transform: translateY(4px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }

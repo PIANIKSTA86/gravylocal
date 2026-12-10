@@ -175,18 +175,18 @@ function phOpsValidateReservation(e, isUpdate) {
   }
 }
 
-onRecordBeforeCreateRequest((e) => {
+onRecordCreateRequest((e) => {
   phOpsValidateReservation(e, false);
   e.next();
 }, 'ph_reservations');
 
-onRecordBeforeUpdateRequest((e) => {
+onRecordUpdateRequest((e) => {
   phOpsValidateReservation(e, true);
   e.next();
 }, 'ph_reservations');
 
 // ── PQRS: Consecutivo atómico + vencimiento Ley 1755 ─────────────────────────
-onRecordBeforeCreateRequest((e) => {
+onRecordCreateRequest((e) => {
   const rec = e.record;
   const todayCompact = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const prefix = `PQR-${todayCompact}-`;

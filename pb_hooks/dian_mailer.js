@@ -21,26 +21,43 @@ function syncSmtpSettings() {
   const smtpEnabled = getSetting("smtp_enabled", "0") === "1";
   try {
     const pbSettings = $app.settings();
+    let changed = false;
     if (smtpEnabled) {
       const host = getSetting("smtp_host", "");
       const port = parseInt(getSetting("smtp_port", "587"), 10);
       const user = getSetting("smtp_username", "");
       const pass = String(getSetting("smtp_password", "")).replace(/\s+/g, "");
-      const senderName = getSetting("smtp_sender_name", "");
-      const senderAddr = getSetting("smtp_sender_address", "");
+      const senderName = getSetting("smtp_sender_name", "") || getSetting("company_name", "GRAVY S.A.S");
+      const senderAddr = getSetting("smtp_sender_address", "") || user;
+      const tls = (port === 465);
 
-      pbSettings.smtp.enabled = true;
-      pbSettings.smtp.host = host;
-      pbSettings.smtp.port = port;
-      pbSettings.smtp.username = user;
-      pbSettings.smtp.password = pass;
-      pbSettings.smtp.tls = (port === 465);
-      pbSettings.meta.senderName = senderName || getSetting("company_name", "GRAVY S.A.S");
-      pbSettings.meta.senderAddress = senderAddr || user;
-    } else {
+      if (
+        pbSettings.smtp.enabled !== true ||
+        pbSettings.smtp.host !== host ||
+        pbSettings.smtp.port !== port ||
+        pbSettings.smtp.username !== user ||
+        pbSettings.smtp.password !== pass ||
+        pbSettings.smtp.tls !== tls ||
+        pbSettings.meta.senderName !== senderName ||
+        pbSettings.meta.senderAddress !== senderAddr
+      ) {
+        pbSettings.smtp.enabled = true;
+        pbSettings.smtp.host = host;
+        pbSettings.smtp.port = port;
+        pbSettings.smtp.username = user;
+        pbSettings.smtp.password = pass;
+        pbSettings.smtp.tls = tls;
+        pbSettings.meta.senderName = senderName;
+        pbSettings.meta.senderAddress = senderAddr;
+        changed = true;
+      }
+    } else if (pbSettings.smtp.enabled !== false) {
       pbSettings.smtp.enabled = false;
+      changed = true;
     }
-    $app.save(pbSettings);
+    if (changed) {
+      $app.save(pbSettings);
+    }
   } catch (err) {
     console.error("[GRAVY DIAN SMTP SYNC] Falló al aplicar settings SMTP locales a PocketBase:", err);
   }
@@ -201,11 +218,11 @@ function sendInvoiceEmailHelper(txId, customEmail) {
       badgeText = "Ajuste a Documento Soporte";
       badgeBg = "#FEE2E2";
       badgeColor = "#991B1B";
-    } else if (docTypeCode === "03") {
+    } else if (docTypeCode === "91") {
       badgeText = "Nota Crédito DIAN";
       badgeBg = "#F3E8FF";
       badgeColor = "#6B21A8";
-    } else if (docTypeCode === "02") {
+    } else if (docTypeCode === "92") {
       badgeText = "Nota Débito DIAN";
       badgeBg = "#FFEDD5";
       badgeColor = "#9A3412";
@@ -215,13 +232,14 @@ function sendInvoiceEmailHelper(txId, customEmail) {
       badgeColor = "#0369A1";
     }
 
+    const safeTxLookupId = String(resolvedTxId || txId).replace(/'/g, "''");
     let totalVal = 0;
     try {
-      const invRec = $app.findFirstRecordByFilter("invoices", "tx_id = '" + txId + "'");
+      const invRec = $app.findFirstRecordByFilter("invoices", "tx_id = '" + safeTxLookupId + "'");
       totalVal = invRec.getFloat("total") || 0;
     } catch (_) {
       try {
-        const purRec = $app.findFirstRecordByFilter("purchase_invoices", "tx_id = '" + txId + "'");
+        const purRec = $app.findFirstRecordByFilter("purchase_invoices", "tx_id = '" + safeTxLookupId + "'");
         totalVal = purRec.getFloat("total") || 0;
         isPurchase = true;
       } catch (_2) { }
@@ -247,10 +265,10 @@ function sendInvoiceEmailHelper(txId, customEmail) {
     try {
       let invRec = null;
       try {
-        invRec = $app.findFirstRecordByFilter("invoices", "tx_id = '" + txId + "'");
+        invRec = $app.findFirstRecordByFilter("invoices", "tx_id = '" + safeTxLookupId + "'");
       } catch (_) {
         try {
-          invRec = $app.findFirstRecordByFilter("purchase_invoices", "tx_id = '" + txId + "'");
+          invRec = $app.findFirstRecordByFilter("purchase_invoices", "tx_id = '" + safeTxLookupId + "'");
         } catch (_2) { }
       }
 
@@ -582,7 +600,8 @@ function sendInvoiceEmailHelper(txId, customEmail) {
     };
   } catch (err) {
     const errMsg = String(err && err.message ? err.message : err || "Error desconocido al enviar correo");
-    console.error("[GRAVY HOOK] Falló al enviar correo en helper:", errMsg);
+    const docNumLog = docRecord ? (docRecord.getString("document_number") || txId) : txId;
+    console.error(`[GRAVY-ALERT][EMAIL-FAILED] doc=${docNumLog} txId=${txId} error=${errMsg}`);
     if (docRecord) {
       try {
         $app.db().newQuery(

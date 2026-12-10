@@ -91,16 +91,24 @@ function _renderPhPage(c, activeTab) {
     { id: 'reservas',    label: 'Reservas',       icon: 'fa-calendar-check'      },
     { id: 'pqrs',        label: 'PQRs',           icon: 'fa-comments'            },
     { id: 'votaciones',  label: 'Votaciones PH',  icon: 'fa-check-to-slot'       },
+    { id: 'documentos',  label: 'Documental',     icon: 'fa-folder-open'         },
     { id: 'config',      label: 'Configuración',  icon: 'fa-sliders'             },
   ];
 
   c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">
           <i class="fas fa-city mr-2" style="color:#7C3AED"></i>Copropiedades
         </h3>
-        <p class="text-sm" style="color:#6B7280">Propiedad Horizontal — Gestión integral de conjuntos residenciales y comerciales.</p>
+        <span class="badge badge-indigo text-[11px] font-semibold">Ley 675/2001</span>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Propiedad Horizontal (PH)',
+          normative: 'Ley 675 de 2001 · Orientación Técnica CTCP 015',
+          whatIs: 'Gestión integral de conjuntos residenciales, comerciales y mixtos.',
+          purpose: 'Administrar inmuebles, coeficientes de copropiedad, facturación masiva de expensas, recaudo e intereses de mora.',
+          howItWorks: 'Navega por las pestañas para configurar unidades, generar cuotas mensuales y consultar cartera.',
+        })}
       </div>
     </div>
     <div class="flex gap-1 mb-5 border-b flex-wrap" style="border-color:#E5E7EB">
@@ -122,6 +130,7 @@ function _renderPhPage(c, activeTab) {
     if (tabId === 'reservas')    renderPhReservas(tabContent);
     if (tabId === 'pqrs')        renderPhPqrs(tabContent);
     if (tabId === 'votaciones')  renderPhVotaciones(tabContent);
+    if (tabId === 'documentos')  renderPhDocumentos(tabContent);
     if (tabId === 'config')      renderPhConfig(tabContent);
   }
 
@@ -927,8 +936,6 @@ async function openPhPayInvoiceModal(invoiceId, btn) {
               <div class="flex gap-1">
                 <button class="btn btn-outline btn-sm ph-inv-view" data-id="${esc(invoiceId)}" title="Ver detalle"><i class="fas fa-eye"></i></button>
                 <button class="btn btn-outline btn-sm ph-inv-download-pdf" data-id="${esc(invoiceId)}" title="Descargar PDF" style="color:#DC2626;border-color:#FCA5A5"><i class="fas fa-file-pdf"></i></button>
-                ${can('canApprove') ? `<button class="btn btn-outline btn-sm ph-inv-unpost" data-id="${esc(invoiceId)}" title="Descontabilizar factura"
-                  style="color:#7C3AED;border-color:#DDD6FE"><i class="fas fa-rotate-left"></i></button>` : ''}
               </div>`;
             attachPhInvActions();
           }
@@ -2545,20 +2552,48 @@ async function renderPhUnidades(c) {
   try {
     const properties = await API.getPhProperties(false);
     const canEditUnits = can('canWrite');
-    const active   = properties.filter(p => p.active !== false).length;
+    const activeProps = properties.filter(p => p.active !== false);
+    const active   = activeProps.length;
     const inactive = properties.length - active;
+    const totalCoef = Math.round(activeProps.reduce((s, p) => s + Number(p.coef_participacion || 0), 0) * 10000) / 10000;
+    const coefOk = Math.abs(totalCoef - 100) <= 0.01;
+    const coefColor = coefOk ? '#059669' : (totalCoef > 100.01 ? '#DC2626' : '#D97706');
+    const coefBg    = coefOk ? '#ECFDF5' : (totalCoef > 100.01 ? '#FEE2E2' : '#FEF3C7');
+    const towers = Array.from(new Set(properties.map(p => String(p.tower || '').trim()).filter(Boolean))).sort();
 
     c.innerHTML = `
-      <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mb-5">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
         ${phKpi('Total unidades',  properties.length, 'fas fa-building',    '#7C3AED', '#F5F3FF')}
         ${phKpi('Activas',         active,             'fas fa-check-circle','#059669', '#ECFDF5')}
         ${phKpi('Inactivas',       inactive,           'fas fa-pause-circle','#C46516', '#FFF8F0')}
+        ${phKpi('Coef. Total (Ley 675)', `${totalCoef.toFixed(4)}%`, 'fas fa-chart-pie', coefColor, coefBg)}
       </div>
+      ${!coefOk && active > 0 ? `
+        <div class="mb-4 p-3 rounded-xl border text-xs flex items-center justify-between gap-2"
+          style="background:${coefBg};border-color:${coefColor}33;color:${coefColor}">
+          <span><i class="fas fa-triangle-exclamation mr-1.5"></i>
+            <strong>Alerta Ley 675 (Art. 25):</strong> La suma de coeficientes de unidades activas es <strong>${totalCoef.toFixed(4)}%</strong> (debe sumar exactamente 100.0000%).
+          </span>
+        </div>` : ''}
       <div class="bg-white rounded-2xl border overflow-hidden" style="border-color:#F0F0F0">
-        <div class="px-5 py-3 border-b flex items-center justify-between" style="border-color:#F0F0F0">
+        <div class="px-5 py-3 border-b flex items-center justify-between flex-wrap gap-2" style="border-color:#F0F0F0">
           <span class="font-bold text-sm" style="color:#0D2137">Unidades Habitacionales</span>
-          <div class="flex gap-2">
-            <input id="ph-unit-search" class="form-input text-sm" placeholder="Buscar..." style="max-width:200px">
+          <div class="flex gap-2 flex-wrap">
+            <input id="ph-unit-search" class="form-input text-sm" placeholder="Buscar..." style="max-width:170px">
+            <select id="ph-unit-type-filter" class="form-input text-sm" style="max-width:140px">
+              <option value="">Todos los tipos</option>
+              ${PH_UNIT_TYPES.map(t => `<option value="${t}">${t}</option>`).join('')}
+            </select>
+            ${towers.length ? `
+              <select id="ph-unit-tower-filter" class="form-input text-sm" style="max-width:130px">
+                <option value="">Todas las torres</option>
+                ${towers.map(tw => `<option value="${esc(tw)}">${esc(tw)}</option>`).join('')}
+              </select>` : ''}
+            <select id="ph-unit-status-filter" class="form-input text-sm" style="max-width:130px">
+              <option value="">Todos estados</option>
+              <option value="active">Activas</option>
+              <option value="inactive">Inactivas</option>
+            </select>
             ${canEditUnits ? `
             <button class="btn btn-outline btn-sm" id="ph-unit-import-btn" title="Cargar unidades masivamente desde Excel o CSV">
               <i class="fas fa-file-excel mr-1 text-emerald-600"></i>Carga Masiva
@@ -2591,12 +2626,41 @@ async function renderPhUnidades(c) {
         </div>
       </div>`;
 
-    document.getElementById('ph-unit-search')?.addEventListener('input', debounce(() => {
-      const q = (document.getElementById('ph-unit-search')?.value || '').toLowerCase();
-      document.querySelectorAll('#ph-units-tbody tr').forEach(row => {
-        row.style.display = q && !row.textContent.toLowerCase().includes(q) ? 'none' : '';
+    const applyUnitFilters = () => {
+      const q = ((document.getElementById('ph-unit-search') as HTMLInputElement)?.value || '').toLowerCase();
+      const fType = (document.getElementById('ph-unit-type-filter') as HTMLSelectElement)?.value || '';
+      const fTower = (document.getElementById('ph-unit-tower-filter') as HTMLSelectElement)?.value || '';
+      const fStatus = (document.getElementById('ph-unit-status-filter') as HTMLSelectElement)?.value || '';
+      const filtered = properties.filter(p => {
+        if (fType && p.unit_type !== fType) return false;
+        if (fTower && String(p.tower || '').trim() !== fTower) return false;
+        const isAct = p.active !== false;
+        if (fStatus === 'active' && !isAct) return false;
+        if (fStatus === 'inactive' && isAct) return false;
+        if (q) {
+          const hay = `${p.code || ''} ${p.name || ''} ${p.apartment || ''} ${p.tower || ''} ${p.matricula_inmobiliaria || ''} ${p.assigned_parking || ''} ${p.expand?.owner_id?.name || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
       });
-    }, 150));
+      document.getElementById('ph-units-tbody').innerHTML = renderPhUnitRows(filtered, canEditUnits);
+      if (canEditUnits) {
+        c.querySelectorAll('.ph-unit-edit').forEach(btn => {
+          btn.addEventListener('click', () => openPhUnitModal((btn as HTMLElement).dataset.id, c));
+        });
+        c.querySelectorAll('.ph-unit-mobile').forEach(btn => {
+          btn.addEventListener('click', () => openPhUnitMobileUsersModal((btn as HTMLElement).dataset.id, c));
+        });
+        c.querySelectorAll('.ph-unit-toggle').forEach(btn => {
+          btn.addEventListener('click', () => togglePhUnit((btn as HTMLElement).dataset.id, (btn as HTMLElement).dataset.active === 'true', c));
+        });
+      }
+    };
+
+    document.getElementById('ph-unit-search')?.addEventListener('input', debounce(applyUnitFilters, 150));
+    document.getElementById('ph-unit-type-filter')?.addEventListener('change', applyUnitFilters);
+    document.getElementById('ph-unit-tower-filter')?.addEventListener('change', applyUnitFilters);
+    document.getElementById('ph-unit-status-filter')?.addEventListener('change', applyUnitFilters);
 
     document.getElementById('ph-unit-import-btn')?.addEventListener('click', () => {
       if (typeof (window as any)._openMassPhUnitsImportModal === 'function') {
@@ -2609,6 +2673,9 @@ async function renderPhUnidades(c) {
     if (canEditUnits) {
       c.querySelectorAll('.ph-unit-edit').forEach(btn => {
         btn.addEventListener('click', () => openPhUnitModal(btn.dataset.id, c));
+      });
+      c.querySelectorAll('.ph-unit-mobile').forEach(btn => {
+        btn.addEventListener('click', () => openPhUnitMobileUsersModal((btn as HTMLElement).dataset.id, c));
       });
       c.querySelectorAll('.ph-unit-toggle').forEach(btn => {
         btn.addEventListener('click', () => togglePhUnit(btn.dataset.id, btn.dataset.active === 'true', c));
@@ -2632,7 +2699,14 @@ function renderPhUnitRows(properties, canEditUnits = can('canWrite')) {
     const dDate   = p.delivery_date ? String(p.delivery_date).slice(0, 10) : '';
     return `<tr>
       <td class="font-mono text-xs font-bold">${esc(p.code)}</td>
-      <td class="font-semibold" style="color:#0D2137">${esc(p.name)}</td>
+      <td>
+        <div class="font-semibold" style="color:#0D2137">${esc(p.name)}</div>
+        ${(p.matricula_inmobiliaria || p.assigned_parking) ? `
+          <div class="text-[11px] flex flex-wrap gap-1.5 mt-0.5" style="color:#6B7280">
+            ${p.matricula_inmobiliaria ? `<span class="font-mono">Mat: ${esc(p.matricula_inmobiliaria)}</span>` : ''}
+            ${p.assigned_parking ? `<span><i class="fas fa-square-parking mr-0.5"></i>${esc(p.assigned_parking)}</span>` : ''}
+          </div>` : ''}
+      </td>
       <td><span class="badge badge-gray">${esc(p.unit_type || '—')}</span></td>
       <td class="text-sm font-semibold">${esc(p.apartment || '—')}</td>
       <td class="text-sm text-right">${p.coef_participacion ? fmtN(p.coef_participacion) + '%' : '—'}</td>
@@ -2644,6 +2718,10 @@ function renderPhUnitRows(properties, canEditUnits = can('canWrite')) {
         ${canEditUnits ? `<div class="flex gap-1">
           <button class="btn btn-outline btn-sm ph-unit-edit" data-id="${esc(p.id)}" title="Editar">
             <i class="fas fa-pen"></i>
+          </button>
+          <button class="btn btn-outline btn-sm ph-unit-mobile" data-id="${esc(p.id)}" title="Accesos App Móvil (Propietario / Inquilino)"
+            style="color:#1B4332;border-color:#A7F3D0">
+            <i class="fas fa-mobile-screen-button"></i>
           </button>
           <button class="btn btn-outline btn-sm ph-unit-toggle" data-id="${esc(p.id)}"
             data-active="${active}" title="${active ? 'Desactivar' : 'Activar'}"
@@ -2708,6 +2786,14 @@ async function openPhUnitModal(unitId, container) {
       <div class="form-group">
         <label class="form-label">Apartamento (número sin torre)</label>
         <input id="pu-apartment" class="form-input" value="${esc(unit?.apartment || '')}" placeholder="Ej: 101, 305, PB-01">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Matrícula Inmobiliaria (ORIP)</label>
+        <input id="pu-matricula" class="form-input font-mono" value="${esc(unit?.matricula_inmobiliaria || '')}" placeholder="Ej: 050N-20458912">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Parqueadero Asignado</label>
+        <input id="pu-parking" class="form-input" value="${esc(unit?.assigned_parking || '')}" placeholder="Ej: P-104, S1-12">
       </div>
       <div class="form-group">
         <label class="form-label">Coef. Participación (%)</label>
@@ -2775,9 +2861,11 @@ async function openPhUnitModal(unitId, container) {
       code,
       name,
       unit_type:           utype,
-      tower:               ((document.getElementById('pu-tower') as HTMLInputElement)?.value     || '').trim(),
-      floor:               ((document.getElementById('pu-floor') as HTMLInputElement)?.value     || '').trim(),
-      apartment:           ((document.getElementById('pu-apartment') as HTMLInputElement)?.value || '').trim(),
+      tower:                  ((document.getElementById('pu-tower') as HTMLInputElement)?.value     || '').trim(),
+      floor:                  ((document.getElementById('pu-floor') as HTMLInputElement)?.value     || '').trim(),
+      apartment:              ((document.getElementById('pu-apartment') as HTMLInputElement)?.value || '').trim(),
+      matricula_inmobiliaria: ((document.getElementById('pu-matricula') as HTMLInputElement)?.value || '').trim(),
+      assigned_parking:       ((document.getElementById('pu-parking') as HTMLInputElement)?.value   || '').trim(),
       coef_participacion:  parseFloat((document.getElementById('pu-coef') as HTMLInputElement)?.value  || '0') || 0,
       admin_fee:           parseFloat((document.getElementById('pu-admin-fee') as HTMLInputElement)?.value || '0') || 0,
       area_m2:             parseFloat((document.getElementById('pu-area') as HTMLInputElement)?.value   || '0') || 0,
@@ -2791,12 +2879,22 @@ async function openPhUnitModal(unitId, container) {
     saveBtn.setAttribute('disabled', 'true');
     saveBtn.textContent = 'Guardando...';
     try {
+      if (data.active && data.coef_participacion > 0) {
+        const allProps = await API.getPhProperties(true).catch(() => []);
+        const otherCoef = (allProps || []).filter((p: any) => !unit || p.id !== unit.id)
+          .reduce((s: number, p: any) => s + Number(p.coef_participacion || 0), 0);
+        const projectedTotal = Math.round((otherCoef + data.coef_participacion) * 10000) / 10000;
+        if (projectedTotal > 100.01 && !confirm(`Advertencia Ley 675: Con este coeficiente, el total de unidades activas sumará ${projectedTotal.toFixed(4)}% (supera el 100%). ¿Deseas guardar de todas formas?`)) {
+          saveBtn.removeAttribute('disabled');
+          saveBtn.textContent = 'Guardar';
+          return;
+        }
+      }
       if (unit && unit.id) {
         await pb.update('ph_properties', unit.id, data);
         await API.logAudit('UPDATE', 'PhProperty', unit.id, `Unidad ${code} actualizada`);
         showToast('Unidad actualizada.', 'success');
       } else {
-        data.active = true;
         const created = await pb.create('ph_properties', data);
         await API.logAudit('CREATE', 'PhProperty', created.id, `Nueva unidad ${code}`);
         showToast('Unidad creada.', 'success');
@@ -2825,6 +2923,146 @@ async function togglePhUnit(unitId, currentActive, container) {
   } catch (err) {
     showToast(err.message || 'Error.', 'error');
   }
+}
+
+async function openPhUnitMobileUsersModal(unitId, container) {
+  let unit: any = null;
+  let mobileUsers: any[] = [];
+  try {
+    [unit, mobileUsers] = await Promise.all([
+      pb.get('ph_properties', unitId, { expand: 'owner_id,occupant_id' }),
+      API.getPhMobileUsersByProperty(unitId).catch(() => []),
+    ]);
+  } catch (err) {
+    showToast('Error al cargar accesos móviles.', 'error');
+    return;
+  }
+
+  const owner = unit.expand?.owner_id;
+  const occ = unit.expand?.occupant_id;
+  openModal(
+    `Accesos App Móvil — ${esc(unit.name)} (${esc(unit.code)})`,
+    `<div class="space-y-4">
+      <div class="p-3 rounded-xl border text-xs" style="background:#FBF9F5;border-color:#E5E7EB">
+        <p class="font-bold" style="color:#1B4332"><i class="fas fa-shield-halved mr-1"></i>Colección separada (<code>ph_mobile_users</code>)</p>
+        <p class="mt-0.5" style="color:#6B7280">Estos usuarios solo pueden iniciar sesión en la App Móvil de Copropiedades, nunca en el ERP de escritorio.</p>
+      </div>
+      <div class="space-y-2 max-h-48 overflow-y-auto">
+        ${!mobileUsers.length ? `<p class="text-xs text-center py-4" style="color:#9CA3AF">Sin usuarios móviles asignados a esta unidad.</p>` : mobileUsers.map(mu => `
+          <div class="flex items-center justify-between p-2.5 rounded-xl border text-xs" style="border-color:#E5E7EB">
+            <div>
+              <span class="badge ${mu.resident_type === 'PROPIETARIO' ? 'badge-green' : 'badge-blue'} mr-1">${esc(mu.resident_type)}</span>
+              <strong>${esc(mu.full_name)}</strong> · <span class="font-mono">${esc(mu.email)}</span>
+              <div class="mt-0.5" style="color:#6B7280">
+                Doc: ${esc(mu.doc_number)} · ${mu.can_vote ? 'Vota' : 'Sin voto'} · ${mu.can_view_billing ? 'Ve cartera' : 'Sin cartera'}
+                ${mu.expires_at ? ` · Expira: <strong>${esc(mu.expires_at)}</strong>` : ' · Sin vencimiento'}
+              </div>
+            </div>
+            <button class="btn btn-outline btn-sm ph-mob-toggle" data-id="${esc(mu.id)}" data-active="${mu.active !== false}">
+              <span class="badge ${mu.active !== false ? 'badge-green' : 'badge-red'}">${mu.active !== false ? 'Activo' : 'Suspendido'}</span>
+            </button>
+          </div>`).join('')}
+      </div>
+      <div class="border-t pt-3" style="border-color:#E5E7EB">
+        <p class="font-bold text-xs uppercase tracking-wider mb-2" style="color:#0D2137">Crear nuevo acceso móvil</p>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="form-group">
+            <label class="form-label">Tipo de Residente</label>
+            <select id="pmu-type" class="form-input">
+              <option value="PROPIETARIO">Propietario</option>
+              <option value="INQUILINO">Inquilino (Temporal)</option>
+              <option value="AUTORIZADO">Autorizado</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Nombre completo <span class="text-red-500">*</span></label>
+            <input id="pmu-name" class="form-input" value="${esc(owner?.name || '')}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Documento <span class="text-red-500">*</span></label>
+            <input id="pmu-doc" class="form-input" value="${esc(owner?.doc_number || '')}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Correo electrónico <span class="text-red-500">*</span></label>
+            <input id="pmu-email" type="email" class="form-input" value="${esc(owner?.email || '')}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Contraseña inicial <span class="text-red-500">*</span></label>
+            <input id="pmu-pass" type="password" class="form-input" placeholder="Mín. 8 caracteres">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Fecha de vencimiento (Inquilinos)</label>
+            <input id="pmu-exp" type="date" class="form-input">
+          </div>
+          <div class="col-span-2 flex gap-4 text-xs">
+            <label class="flex items-center gap-1.5 cursor-pointer"><input id="pmu-bill" type="checkbox" checked> Puede consultar cartera/facturas</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input id="pmu-vote" type="checkbox" checked> Puede votar en asambleas</label>
+          </div>
+        </div>
+      </div>
+    </div>`,
+    `<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>
+     <button class="btn btn-primary" id="pmu-create-btn"><i class="fas fa-user-plus mr-1"></i>Crear Acceso Móvil</button>`
+  );
+
+  setTimeout(() => {
+    const typeSel = document.getElementById('pmu-type') as HTMLSelectElement;
+    typeSel?.addEventListener('change', () => {
+      const isTenant = typeSel.value === 'INQUILINO';
+      (document.getElementById('pmu-vote') as HTMLInputElement).checked = !isTenant;
+      (document.getElementById('pmu-bill') as HTMLInputElement).checked = !isTenant;
+      if (isTenant && occ) {
+        (document.getElementById('pmu-name') as HTMLInputElement).value = occ.name || '';
+        (document.getElementById('pmu-doc') as HTMLInputElement).value = occ.doc_number || '';
+        (document.getElementById('pmu-email') as HTMLInputElement).value = occ.email || '';
+      } else if (!isTenant && owner) {
+        (document.getElementById('pmu-name') as HTMLInputElement).value = owner.name || '';
+        (document.getElementById('pmu-doc') as HTMLInputElement).value = owner.doc_number || '';
+        (document.getElementById('pmu-email') as HTMLInputElement).value = owner.email || '';
+      }
+    });
+
+    document.querySelectorAll('.ph-mob-toggle').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const b = btn as HTMLElement;
+        try {
+          await pb.update('ph_mobile_users', b.dataset.id, { active: b.dataset.active !== 'true' });
+          showToast('Estado de acceso móvil actualizado.', 'success');
+          openPhUnitMobileUsersModal(unitId, container);
+        } catch (err) { showToast(err.message || 'Error.', 'error'); }
+      });
+    });
+
+    document.getElementById('pmu-create-btn')?.addEventListener('click', async () => {
+      const email = (document.getElementById('pmu-email') as HTMLInputElement)?.value.trim();
+      const pass = (document.getElementById('pmu-pass') as HTMLInputElement)?.value || '';
+      const fullName = (document.getElementById('pmu-name') as HTMLInputElement)?.value.trim();
+      const docNumber = (document.getElementById('pmu-doc') as HTMLInputElement)?.value.trim();
+      const resType = typeSel?.value || 'PROPIETARIO';
+      if (!email || pass.length < 8 || !fullName || !docNumber) {
+        showToast('Completa nombre, documento, correo y contraseña (mín. 8 caracteres).', 'warning');
+        return;
+      }
+      try {
+        await pb.create('ph_mobile_users', {
+          email,
+          password: pass,
+          passwordConfirm: pass,
+          full_name: fullName,
+          doc_number: docNumber,
+          resident_type: resType,
+          third_party_id: resType === 'INQUILINO' ? (occ?.id || null) : (owner?.id || null),
+          property_ids: [unitId],
+          can_view_billing: !!(document.getElementById('pmu-bill') as HTMLInputElement)?.checked,
+          can_vote: !!(document.getElementById('pmu-vote') as HTMLInputElement)?.checked,
+          expires_at: (document.getElementById('pmu-exp') as HTMLInputElement)?.value || '',
+          active: true,
+        });
+        showToast('Acceso móvil creado.', 'success');
+        openPhUnitMobileUsersModal(unitId, container);
+      } catch (err) { showToast(err.message || 'Error al crear acceso móvil.', 'error'); }
+    }, { once: true });
+  }, 50);
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -4719,6 +4957,7 @@ async function renderPhVotaciones(c, selectedAsmId = null) {
                   </select>
                   <button class="btn btn-outline btn-sm" id="ph-asm-refresh-btn" title="Actualizar escrutinio"><i class="fas fa-rotate"></i></button>
                   <button class="btn btn-outline btn-sm" id="ph-asm-checkin-btn"><i class="fas fa-user-check mr-1"></i>Check-in</button>
+                  <button class="btn btn-outline btn-sm" id="ph-asm-publish-btn" title="Publicar resultado en Biblioteca Documental de la App"><i class="fas fa-bullhorn mr-1"></i>Publicar Resultado</button>
                   <button class="btn btn-primary btn-sm" id="ph-poll-add-btn" style="background:#C85A32;border-color:#C85A32"><i class="fas fa-plus mr-1"></i>Pregunta</button>
                 </div>
               </div>
@@ -4773,7 +5012,7 @@ async function renderPhVotaciones(c, selectedAsmId = null) {
                           <span class="font-semibold">${esc(pr.expand?.property_id?.code || pr.property_id)}</span> → ${esc(pr.proxy_holder_name)} (${esc(pr.proxy_holder_doc)})
                         </div>
                         <div class="flex gap-1 items-center">
-                          <span class="badge ${pr.status === 'approved' ? 'badge-green' : pr.status === 'rejected' ? 'badge-red' : 'badge-orange'}">${esc(pr.status)}</span>
+                          <span class="badge ${pr.status === 'approved' ? 'badge-green' : pr.status === 'rejected' ? 'badge-red' : 'badge-orange'}">${esc((window as any).translateStatus ? (window as any).translateStatus(pr.status) : pr.status)}</span>
                           ${pr.status === 'pending' ? `
                             <button class="btn btn-outline btn-sm ph-proxy-act" data-id="${esc(pr.id)}" data-status="approved" title="Aprobar"><i class="fas fa-check text-green-600"></i></button>
                             <button class="btn btn-outline btn-sm ph-proxy-act" data-id="${esc(pr.id)}" data-status="rejected" title="Rechazar"><i class="fas fa-xmark text-red-600"></i></button>` : ''}
@@ -4811,6 +5050,7 @@ async function renderPhVotaciones(c, selectedAsmId = null) {
     });
     document.getElementById('ph-poll-add-btn')?.addEventListener('click', () => openPhPollModal(activeAsm.id, c));
     document.getElementById('ph-asm-checkin-btn')?.addEventListener('click', () => openPhCheckinModal(activeAsm.id, c));
+    document.getElementById('ph-asm-publish-btn')?.addEventListener('click', () => publishPhAssemblyResultToApp(activeAsm, summary));
     c.querySelectorAll('.ph-poll-status').forEach(btn => {
       btn.addEventListener('click', async () => {
         const b = btn as HTMLElement;
@@ -4831,6 +5071,19 @@ async function renderPhVotaciones(c, selectedAsmId = null) {
         } catch (err) { showToast(err.message || 'Error.', 'error'); }
       });
     });
+
+    // Suscripción SSE en tiempo real para actualizar quórum y escrutinio en vivo
+    if (activeAsm && typeof (pb as any).subscribe === 'function') {
+      const rtRefresh = debounce(() => {
+        if (document.body.contains(c) && document.getElementById('ph-asm-refresh-btn')) {
+          renderPhVotaciones(c, activeAsm.id);
+        }
+      }, 1000);
+      try {
+        (pb as any).subscribe('ph_votes', '*', rtRefresh);
+        (pb as any).subscribe('ph_assembly_attendees', '*', rtRefresh);
+      } catch (_) {}
+    }
   } catch (err) {
     c.innerHTML = `<div class="p-6 text-center" style="color:#EF4444">${esc(err.message)}</div>`;
   }
@@ -4992,7 +5245,498 @@ async function openPhCheckinModal(assemblyId, container) {
   }, 50);
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// TAB: GESTIÓN DOCUMENTAL Y CARTELERA DIGITAL PH (WEB -> APP MÓVIL)
+// ══════════════════════════════════════════════════════════════════════════════
+const PH_ANN_CATEGORIES = [
+  { value: 'ANUNCIO',   label: 'Anuncio General', badge: 'badge-blue'   },
+  { value: 'AVISO',     label: 'Aviso Operativo', badge: 'badge-orange' },
+  { value: 'SOLICITUD', label: 'Solicitud',       badge: 'badge-gray'   },
+  { value: 'URGENTE',   label: 'Urgente',         badge: 'badge-red'    },
+];
+const PH_DOC_CATEGORIES = [
+  { value: 'ACTA_ASAMBLEA',      label: 'Acta de Asamblea'       },
+  { value: 'ESTADO_FINANCIERO',  label: 'Estado Financiero'      },
+  { value: 'PRESUPUESTO',        label: 'Presupuesto Anual'      },
+  { value: 'REGLAMENTO',         label: 'Reglamento / Manual'    },
+  { value: 'RESULTADO_VOTACION', label: 'Resultado de Votación'  },
+  { value: 'OTRO',               label: 'Otro Documento'         },
+];
+
+async function renderPhDocumentosPage(c) {
+  c.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div>
+        <h3 class="text-lg font-bold" style="color:#0D2137">
+          <i class="fas fa-folder-open mr-2" style="color:#1B4332"></i>Gestión Documental y Cartelera PH
+        </h3>
+        <p class="text-sm" style="color:#6B7280">Publicación de anuncios, avisos, actas, estados financieros y resultados hacia la app móvil de copropietarios.</p>
+      </div>
+    </div>
+    <div id="ph-documentos-inner"></div>`;
+  renderPhDocumentos(c.querySelector('#ph-documentos-inner'));
+}
+
+async function renderPhDocumentos(c, subTab: 'announcements' | 'documents' = 'announcements') {
+  c.innerHTML = `
+    <div class="flex gap-2 mb-5">
+      <button class="btn btn-outline ${subTab === 'announcements' ? 'btn-primary active' : ''}" id="ph-doc-tab-ann">
+        <i class="fas fa-bullhorn mr-1.5"></i>Cartelera y Comunicados
+      </button>
+      <button class="btn btn-outline ${subTab === 'documents' ? 'btn-primary active' : ''}" id="ph-doc-tab-lib">
+        <i class="fas fa-book mr-1.5"></i>Biblioteca Documental (Actas / EEFF)
+      </button>
+    </div>
+    <div id="ph-docs-subcontent"></div>`;
+
+  const sub = c.querySelector('#ph-docs-subcontent');
+  c.querySelector('#ph-doc-tab-ann')?.addEventListener('click', () => renderPhDocumentos(c, 'announcements'));
+  c.querySelector('#ph-doc-tab-lib')?.addEventListener('click', () => renderPhDocumentos(c, 'documents'));
+
+  if (subTab === 'announcements') await _renderPhAnnouncements(sub, c);
+  else await _renderPhDocuments(sub, c);
+}
+
+async function _renderPhAnnouncements(sub, rootContainer) {
+  sub.innerHTML = `<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando cartelera...</div>`;
+  try {
+    const res = await API.getPhAnnouncements({ perPage: 100 });
+    const items = res.items || [];
+    const publishedCount = items.filter((i: any) => i.status === 'published').length;
+    const pinnedCount = items.filter((i: any) => i.is_pinned && i.status === 'published').length;
+    const draftCount = items.filter((i: any) => i.status === 'draft').length;
+
+    sub.innerHTML = `
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 mb-5">
+        <div class="lg:col-span-7 rounded-2xl border p-4 flex items-center justify-between" style="border-color:#E5E7EB;background:#FBF9F5">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider" style="color:#6B7280">Cartelera Móvil de Copropietarios</p>
+            <p class="text-2xl font-extrabold mt-1" style="color:#1B4332">${publishedCount} <span class="text-sm font-medium" style="color:#6B7280">publicados</span></p>
+            <p class="text-xs mt-1" style="color:#6B7280">${pinnedCount} fijados en cabecera · ${draftCount} borradores</p>
+          </div>
+          <button class="btn btn-primary" id="ph-ann-add-btn" style="background:#1B4332;border-color:#1B4332">
+            <i class="fas fa-plus mr-1"></i>Nuevo Comunicado
+          </button>
+        </div>
+        <div class="lg:col-span-5 grid grid-cols-2 gap-3">
+          ${phKpi('Fijados', pinnedCount, 'fas fa-thumbtack', '#C85A32', '#FDF0EB')}
+          ${phKpi('Borradores', draftCount, 'fas fa-file-pen', '#D97706', '#FEF3C7')}
+        </div>
+      </div>
+      <div class="bg-white rounded-2xl border overflow-hidden" style="border-color:#E5E7EB">
+        <div class="px-5 py-3 border-b flex items-center justify-between flex-wrap gap-2" style="border-color:#E5E7EB">
+          <span class="font-bold text-sm" style="color:#0D2137">Anuncios, Avisos y Solicitudes</span>
+          <div class="flex gap-2">
+            <select id="ph-ann-cat-filter" class="form-input text-sm" style="max-width:170px">
+              <option value="">Todas las categorías</option>
+              ${PH_ANN_CATEGORIES.map(cat => `<option value="${cat.value}">${cat.label}</option>`).join('')}
+            </select>
+            <select id="ph-ann-st-filter" class="form-input text-sm" style="max-width:150px">
+              <option value="">Todos los estados</option>
+              <option value="published">Publicado</option>
+              <option value="draft">Borrador</option>
+              <option value="archived">Archivado</option>
+            </select>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table">
+            <thead><tr>
+              <th>Título</th><th>Categoría</th><th>Audiencia</th><th>Vigencia</th><th>Estado</th><th>Acciones</th>
+            </tr></thead>
+            <tbody id="ph-ann-tbody">
+              ${_renderPhAnnRows(items)}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+    const applyFilter = () => {
+      const cat = (document.getElementById('ph-ann-cat-filter') as HTMLSelectElement)?.value || '';
+      const st = (document.getElementById('ph-ann-st-filter') as HTMLSelectElement)?.value || '';
+      const filtered = items.filter((i: any) => (!cat || i.category === cat) && (!st || i.status === st));
+      document.getElementById('ph-ann-tbody').innerHTML = _renderPhAnnRows(filtered);
+      attachAnnActions();
+    };
+    const attachAnnActions = () => {
+      sub.querySelectorAll('.ph-ann-edit').forEach(b => b.addEventListener('click', () => openPhAnnouncementModal((b as HTMLElement).dataset.id, rootContainer)));
+      sub.querySelectorAll('.ph-ann-reads').forEach(b => b.addEventListener('click', () => openPhNoticeReadsModal('announcement', (b as HTMLElement).dataset.id, (b as HTMLElement).dataset.title)));
+      sub.querySelectorAll('.ph-ann-pub').forEach(b => b.addEventListener('click', async () => {
+        try {
+          await pb.update('ph_announcements', (b as HTMLElement).dataset.id, { status: 'published', published_at: (window as any).nowStr() });
+          showToast('Comunicado publicado en la app móvil.', 'success');
+          renderPhDocumentos(rootContainer, 'announcements');
+        } catch (err) { showToast(err.message || 'Error.', 'error'); }
+      }));
+    };
+
+    document.getElementById('ph-ann-cat-filter')?.addEventListener('change', applyFilter);
+    document.getElementById('ph-ann-st-filter')?.addEventListener('change', applyFilter);
+    document.getElementById('ph-ann-add-btn')?.addEventListener('click', () => openPhAnnouncementModal(null, rootContainer));
+    attachAnnActions();
+  } catch (err) {
+    sub.innerHTML = `<div class="p-6 text-center" style="color:#EF4444">${esc(err.message)}</div>`;
+  }
+}
+
+function _renderPhAnnRows(items: any[]) {
+  if (!items.length) return `<tr><td colspan="6" class="text-center py-10" style="color:#9CA3AF">No hay comunicados registrados.</td></tr>`;
+  return items.map(a => {
+    const catMeta = PH_ANN_CATEGORIES.find(c => c.value === a.category) || PH_ANN_CATEGORIES[0];
+    const stBadge = a.status === 'published' ? 'badge-green' : (a.status === 'archived' ? 'badge-gray' : 'badge-orange');
+    const stLabel = a.status === 'published' ? 'Publicado' : (a.status === 'archived' ? 'Archivado' : 'Borrador');
+    const attCount = Array.isArray(a.attachments) ? a.attachments.length : (a.attachments ? 1 : 0);
+    return `<tr>
+      <td>
+        <div class="font-semibold text-sm" style="color:#0D2137">
+          ${a.is_pinned ? '<i class="fas fa-thumbtack text-xs mr-1" style="color:#C85A32" title="Fijado"></i>' : ''}
+          ${esc(a.title)}
+          ${attCount ? `<i class="fas fa-paperclip text-xs ml-1" style="color:#6B7280" title="${attCount} adjunto(s)"></i>` : ''}
+        </div>
+        ${a.summary ? `<div class="text-xs truncate max-w-[260px]" style="color:#6B7280">${esc(a.summary)}</div>` : ''}
+      </td>
+      <td><span class="badge ${catMeta.badge}">${catMeta.label}</span></td>
+      <td class="text-xs">${esc(a.audience_type || 'ALL')}${a.audience_target ? `: ${esc(a.audience_target)}` : ''}</td>
+      <td class="text-xs">${a.expires_at ? `Hasta ${esc(a.expires_at)}` : 'Permanente'}</td>
+      <td><span class="badge ${stBadge}">${stLabel}</span></td>
+      <td>
+        <div class="flex gap-1">
+          <button class="btn btn-outline btn-sm ph-ann-edit" data-id="${esc(a.id)}" title="Editar"><i class="fas fa-pen"></i></button>
+          <button class="btn btn-outline btn-sm ph-ann-reads" data-id="${esc(a.id)}" data-title="${esc(a.title)}" title="Acuses de lectura"><i class="fas fa-eye"></i></button>
+          ${a.status !== 'published' ? `<button class="btn btn-outline btn-sm ph-ann-pub" data-id="${esc(a.id)}" title="Publicar"><i class="fas fa-paper-plane text-emerald-600"></i></button>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function _renderPhDocuments(sub, rootContainer) {
+  sub.innerHTML = `<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando biblioteca documental...</div>`;
+  try {
+    const res = await API.getPhDocuments({ perPage: 100 });
+    const items = res.items || [];
+    const years = Array.from(new Set(items.map((d: any) => d.fiscal_year).filter(Boolean))).sort((a: any, b: any) => b - a);
+
+    sub.innerHTML = `
+      <div class="bg-white rounded-2xl border overflow-hidden" style="border-color:#E5E7EB">
+        <div class="px-5 py-3 border-b flex items-center justify-between flex-wrap gap-2" style="border-color:#E5E7EB">
+          <span class="font-bold text-sm" style="color:#0D2137">Repositorio Documental (Actas, Estados Financieros, Votaciones)</span>
+          <div class="flex gap-2 flex-wrap">
+            <select id="ph-doc-cat-filter" class="form-input text-sm" style="max-width:190px">
+              <option value="">Todas las categorías</option>
+              ${PH_DOC_CATEGORIES.map(cat => `<option value="${cat.value}">${cat.label}</option>`).join('')}
+            </select>
+            <select id="ph-doc-year-filter" class="form-input text-sm" style="max-width:120px">
+              <option value="">Todos años</option>
+              ${years.map(y => `<option value="${y}">${y}</option>`).join('')}
+            </select>
+            <button class="btn btn-primary btn-sm" id="ph-doc-add-btn" style="background:#1B4332;border-color:#1B4332">
+              <i class="fas fa-upload mr-1"></i>Subir Documento
+            </button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table">
+            <thead><tr>
+              <th>Documento</th><th>Categoría</th><th>Año / Período</th><th>Archivo</th><th>Estado</th><th>Acciones</th>
+            </tr></thead>
+            <tbody id="ph-doc-tbody">
+              ${_renderPhDocRows(items)}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+    const applyFilter = () => {
+      const cat = (document.getElementById('ph-doc-cat-filter') as HTMLSelectElement)?.value || '';
+      const yr = (document.getElementById('ph-doc-year-filter') as HTMLSelectElement)?.value || '';
+      const filtered = items.filter((d: any) => (!cat || d.category === cat) && (!yr || String(d.fiscal_year) === yr));
+      document.getElementById('ph-doc-tbody').innerHTML = _renderPhDocRows(filtered);
+      attachDocActions();
+    };
+    const attachDocActions = () => {
+      sub.querySelectorAll('.ph-doc-edit').forEach(b => b.addEventListener('click', () => openPhDocumentModal((b as HTMLElement).dataset.id, rootContainer)));
+      sub.querySelectorAll('.ph-doc-reads').forEach(b => b.addEventListener('click', () => openPhNoticeReadsModal('document', (b as HTMLElement).dataset.id, (b as HTMLElement).dataset.title)));
+    };
+
+    document.getElementById('ph-doc-cat-filter')?.addEventListener('change', applyFilter);
+    document.getElementById('ph-doc-year-filter')?.addEventListener('change', applyFilter);
+    document.getElementById('ph-doc-add-btn')?.addEventListener('click', () => openPhDocumentModal(null, rootContainer));
+    attachDocActions();
+  } catch (err) {
+    sub.innerHTML = `<div class="p-6 text-center" style="color:#EF4444">${esc(err.message)}</div>`;
+  }
+}
+
+function _renderPhDocRows(items: any[]) {
+  if (!items.length) return `<tr><td colspan="6" class="text-center py-10" style="color:#9CA3AF">No hay documentos cargados.</td></tr>`;
+  return items.map(d => {
+    const catLabel = PH_DOC_CATEGORIES.find(c => c.value === d.category)?.label || d.category;
+    const fileUrl = d.file ? `${pb.baseUrl || ''}/api/files/ph_documents/${encodeURIComponent(d.id)}/${encodeURIComponent(d.file)}` : '';
+    const stBadge = d.status === 'published' ? 'badge-green' : (d.status === 'archived' ? 'badge-gray' : 'badge-orange');
+    return `<tr>
+      <td>
+        <div class="font-semibold text-sm" style="color:#0D2137">${esc(d.title)}</div>
+        ${d.description ? `<div class="text-xs truncate max-w-[260px]" style="color:#6B7280">${esc(d.description)}</div>` : ''}
+      </td>
+      <td><span class="badge badge-blue">${esc(catLabel)}</span></td>
+      <td class="text-xs font-mono">${d.fiscal_year || '—'}${d.period ? ` · ${esc(d.period)}` : ''}</td>
+      <td class="text-xs">${fileUrl ? `<a href="${fileUrl}" target="_blank" rel="noopener" class="underline" style="color:#1B4332"><i class="fas fa-file-arrow-down mr-1"></i>${esc(d.file)}</a>` : '<span style="color:#9CA3AF">Registro digital</span>'}</td>
+      <td><span class="badge ${stBadge}">${d.status === 'published' ? 'Publicado' : (d.status === 'archived' ? 'Archivado' : 'Borrador')}</span></td>
+      <td>
+        <div class="flex gap-1">
+          <button class="btn btn-outline btn-sm ph-doc-edit" data-id="${esc(d.id)}" title="Editar"><i class="fas fa-pen"></i></button>
+          <button class="btn btn-outline btn-sm ph-doc-reads" data-id="${esc(d.id)}" data-title="${esc(d.title)}" title="Acuses de lectura"><i class="fas fa-eye"></i></button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function openPhAnnouncementModal(annId, rootContainer) {
+  let ann: any = null;
+  if (annId) {
+    try { ann = await pb.get('ph_announcements', annId); } catch (err) { showToast('Error al cargar comunicado.', 'error'); return; }
+  }
+  openModal(
+    ann ? 'Editar Comunicado' : 'Nuevo Comunicado para App Móvil',
+    `<div class="grid grid-cols-2 gap-4">
+      <div class="form-group col-span-2">
+        <label class="form-label">Título <span class="text-red-500">*</span></label>
+        <input id="pa-ann-title" class="form-input" value="${esc(ann?.title || '')}" placeholder="Ej: Suspensión programada de agua - Torre 1">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Categoría</label>
+        <select id="pa-ann-cat" class="form-input">
+          ${PH_ANN_CATEGORIES.map(c => `<option value="${c.value}" ${ann?.category === c.value ? 'selected' : ''}>${c.label}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Estado</label>
+        <select id="pa-ann-st" class="form-input">
+          <option value="published" ${!ann || ann.status === 'published' ? 'selected' : ''}>Publicado (visible en App)</option>
+          <option value="draft" ${ann?.status === 'draft' ? 'selected' : ''}>Borrador</option>
+          <option value="archived" ${ann?.status === 'archived' ? 'selected' : ''}>Archivado</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Audiencia</label>
+        <select id="pa-ann-aud" class="form-input">
+          <option value="ALL" ${!ann || ann.audience_type === 'ALL' ? 'selected' : ''}>Toda la copropiedad</option>
+          <option value="TOWER" ${ann?.audience_type === 'TOWER' ? 'selected' : ''}>Torre específica</option>
+          <option value="SPECIFIC_UNITS" ${ann?.audience_type === 'SPECIFIC_UNITS' ? 'selected' : ''}>Unidades específicas</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Torre / Unidades destino</label>
+        <input id="pa-ann-target" class="form-input" value="${esc(ann?.audience_target || '')}" placeholder="Ej: Torre 1 o 101,102">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Fecha de expiración (opcional)</label>
+        <input id="pa-ann-exp" type="date" class="form-input" value="${esc(ann?.expires_at || '')}">
+      </div>
+      <div class="form-group flex items-end pb-2">
+        <label class="flex items-center gap-2 text-sm cursor-pointer">
+          <input id="pa-ann-pin" type="checkbox" ${ann?.is_pinned ? 'checked' : ''}>
+          <span>Fijar en parte superior</span>
+        </label>
+      </div>
+      <div class="form-group col-span-2">
+        <label class="form-label">Resumen corto</label>
+        <input id="pa-ann-sum" class="form-input" value="${esc(ann?.summary || '')}" placeholder="Vista previa en la notificación">
+      </div>
+      <div class="form-group col-span-2">
+        <label class="form-label">Contenido completo <span class="text-red-500">*</span></label>
+        <textarea id="pa-ann-body" class="form-input" rows="4" placeholder="Detalle del comunicado...">${esc(ann?.body || '')}</textarea>
+      </div>
+      <div class="form-group col-span-2">
+        <label class="form-label">Adjuntos (PDF / Imágenes, máx 5)</label>
+        <input id="pa-ann-files" type="file" multiple accept="image/*,.pdf,.xlsx,.docx,.txt" class="form-input">
+      </div>
+    </div>`,
+    `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-primary" id="pa-ann-save">Guardar Comunicado</button>`
+  );
+  setTimeout(() => {
+    document.getElementById('pa-ann-save')?.addEventListener('click', async () => {
+      const title = (document.getElementById('pa-ann-title') as HTMLInputElement)?.value.trim();
+      const body  = (document.getElementById('pa-ann-body') as HTMLTextAreaElement)?.value.trim();
+      if (!title || !body) { showToast('Título y contenido son obligatorios.', 'warning'); return; }
+      const st = (document.getElementById('pa-ann-st') as HTMLSelectElement)?.value || 'published';
+      const fd = new FormData();
+      fd.append('title', title);
+      fd.append('body', body);
+      fd.append('summary', (document.getElementById('pa-ann-sum') as HTMLInputElement)?.value || '');
+      fd.append('category', (document.getElementById('pa-ann-cat') as HTMLSelectElement)?.value || 'ANUNCIO');
+      fd.append('status', st);
+      fd.append('audience_type', (document.getElementById('pa-ann-aud') as HTMLSelectElement)?.value || 'ALL');
+      fd.append('audience_target', (document.getElementById('pa-ann-target') as HTMLInputElement)?.value || '');
+      fd.append('expires_at', (document.getElementById('pa-ann-exp') as HTMLInputElement)?.value || '');
+      fd.append('is_pinned', (document.getElementById('pa-ann-pin') as HTMLInputElement)?.checked ? 'true' : 'false');
+      if (st === 'published' && !ann?.published_at) fd.append('published_at', (window as any).nowStr());
+      const files = (document.getElementById('pa-ann-files') as HTMLInputElement)?.files;
+      if (files?.length) {
+        for (let i = 0; i < Math.min(files.length, 5); i++) fd.append('attachments', files[i]);
+      }
+      try {
+        if (ann) await pb.update('ph_announcements', ann.id, fd);
+        else await pb.create('ph_announcements', fd);
+        showToast('Comunicado guardado.', 'success');
+        closeModal();
+        renderPhDocumentos(rootContainer, 'announcements');
+      } catch (err) { showToast(err.message || 'Error al guardar comunicado.', 'error'); }
+    }, { once: true });
+  }, 50);
+}
+
+async function openPhDocumentModal(docId, rootContainer) {
+  let doc: any = null;
+  if (docId) {
+    try { doc = await pb.get('ph_documents', docId); } catch (err) { showToast('Error al cargar documento.', 'error'); return; }
+  }
+  const curYear = new Date().getFullYear();
+  openModal(
+    doc ? 'Editar Documento' : 'Subir Documento a Biblioteca PH',
+    `<div class="grid grid-cols-2 gap-4">
+      <div class="form-group col-span-2">
+        <label class="form-label">Título <span class="text-red-500">*</span></label>
+        <input id="pd-title" class="form-input" value="${esc(doc?.title || '')}" placeholder="Ej: Estados Financieros Octubre 2026">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Categoría</label>
+        <select id="pd-cat" class="form-input">
+          ${PH_DOC_CATEGORIES.map(c => `<option value="${c.value}" ${doc?.category === c.value ? 'selected' : ''}>${c.label}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Estado</label>
+        <select id="pd-st" class="form-input">
+          <option value="published" ${!doc || doc.status === 'published' ? 'selected' : ''}>Publicado (visible en App)</option>
+          <option value="draft" ${doc?.status === 'draft' ? 'selected' : ''}>Borrador</option>
+          <option value="archived" ${doc?.status === 'archived' ? 'selected' : ''}>Archivado</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Año Fiscal</label>
+        <input id="pd-year" type="number" class="form-input" value="${esc(doc?.fiscal_year || curYear)}">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Período (opcional)</label>
+        <input id="pd-period" class="form-input" value="${esc(doc?.period || '')}" placeholder="Ej: 2026-11">
+      </div>
+      <div class="form-group col-span-2">
+        <label class="form-label">Descripción / Nota</label>
+        <textarea id="pd-desc" class="form-input" rows="3" placeholder="Resumen o detalle del documento...">${esc(doc?.description || '')}</textarea>
+      </div>
+      <div class="form-group col-span-2">
+        <label class="form-label">Archivo (PDF, Excel, Word o Imagen)</label>
+        <input id="pd-file" type="file" accept=".pdf,image/*,.xlsx,.xls,.docx,.txt" class="form-input">
+      </div>
+    </div>`,
+    `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-primary" id="pd-save">Guardar Documento</button>`
+  );
+  setTimeout(() => {
+    document.getElementById('pd-save')?.addEventListener('click', async () => {
+      const title = (document.getElementById('pd-title') as HTMLInputElement)?.value.trim();
+      if (!title) { showToast('El título es obligatorio.', 'warning'); return; }
+      const st = (document.getElementById('pd-st') as HTMLSelectElement)?.value || 'published';
+      const fd = new FormData();
+      fd.append('title', title);
+      fd.append('category', (document.getElementById('pd-cat') as HTMLSelectElement)?.value || 'OTRO');
+      fd.append('status', st);
+      fd.append('fiscal_year', (document.getElementById('pd-year') as HTMLInputElement)?.value || String(curYear));
+      fd.append('period', (document.getElementById('pd-period') as HTMLInputElement)?.value || '');
+      fd.append('description', (document.getElementById('pd-desc') as HTMLTextAreaElement)?.value || '');
+      if (!doc) fd.append('source_type', 'manual');
+      if (st === 'published' && !doc?.published_at) fd.append('published_at', (window as any).nowStr());
+      const file = (document.getElementById('pd-file') as HTMLInputElement)?.files?.[0];
+      if (file) fd.append('file', file);
+      try {
+        if (doc) await pb.update('ph_documents', doc.id, fd);
+        else await pb.create('ph_documents', fd);
+        showToast('Documento guardado.', 'success');
+        closeModal();
+        renderPhDocumentos(rootContainer, 'documents');
+      } catch (err) { showToast(err.message || 'Error al guardar documento.', 'error'); }
+    }, { once: true });
+  }, 50);
+}
+
+async function openPhNoticeReadsModal(recordType: 'announcement' | 'document', recordId: string, title: string) {
+  let reads: any[] = [];
+  try { reads = await API.getPhNoticeReads(recordType, recordId); } catch (_) {}
+  openModal(
+    `Acuses de Lectura — ${esc(title || '')}`,
+    `<div class="space-y-2 max-h-80 overflow-y-auto">
+      <p class="text-xs" style="color:#6B7280">Total de lecturas confirmadas desde la App Móvil: <strong>${reads.length}</strong></p>
+      ${!reads.length ? `<p class="text-sm text-center py-6" style="color:#9CA3AF">Aún no se registran lecturas para esta publicación.</p>` : `
+        <table class="data-table text-xs">
+          <thead><tr><th>Usuario</th><th>Unidad</th><th>Fecha Lectura</th></tr></thead>
+          <tbody>
+            ${reads.map(r => `<tr>
+              <td>${esc(r.expand?.user_id?.name || r.expand?.user_id?.email || r.user_id)}</td>
+              <td>${esc(r.expand?.property_id?.name || r.expand?.property_id?.code || '—')}</td>
+              <td class="font-mono">${esc(r.read_at)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>`}
+    </div>`,
+    `<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>`
+  );
+}
+
+async function publishPhAssemblyResultToApp(asm: any, summary: any) {
+  if (!asm) return;
+  try {
+    const q = summary?.quorum || {};
+    const polls = summary?.polls || [];
+    const lines = [
+      `Quórum registrado: ${q.presentUnits || 0}/${q.totalUnits || 0} unidades (${q.presentCoef || 0}% de coeficientes).`,
+      ...polls.map((p: any, idx: number) => {
+        const optsText = (p.breakdown || []).map((b: any) => `• ${b.option}: ${b.votesCount} votos (${b.coefSum}% coef., ${b.pctOfPresent}% pres.)`).join(' | ');
+        return `${idx + 1}. ${p.title} [${p.majority_type}]: ${optsText}`;
+      }),
+    ];
+    await pb.create('ph_documents', {
+      title: `Resultados Votación: ${asm.title} (${asm.code})`,
+      description: lines.join('\n'),
+      category: 'RESULTADO_VOTACION',
+      fiscal_year: new Date().getFullYear(),
+      source_type: 'assembly',
+      source_id: asm.id,
+      published_at: (window as any).nowStr(),
+      status: 'published',
+    });
+    showToast('Resultados publicados en la Biblioteca Documental de la App Móvil.', 'success');
+  } catch (err) {
+    showToast(err.message || 'No se pudieron publicar los resultados.', 'error');
+  }
+}
+
+async function publishPhBudgetToApp(budgetId: string) {
+  try {
+    const b = await pb.get('ph_budgets', budgetId);
+    await pb.create('ph_documents', {
+      title: `Presupuesto PH ${b.year}: ${b.name}`,
+      description: `Estado: ${b.status === 'approved' ? 'Aprobado por Asamblea' : 'Borrador'} · Monto total: ${fmt(b.total_amount || 0)}`,
+      category: 'PRESUPUESTO',
+      fiscal_year: Number(b.year || new Date().getFullYear()),
+      source_type: 'budget',
+      source_id: b.id,
+      published_at: (window as any).nowStr(),
+      status: 'published',
+    });
+    showToast('Presupuesto publicado en la Biblioteca Documental de la App Móvil.', 'success');
+  } catch (err) {
+    showToast(err.message || 'No se pudo publicar el presupuesto.', 'error');
+  }
+}
+(window as any).publishPhBudgetToApp = publishPhBudgetToApp;
+
 // --- VITE MIGRATION GLOBALS ---
+(window as any).renderPhDocumentosPage = renderPhDocumentosPage;
+(window as any).renderPhDocumentos = renderPhDocumentos;
 (window as any).renderPhVotacionesPage = renderPhVotacionesPage;
 (window as any).renderPhVotaciones = renderPhVotaciones;
 (window as any).renderPhFacturacionPage = renderPhFacturacionPage;
@@ -5090,12 +5834,13 @@ async function _renderPhPresList(c) {
                 <td>${b.year}</td>
                 <td>${esc(b.name)}</td>
                 <td>${fmt(b.total_amount || 0)}</td>
-                <td><span class="badge ${b.status === 'approved' ? 'badge-green' : 'badge-orange'}">${esc(b.status)}</span></td>
+                <td><span class="badge ${b.status === 'approved' ? 'badge-green' : 'badge-orange'}">${esc((window as any).translateStatus ? (window as any).translateStatus(b.status) : b.status)}</span></td>
                 <td>
                   <div class="flex gap-1">
                     <button class="btn btn-outline btn-sm" onclick="openPhBudgetModal('${b.id}')" title="Editar"><i class="fas fa-pen"></i></button>
                     <button class="btn btn-outline btn-sm" onclick="printPhBudget('${b.id}')" title="Imprimir"><i class="fas fa-print"></i></button>
                     <button class="btn btn-outline btn-sm text-emerald-600 border-emerald-300" onclick="if (typeof window.launchReportModal === 'function' && typeof window.renderDetailedBudgetExecutionReport === 'function') { window.launchReportModal('Ejecución Presupuestal Detallada', () => window.renderDetailedBudgetExecutionReport('${b.id}', '${b.year}')); } else { window.showToast('Módulo de Reportes no cargado aún.', 'warning'); }" title="Ejecución Detallada"><i class="fas fa-chart-line"></i></button>
+                    <button class="btn btn-outline btn-sm" onclick="publishPhBudgetToApp('${b.id}')" title="Publicar resumen en App Móvil"><i class="fas fa-bullhorn text-amber-700"></i></button>
                   </div>
                 </td>
               </tr>
@@ -5109,9 +5854,16 @@ async function _renderPhPresList(c) {
   }
 }
 
+function phBudgetAccountNature(code: string) {
+  const c = String(code || '').trim();
+  if (c.startsWith('4')) return 'INCOME';
+  if (c.startsWith('5') || c.startsWith('6')) return 'EXPENSE';
+  return 'OTHER';
+}
+
 async function openPhBudgetModal(id = null) {
-  let budget = { name: '', year: new Date().getFullYear(), status: 'draft', total_amount: 0 };
-  let lines = [];
+  let budget: any = { name: '', year: new Date().getFullYear(), status: 'draft', total_amount: 0 };
+  let lines: any[] = [];
   
   if (id) {
     try {
@@ -5120,23 +5872,41 @@ async function openPhBudgetModal(id = null) {
     } catch (err) { return showToast(err.message, 'error'); }
   }
 
-  const accounts = await API.getAccounts();
+  const isLocked = budget.status === 'approved';
+  const rawAccounts = await API.getAccounts();
+  const accounts = (rawAccounts || []).slice().sort((a: any, b: any) => {
+    const na = phBudgetAccountNature(a.code) === 'OTHER' ? 1 : 0;
+    const nb = phBudgetAccountNature(b.code) === 'OTHER' ? 1 : 0;
+    if (na !== nb) return na - nb;
+    return String(a.code || '').localeCompare(String(b.code || ''));
+  });
+  const accById = new Map(accounts.map((a: any) => [a.id, a]));
+  const formatAccOpt = (a: any, selectedId: string) => {
+    const nat = phBudgetAccountNature(a.code);
+    const tag = nat === 'INCOME' ? '[Ingreso] ' : nat === 'EXPENSE' ? '[Gasto/Costo] ' : '';
+    return `<option value="${a.id}" data-code="${esc(a.code || '')}" ${selectedId === a.id ? 'selected' : ''}>${tag}${a.code} - ${esc(a.name)}</option>`;
+  };
 
   openModal(
     id ? 'Editar Presupuesto' : 'Nuevo Presupuesto',
     `
-    <div class="grid grid-cols-2 gap-4 mb-4">
+    ${isLocked ? `
+      <div class="mb-4 p-3 rounded-xl border text-xs flex items-center justify-between gap-2" style="background:#ECFDF5;border-color:#6EE7B7;color:#065F46">
+        <span><i class="fas fa-lock mr-1.5"></i><strong>Presupuesto Aprobado por Asamblea:</strong> Las partidas están bloqueadas contra edición accidental (Ley 675 Art. 38).</span>
+        <button class="btn btn-outline btn-sm" id="reopen-pres-btn" style="border-color:#059669;color:#065F46">Reabrir a Borrador</button>
+      </div>` : ''}
+    <div class="grid grid-cols-3 gap-4 mb-4">
       <div class="form-group">
         <label class="form-label">Año</label>
-        <input id="pres-year" type="number" class="form-input" value="${budget.year}">
+        <input id="pres-year" type="number" class="form-input" value="${budget.year}" ${isLocked ? 'disabled' : ''}>
       </div>
       <div class="form-group">
         <label class="form-label">Nombre</label>
-        <input id="pres-name" class="form-input" value="${esc(budget.name)}" placeholder="Ej: Presupuesto 2026">
+        <input id="pres-name" class="form-input" value="${esc(budget.name)}" placeholder="Ej: Presupuesto 2026" ${isLocked ? 'disabled' : ''}>
       </div>
       <div class="form-group">
         <label class="form-label">Estado</label>
-        <select id="pres-status" class="form-input">
+        <select id="pres-status" class="form-input" ${isLocked ? 'disabled' : ''}>
           <option value="draft" ${budget.status === 'draft' ? 'selected' : ''}>Borrador</option>
           <option value="approved" ${budget.status === 'approved' ? 'selected' : ''}>Aprobado</option>
         </select>
@@ -5144,9 +5914,9 @@ async function openPhBudgetModal(id = null) {
     </div>
     <div class="mb-2 flex justify-between items-center">
       <h5 class="font-bold text-sm">Cuentas y Montos</h5>
-      <button class="btn btn-sm btn-outline" id="add-pres-line"><i class="fas fa-plus mr-1"></i>Añadir Cuenta</button>
+      ${!isLocked ? `<button class="btn btn-sm btn-outline" id="add-pres-line"><i class="fas fa-plus mr-1"></i>Añadir Cuenta</button>` : ''}
     </div>
-    <div class="overflow-x-auto" style="max-height: 400px">
+    <div class="overflow-x-auto" style="max-height: 340px">
       <table class="data-table text-sm" id="pres-lines-table">
         <thead>
           <tr>
@@ -5157,59 +5927,101 @@ async function openPhBudgetModal(id = null) {
           ${lines.map((l, idx) => `
             <tr data-idx="${idx}">
               <td>
-                <select class="form-input pres-acc-select" style="min-width: 250px">
-                  ${accounts.map(a => `<option value="${a.id}" ${l.account_id === a.id ? 'selected' : ''}>${a.code} - ${esc(a.name)}</option>`).join('')}
+                <select class="form-input pres-acc-select" style="min-width: 260px" ${isLocked ? 'disabled' : ''}>
+                  ${accounts.map(a => formatAccOpt(a, l.account_id)).join('')}
                 </select>
               </td>
-              <td><input type="number" class="form-input text-right pres-amount" value="${l.annual_amount}"></td>
-              <td><button class="btn btn-danger btn-sm remove-line"><i class="fas fa-trash"></i></button></td>
+              <td><input type="number" class="form-input text-right pres-amount" value="${l.annual_amount}" ${isLocked ? 'disabled' : ''}></td>
+              <td>${!isLocked ? `<button class="btn btn-danger btn-sm remove-line"><i class="fas fa-trash"></i></button>` : '—'}</td>
             </tr>
           `).join('')}
         </tbody>
       </table>
     </div>
+    <div id="pres-modal-summary" class="mt-3 p-3 rounded-xl border grid grid-cols-3 gap-2 text-xs" style="background:#FBF9F5;border-color:#E5E7EB"></div>
     `,
-    `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
-     <button class="btn btn-primary" id="save-pres-btn"><i class="fas fa-save mr-1"></i>Guardar</button>`
+    `<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>
+     ${!isLocked ? `<button class="btn btn-primary" id="save-pres-btn"><i class="fas fa-save mr-1"></i>Guardar</button>` : ''}`
   );
 
   const table = document.getElementById('pres-lines-table').querySelector('tbody');
-  
-  document.getElementById('add-pres-line').addEventListener('click', () => {
+  const updateModalSummary = () => {
+    let inc = 0, exp = 0;
+    table.querySelectorAll('tr').forEach(tr => {
+      const sel = tr.querySelector('.pres-acc-select') as HTMLSelectElement;
+      const amt = parseFloat((tr.querySelector('.pres-amount') as HTMLInputElement)?.value || '0') || 0;
+      const acc = accById.get(sel?.value);
+      const nat = phBudgetAccountNature(acc?.code || '');
+      if (nat === 'INCOME') inc += amt;
+      else exp += amt;
+    });
+    const diff = inc - exp;
+    const sumEl = document.getElementById('pres-modal-summary');
+    if (sumEl) {
+      sumEl.innerHTML = `
+        <div><span style="color:#6B7280">Ingresos (Clase 4):</span> <strong class="block text-sm" style="color:#059669">${fmt(inc)}</strong></div>
+        <div><span style="color:#6B7280">Gastos/Costos (5/6):</span> <strong class="block text-sm" style="color:#DC2626">${fmt(exp)}</strong>
+          <span class="text-[11px]" style="color:#6B7280">Imprevistos 1% ref.: ${fmt(exp * 0.01)}</span>
+        </div>
+        <div><span style="color:#6B7280">Equilibrio (Ing. − Gas.):</span> <strong class="block text-sm" style="color:${Math.abs(diff) < 1 ? '#059669' : '#D97706'}">${fmt(diff)}</strong></div>`;
+    }
+  };
+  updateModalSummary();
+
+  document.getElementById('reopen-pres-btn')?.addEventListener('click', async () => {
+    if (!confirm('¿Reabrir este presupuesto aprobado a estado Borrador? Esta acción quedará registrada en auditoría.')) return;
+    try {
+      await pb.update('ph_budgets', id, { status: 'draft' });
+      await API.logAudit('REOPEN_PH_BUDGET', 'PhBudget', id, `Presupuesto ${budget.year} - ${budget.name} reabierto a borrador`);
+      showToast('Presupuesto reabierto a Borrador.', 'success');
+      closeModal();
+      openPhBudgetModal(id);
+    } catch (err) { showToast(err.message || 'No se pudo reabrir.', 'error'); }
+  });
+
+  document.getElementById('add-pres-line')?.addEventListener('click', () => {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
-        <select class="form-input pres-acc-select" style="min-width: 250px">
-          ${accounts.map(a => `<option value="${a.id}">${a.code} - ${esc(a.name)}</option>`).join('')}
+        <select class="form-input pres-acc-select" style="min-width: 260px">
+          ${accounts.map(a => formatAccOpt(a, '')).join('')}
         </select>
       </td>
       <td><input type="number" class="form-input text-right pres-amount" value="0"></td>
       <td><button class="btn btn-danger btn-sm remove-line"><i class="fas fa-trash"></i></button></td>
     `;
     table.appendChild(tr);
-    tr.querySelector('.remove-line').addEventListener('click', () => tr.remove());
+    tr.querySelector('.remove-line')?.addEventListener('click', () => { tr.remove(); updateModalSummary(); });
+    tr.querySelector('.pres-acc-select')?.addEventListener('change', updateModalSummary);
+    tr.querySelector('.pres-amount')?.addEventListener('input', updateModalSummary);
+    updateModalSummary();
   });
 
   table.querySelectorAll('.remove-line').forEach(btn => {
-    btn.addEventListener('click', () => btn.closest('tr').remove());
+    btn.addEventListener('click', () => { btn.closest('tr').remove(); updateModalSummary(); });
   });
+  table.querySelectorAll('.pres-acc-select').forEach(el => el.addEventListener('change', updateModalSummary));
+  table.querySelectorAll('.pres-amount').forEach(el => el.addEventListener('input', updateModalSummary));
 
-  document.getElementById('save-pres-btn').addEventListener('click', async () => {
-    const btn = document.getElementById('save-pres-btn');
-    const newLines = [];
+  document.getElementById('save-pres-btn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('save-pres-btn') as HTMLButtonElement;
+    const newLines: any[] = [];
+    let incTotal = 0, expTotal = 0;
     table.querySelectorAll('tr').forEach(tr => {
-      newLines.push({
-        account_id: tr.querySelector('.pres-acc-select').value,
-        annual_amount: parseFloat(tr.querySelector('.pres-amount').value) || 0
-      });
+      const accId = (tr.querySelector('.pres-acc-select') as HTMLSelectElement).value;
+      const amt = parseFloat((tr.querySelector('.pres-amount') as HTMLInputElement).value) || 0;
+      const acc = accById.get(accId);
+      if (phBudgetAccountNature(acc?.code || '') === 'INCOME') incTotal += amt;
+      else expTotal += amt;
+      newLines.push({ account_id: accId, annual_amount: amt });
     });
 
-    const total = newLines.reduce((s, l) => s + l.annual_amount, 0);
+    const total = expTotal > 0 ? expTotal : incTotal;
     const data = {
       id,
-      year: parseInt(document.getElementById('pres-year').value),
-      name: document.getElementById('pres-name').value,
-      status: document.getElementById('pres-status').value,
+      year: parseInt((document.getElementById('pres-year') as HTMLInputElement).value, 10),
+      name: (document.getElementById('pres-name') as HTMLInputElement).value,
+      status: (document.getElementById('pres-status') as HTMLSelectElement).value,
       total_amount: total
     };
 
@@ -5239,12 +6051,21 @@ async function _renderPhPresExec(c) {
       return;
     }
 
+    const months = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+    const curMonth = new Date().getMonth() + 1;
+
     c.innerHTML = `
-      <div class="bg-white rounded-2xl border p-4 mb-4 flex gap-4 items-end">
-        <div class="flex-1">
+      <div class="bg-white rounded-2xl border p-4 mb-4 flex flex-wrap gap-4 items-end">
+        <div class="flex-1 min-w-[220px]">
           <label class="form-label">Selecciona Presupuesto</label>
           <select id="exec-pres-id" class="form-input">
             ${budgets.map(b => `<option value="${b.id}" data-year="${b.year}">${b.year} - ${esc(b.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div style="min-width:170px">
+          <label class="form-label">Corte YTD al mes de</label>
+          <select id="exec-cutoff-month" class="form-input">
+            ${months.map((m, i) => `<option value="${i + 1}" ${i + 1 === curMonth ? 'selected' : ''}>${m} (${i + 1}/12)</option>`).join('')}
           </select>
         </div>
         <button class="btn btn-primary" id="refresh-exec-btn"><i class="fas fa-sync mr-1"></i>Actualizar</button>
@@ -5253,45 +6074,79 @@ async function _renderPhPresExec(c) {
 
     const results = c.querySelector('#exec-results');
     const refresh = async () => {
-      const select = document.getElementById('exec-pres-id');
+      const select = document.getElementById('exec-pres-id') as HTMLSelectElement;
+      const cutoffMonth = parseInt((document.getElementById('exec-cutoff-month') as HTMLSelectElement)?.value || '12', 10);
       const bid = select.value;
       const year = select.options[select.selectedIndex].dataset.year;
       results.innerHTML = `<div class="py-10 text-center"><i class="fas fa-spinner fa-spin mr-2"></i>Calculando ejecución...</div>`;
       try {
         const data = await API.getBudgetExecution(bid, year);
+        const rowsWithCut = data.map((l: any) => {
+          const mArr = Array.isArray(l.monthly_executed) ? l.monthly_executed : [];
+          const execYtd = mArr.slice(0, cutoffMonth).reduce((s: number, v: number) => s + Number(v || 0), 0);
+          const expectedYtd = (Number(l.annual_amount || 0) / 12) * cutoffMonth;
+          const nature = phBudgetAccountNature(l.expand?.account_id?.code || '');
+          return { ...l, execYtd, expectedYtd, nature };
+        });
+
+        const incomeRows = rowsWithCut.filter(r => r.nature === 'INCOME');
+        const expenseRows = rowsWithCut.filter(r => r.nature !== 'INCOME');
+        const renderSection = (title: string, rows: any[], isIncome: boolean) => {
+          if (!rows.length) return '';
+          const totAnnual = rows.reduce((s, r) => s + Number(r.annual_amount || 0), 0);
+          const totExpYtd = rows.reduce((s, r) => s + r.expectedYtd, 0);
+          const totExecYtd = rows.reduce((s, r) => s + Math.abs(r.execYtd), 0);
+          const totDiff = isIncome ? (totExecYtd - totExpYtd) : (totExpYtd - totExecYtd);
+          return `
+            <tr style="background:#FBF9F5"><td colspan="6" class="font-bold text-xs uppercase tracking-wider" style="color:#1B4332">${title}</td></tr>
+            ${rows.map(l => {
+              const execVal = Math.abs(l.execYtd);
+              const diff = isIncome ? (execVal - l.expectedYtd) : (l.expectedYtd - execVal);
+              const perc = l.expectedYtd > 0 ? (execVal / l.expectedYtd * 100) : 0;
+              const color = isIncome
+                ? (perc >= 95 ? 'text-green-600' : (perc >= 75 ? 'text-orange-600' : 'text-red-600'))
+                : (perc > 100 ? 'text-red-600' : (perc > 90 ? 'text-orange-600' : 'text-green-600'));
+              return `
+                <tr>
+                  <td><span class="font-bold">${l.expand?.account_id?.code}</span> - ${esc(l.expand?.account_id?.name)}</td>
+                  <td class="text-right">${fmt(l.annual_amount)}</td>
+                  <td class="text-right font-semibold">${fmt(l.expectedYtd)}</td>
+                  <td class="text-right font-semibold">${fmt(execVal)}</td>
+                  <td class="text-right ${diff < 0 ? 'text-red-600' : 'text-green-600'}">${fmt(diff)}</td>
+                  <td class="text-right font-bold ${color}">${perc.toFixed(1)}%</td>
+                </tr>`;
+            }).join('')}
+            <tr class="bg-gray-50 font-bold">
+              <td>Subtotal ${title}</td>
+              <td class="text-right">${fmt(totAnnual)}</td>
+              <td class="text-right">${fmt(totExpYtd)}</td>
+              <td class="text-right">${fmt(totExecYtd)}</td>
+              <td class="text-right ${totDiff < 0 ? 'text-red-600' : 'text-green-600'}">${fmt(totDiff)}</td>
+              <td class="text-right">${totExpYtd > 0 ? ((totExecYtd / totExpYtd) * 100).toFixed(1) + '%' : '—'}</td>
+            </tr>`;
+        };
+
+        const netExec = incomeRows.reduce((s, r) => s + Math.abs(r.execYtd), 0) - expenseRows.reduce((s, r) => s + Math.abs(r.execYtd), 0);
         results.innerHTML = `
           <div class="bg-white rounded-2xl border overflow-hidden">
             <table class="data-table text-sm">
               <thead>
                 <tr>
                   <th>Cuenta</th>
-                  <th class="text-right">Presupuestado (Anual)</th>
-                  <th class="text-right">Ejecutado (Acumulado)</th>
-                  <th class="text-right">Diferencia</th>
-                  <th class="text-right">% Ejec.</th>
+                  <th class="text-right">Presup. Anual</th>
+                  <th class="text-right">Esperado YTD (${cutoffMonth}/12)</th>
+                  <th class="text-right">Ejecutado YTD</th>
+                  <th class="text-right">Variación YTD</th>
+                  <th class="text-right">% Ejec. YTD</th>
                 </tr>
               </thead>
               <tbody>
-                ${data.map(l => {
-                  const diff = l.annual_amount - Math.abs(l.executed);
-                  const perc = l.annual_amount > 0 ? (Math.abs(l.executed) / l.annual_amount * 100) : 0;
-                  const color = perc > 100 ? 'text-red-600' : (perc > 90 ? 'text-orange-600' : 'text-green-600');
-                  return `
-                    <tr>
-                      <td><span class="font-bold">${l.expand?.account_id?.code}</span> - ${esc(l.expand?.account_id?.name)}</td>
-                      <td class="text-right font-semibold">${fmt(l.annual_amount)}</td>
-                      <td class="text-right font-semibold">${fmt(Math.abs(l.executed))}</td>
-                      <td class="text-right ${diff < 0 ? 'text-red-600' : ''}">${fmt(diff)}</td>
-                      <td class="text-right font-bold ${color}">${perc.toFixed(1)}%</td>
-                    </tr>
-                  `;
-                }).join('')}
-                <tr class="bg-gray-50 font-bold">
-                  <td>TOTALES</td>
-                  <td class="text-right">${fmt(data.reduce((s, l) => s + l.annual_amount, 0))}</td>
-                  <td class="text-right">${fmt(data.reduce((s, l) => s + Math.abs(l.executed), 0))}</td>
-                  <td class="text-right">${fmt(data.reduce((s, l) => s + (l.annual_amount - Math.abs(l.executed)), 0))}</td>
-                  <td></td>
+                ${renderSection('Ingresos (Clase 4)', incomeRows, true)}
+                ${renderSection('Gastos y Costos (Clases 5 y 6)', expenseRows, false)}
+                <tr class="font-bold" style="background:#F3F4F6">
+                  <td colspan="3">Resultado Neto Ejecutado YTD (Ingresos − Gastos)</td>
+                  <td class="text-right ${netExec < 0 ? 'text-red-600' : 'text-green-600'}">${fmt(netExec)}</td>
+                  <td colspan="2"></td>
                 </tr>
               </tbody>
             </table>
@@ -5299,7 +6154,8 @@ async function _renderPhPresExec(c) {
       } catch (err) { results.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`; }
     };
 
-    document.getElementById('refresh-exec-btn').addEventListener('click', refresh);
+    document.getElementById('refresh-exec-btn')?.addEventListener('click', refresh);
+    document.getElementById('exec-cutoff-month')?.addEventListener('change', refresh);
     refresh();
   } catch (err) { c.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`; }
 }
@@ -6548,6 +7404,115 @@ async function openPhBulkEmailModal() {
 
 (window as any).renderPhPresupuesto = renderPhPresupuesto;
 (window as any).openPhBudgetModal = openPhBudgetModal;
+
+async function printPhBudget(budgetId: string) {
+  if (!budgetId) return showToast('Presupuesto no especificado.', 'warning');
+  const jsPdfCtor = typeof getPdfCtorOrWarn === 'function' ? getPdfCtorOrWarn() : null;
+  if (!jsPdfCtor) return;
+
+  try {
+    showToast('Generando PDF del presupuesto...', 'info');
+    const [budget, lines, accounts] = await Promise.all([
+      pb.get('ph_budgets', budgetId),
+      API.getPhBudgetLines(budgetId),
+      API.getAccounts().catch(() => [])
+    ]);
+
+    const accById = new Map<string, any>((accounts || []).map((a: any) => [a.id, a]));
+    const enriched = (lines || []).map((l: any) => {
+      const acc = l.expand?.account_id || accById.get(l.account_id) || {};
+      const code = String(acc.code || '').trim();
+      const name = String(acc.name || 'Cuenta').trim();
+      const annual = Number(l.annual_amount || 0);
+      return {
+        code,
+        name,
+        nature: phBudgetAccountNature(code),
+        monthly: annual / 12,
+        annual
+      };
+    }).sort((a: any, b: any) => a.code.localeCompare(b.code));
+
+    const headerCtx = typeof getPdfHeaderContext === 'function'
+      ? await getPdfHeaderContext()
+      : {
+          companyName: 'GRAVY',
+          companyNit: 'N/A',
+          companyAddress: '',
+          softwareName: 'GRAVY v2.0',
+          userName: String(sessionStorage.getItem('user_name') || 'Usuario').trim(),
+          generatedAt: new Date().toLocaleString('es-CO'),
+        };
+
+    const statusLabel = (window as any).translateStatus ? (window as any).translateStatus(budget.status) : (budget.status || 'Borrador');
+    const doc = new jsPdfCtor({ orientation: 'portrait', unit: 'pt', format: 'letter' });
+    const header = typeof drawPdfHeader === 'function'
+      ? drawPdfHeader(doc, headerCtx, {
+          title: `Presupuesto Anual PH — ${budget.year}`,
+          subtitles: [
+            `Presupuesto: ${budget.name || 'Sin nombre'}`,
+            `Estado: ${statusLabel} · Total Presupuestado: ${fmt(budget.total_amount || 0)}`
+          ],
+        })
+      : { marginLeft: 36, marginRight: doc.internal.pageSize.getWidth() - 36, startY: 60 };
+
+    const bodyRows: any[] = [];
+    const appendGroup = (title: string, items: any[]) => {
+      if (!items.length) return;
+      bodyRows.push([{ content: title, colSpan: 4, styles: { fillColor: [241, 245, 249], fontStyle: 'bold', textColor: [27, 67, 50] } }]);
+      let subMonthly = 0;
+      let subAnnual = 0;
+      for (const it of items) {
+        subMonthly += it.monthly;
+        subAnnual += it.annual;
+        bodyRows.push([
+          it.code || '—',
+          it.name,
+          typeof fmtPdfNum === 'function' ? fmtPdfNum(it.monthly) : fmt(it.monthly),
+          typeof fmtPdfNum === 'function' ? fmtPdfNum(it.annual) : fmt(it.annual)
+        ]);
+      }
+      bodyRows.push([
+        { content: `Subtotal ${title}`, colSpan: 2, styles: { fontStyle: 'bold', fillColor: [249, 250, 251] } },
+        { content: typeof fmtPdfNum === 'function' ? fmtPdfNum(subMonthly) : fmt(subMonthly), styles: { fontStyle: 'bold', halign: 'right', fillColor: [249, 250, 251] } },
+        { content: typeof fmtPdfNum === 'function' ? fmtPdfNum(subAnnual) : fmt(subAnnual), styles: { fontStyle: 'bold', halign: 'right', fillColor: [249, 250, 251] } }
+      ]);
+    };
+
+    appendGroup('Ingresos (Clase 4)', enriched.filter((r: any) => r.nature === 'INCOME'));
+    appendGroup('Gastos y Costos (Clases 5 y 6)', enriched.filter((r: any) => r.nature === 'EXPENSE'));
+    appendGroup('Otras Cuentas', enriched.filter((r: any) => r.nature === 'OTHER'));
+
+    if (!bodyRows.length) {
+      bodyRows.push([{ content: 'Este presupuesto no tiene rubros/cuentas registradas.', colSpan: 4, styles: { halign: 'center' } }]);
+    }
+
+    (doc as any).autoTable({
+      startY: header.startY,
+      margin: { left: header.marginLeft, right: doc.internal.pageSize.getWidth() - header.marginRight },
+      head: [['Código PUC', 'Cuenta / Rubro', 'Cuota Mensual', 'Presupuesto Anual']],
+      body: bodyRows,
+      theme: 'grid',
+      styles: { fontSize: 8, cellPadding: 4 },
+      headStyles: { fillColor: [13, 33, 55], textColor: 255, fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 75 },
+        2: { halign: 'right', cellWidth: 95 },
+        3: { halign: 'right', cellWidth: 105 },
+      },
+      didDrawPage: (dt: any) => {
+        if (typeof drawPdfFooter === 'function') drawPdfFooter(doc, dt.pageNumber);
+      }
+    });
+
+    const safeName = String(budget.name || `Presupuesto_${budget.year}`).replace(/[^\w\-]+/g, '_');
+    doc.save(`Presupuesto_PH_${budget.year}_${safeName}.pdf`);
+  } catch (err: any) {
+    showToast('Error al imprimir presupuesto: ' + (err?.message || err), 'error');
+  }
+}
+
+(window as any).printPhBudget = printPhBudget;
 
 (window as any).renderPhPqrRows = renderPhPqrRows;
 (window as any).openPhAddIndividualLinesModal = openPhAddIndividualLinesModal;

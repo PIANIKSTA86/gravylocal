@@ -5,6 +5,8 @@
  */
 'use strict';
 
+import { fetchNominaEmployeeGroups } from '../utils/employee-roles';
+
 import * as XLSX from 'xlsx';
 
 declare var pb: any;
@@ -55,9 +57,14 @@ export async function renderNominaAsistenciaPage(c: HTMLElement) {
     <div class="space-y-5">
       <!-- Header -->
       <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h2 class="text-2xl font-extrabold tracking-tight text-slate-900">Control de Asistencia</h2>
-          <p class="text-sm text-slate-500">Pre-liquidación normativa colombiana (CST / Ley 2101) e importador de logs de huelleros.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Control de Asistencia y Recargos',
+            normative: 'CST · Ley 2101 de 2021 (Reducción Jornada)',
+            whatIs: 'Pre-liquidación de horas trabajadas, extras, recargos nocturnos/dominicales e importador de huelleros.',
+            purpose: 'Alimentar la nómina con tiempos reales validados bajo normativa laboral colombiana.',
+          })}
         </div>
         <div class="flex flex-wrap gap-2 bg-slate-100 p-1.5 rounded-xl border border-slate-200" id="att-tabs-bar">
           <button class="att-tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${currentTab === 'timesheet' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'}" data-tab="timesheet">
@@ -90,9 +97,12 @@ export async function renderNominaRegistroIngresoPage(c: HTMLElement) {
   clearKioskClock();
   c.innerHTML = `
     <div class="space-y-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h2 class="text-2xl font-extrabold tracking-tight text-slate-900">Registro de Ingreso</h2>
-        <p class="text-sm text-slate-500">Terminal Kiosco con PIN/Cédula y Fichaje Móvil con Geolocalización GPS y Fotografía.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Terminal Kiosco y Fichaje Móvil',
+          whatIs: 'Marcación de entrada/salida por PIN/Cédula en kiosco o mediante GPS y fotografía móvil.',
+        })}
       </div>
       <div id="att-kiosk-container"></div>
     </div>
@@ -105,9 +115,12 @@ export async function renderNominaTurnosPage(c: HTMLElement) {
   clearKioskClock();
   c.innerHTML = `
     <div class="space-y-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h2 class="text-2xl font-extrabold tracking-tight text-slate-900">Turnos y Horarios</h2>
-        <p class="text-sm text-slate-500">Configuración de plantillas de turnos, ventanas de descanso, tolerancias y PIN/GPS por colaborador.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Turnos y Horarios',
+          whatIs: 'Plantillas de turnos, ventanas de descanso, tolerancias y credenciales PIN/GPS por colaborador.',
+        })}
       </div>
       <div id="att-turnos-container"></div>
     </div>
@@ -123,9 +136,10 @@ async function renderTimesheetView(c: HTMLElement) {
   c.innerHTML = `<div class="p-8 text-center text-slate-400"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando tablero de asistencia...</div>`;
 
   try {
-    const [periods, employees] = await Promise.all([
+    const [periods, employees, empGroups] = await Promise.all([
       pb.listAll('payroll_periods', { sort: '-date_from' }).catch(() => []),
       pb.listAll('third_parties', { filter: 'type="EMPLEADO" && active=true', sort: 'name' }).catch(() => []),
+      fetchNominaEmployeeGroups(pb).catch(() => []),
     ]);
 
     const today = new Date().toISOString().slice(0, 10);
@@ -150,6 +164,13 @@ async function renderTimesheetView(c: HTMLElement) {
             <div>
               <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Hasta</label>
               <input type="date" id="att-date-to" class="form-control text-xs" value="${esc(defaultTo)}">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Grupo de Nómina</label>
+              <select id="att-group-filter" class="form-control text-xs min-w-[150px]">
+                <option value="">Todos los grupos</option>
+                ${empGroups.map((g: any) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}
+              </select>
             </div>
             <div>
               <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Empleado</label>
@@ -211,6 +232,7 @@ async function renderTimesheetView(c: HTMLElement) {
     const periodSel = c.querySelector('#att-period-sel') as HTMLSelectElement;
     const dateFromEl = c.querySelector('#att-date-from') as HTMLInputElement;
     const dateToEl = c.querySelector('#att-date-to') as HTMLInputElement;
+    const groupSel = c.querySelector('#att-group-filter') as HTMLSelectElement;
     const empSel = c.querySelector('#att-emp-filter') as HTMLSelectElement;
     const onlyAlertsEl = c.querySelector('#att-only-alerts') as HTMLInputElement;
     let lastLoadedRows: any[] = [];
@@ -228,6 +250,7 @@ async function renderTimesheetView(c: HTMLElement) {
       const from = dateFromEl.value;
       const to = dateToEl.value;
       const empId = empSel.value;
+      const grpId = groupSel?.value || '';
       const onlyAlerts = onlyAlertsEl.checked;
       const tbody = c.querySelector('#att-summary-tbody') as HTMLElement;
       tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-slate-400"><i class="fas fa-spinner fa-spin mr-2"></i>Consultando registros...</td></tr>`;
@@ -241,9 +264,11 @@ async function renderTimesheetView(c: HTMLElement) {
         expand: 'employee_id,shift_id',
       }).catch(() => []);
 
-      const rows = onlyAlerts
-        ? allRows.filter((r: any) => Array.isArray(r.alerts) && r.alerts.length > 0)
-        : allRows;
+      const rows = allRows.filter((r: any) => {
+        if (grpId && (r.expand?.employee_id?.payroll_group || '') !== grpId) return false;
+        if (onlyAlerts && !(Array.isArray(r.alerts) && r.alerts.length > 0)) return false;
+        return true;
+      });
       lastLoadedRows = rows;
 
       // Calcular KPIs

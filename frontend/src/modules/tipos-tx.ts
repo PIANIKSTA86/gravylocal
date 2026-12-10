@@ -52,9 +52,13 @@ async function renderTiposTx(c) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Tipos de Transacción</h3>
-          <p class="text-sm" style="color:#6B7280">Configura códigos, series/prefijos, consecutivos y resoluciones.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Tipos de Transacción y Series',
+            whatIs: 'Definición de comprobantes (FV, FC, RC, CE, NC, ND, etc.), prefijos y consecutivos.',
+            purpose: 'Controlar la numeración automática y asociar resoluciones DIAN cuando corresponda.',
+          })}
         </div>
         ${can('canWrite') ? '<button class="btn btn-primary" id="btn-new-tx-type"><i class="fas fa-plus"></i> Nueva Serie</button>' : ''}
       </div>

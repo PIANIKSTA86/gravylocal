@@ -710,7 +710,7 @@ export async function openCustomerTrackingModal(customerId: string) {
                   <td class="py-2.5 px-3 text-slate-500 font-mono">${esc(item.date || '—')}</td>
                   <td class="py-2.5 px-3 font-semibold text-slate-800">${esc(item.type_label)}</td>
                   <td class="py-2.5 px-3 font-mono font-bold text-slate-900">${esc(item.number)}</td>
-                  <td class="py-2.5 px-3"><span class="badge badge-gray text-[10px]">${esc(item.status)}</span></td>
+                  <td class="py-2.5 px-3"><span class="badge badge-gray text-[10px]">${esc((window as any).translateStatus ? (window as any).translateStatus(item.status) : item.status)}</span></td>
                   <td class="py-2.5 px-3 text-right font-mono font-semibold">${item.total ? fmt(item.total) : '—'}</td>
                   <td class="py-2.5 px-3 text-center">
                     <button type="button" class="btn btn-outline btn-sm text-blue-600 hover:text-blue-800" onclick="window.openDocumentTrackingModal('${item.doc_type}', '${item.id}')" title="Ver Expediente de Seguimiento">

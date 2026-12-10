@@ -119,7 +119,33 @@ const resolutionHandler = (e) => {
 
   const record = e.record;
   const collectionName = record.collection().name;
-  const status = record.getString("status");
+  const status = String(record.getString("status") || "").toLowerCase();
+
+  // Blindaje normativo DIAN (Res. 000165/2023): impedir anular o revertir a borrador una factura ya transmitida/aceptada ante la DIAN
+  if (collectionName === "invoices" && !record.isNew()) {
+    try {
+      const origStatus = String(record.original().getString("status") || "").toLowerCase();
+      if (origStatus === "posted" && (status === "draft" || status === "voided" || status === "cancelled")) {
+        const txIdCheck = String(record.getString("tx_id") || record.original().getString("tx_id") || "").trim();
+        const numCheck = String(record.getString("number") || record.original().getString("number") || "").trim();
+        let dianDoc = null;
+        if (txIdCheck) {
+          try { dianDoc = $app.findFirstRecordByFilter("einvoice_docs", "tx_id = '" + txIdCheck.replace(/'/g, "''") + "'"); } catch (_) {}
+        }
+        if (!dianDoc && numCheck) {
+          try { dianDoc = $app.findFirstRecordByFilter("einvoice_docs", "document_number = '" + numCheck.replace(/'/g, "''") + "'"); } catch (_) {}
+        }
+        if (dianDoc) {
+          const dStatus = String(dianDoc.getString("status") || "").toLowerCase();
+          if (dStatus === "aceptada" || dStatus === "enviada" || dStatus === "en_validacion") {
+            throw new BadRequestError("Operación bloqueada por normativa DIAN: la factura " + numCheck + " ya fue transmitida/aceptada ante la DIAN (estado: " + dStatus + "). Debe emitir una Nota Crédito Electrónica.");
+          }
+        }
+      }
+    } catch (eGuard) {
+      if (eGuard instanceof BadRequestError) throw eGuard;
+    }
+  }
 
   let currentNum = record.getString("number");
 
@@ -148,15 +174,16 @@ const resolutionHandler = (e) => {
   // Si el número enviado por el cliente/frontend ya es un consecutivo oficial (ej: FV-00003766, DSE-00000311, etc.),
   // verificamos si YA existe en la BD. Si NO existe, lo respetamos y actualizamos la resolución.
   if (currentNum && !isDraftOrTemp) {
+    const safeCurrentNum = String(currentNum).replace(/'/g, "''");
     let alreadyExists = false;
     try {
-      const existingInv = $app.findFirstRecordByFilter(collectionName, "number='" + currentNum + "' && id != '" + record.id + "'");
+      const existingInv = $app.findFirstRecordByFilter(collectionName, "number='" + safeCurrentNum + "' && id != '" + record.id + "'");
       if (existingInv) alreadyExists = true;
     } catch (_) {}
 
     if (!alreadyExists) {
       try {
-        const existingTx = $app.findFirstRecordByFilter("transactions", "number='" + currentNum + "' && id != '" + record.id + "'");
+        const existingTx = $app.findFirstRecordByFilter("transactions", "number='" + safeCurrentNum + "' && id != '" + record.id + "'");
         if (existingTx) alreadyExists = true;
       } catch (_) {}
     }
@@ -225,40 +252,48 @@ const resolutionHandler = (e) => {
         return;
       }
       
+      let resolutionLocal = null;
+      if (numVal > 0 && status !== "draft") {
+        const safeDocTypeLocal = String(docTypeLocal).replace(/'/g, "''");
+        const safePrefixLocal = String(prefixLocal || "").replace(/'/g, "''");
+        if (safePrefixLocal) {
+          try { resolutionLocal = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + safeDocTypeLocal + "' && prefix = '" + safePrefixLocal + "'"); } catch (_) {}
+          if (!resolutionLocal) {
+            try { resolutionLocal = $app.findFirstRecordByFilter("dian_resolutions", "active = true && prefix = '" + safePrefixLocal + "'"); } catch (_) {}
+          }
+        }
+        if (!resolutionLocal) {
+          try { resolutionLocal = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + safeDocTypeLocal + "'"); } catch (_) {}
+        }
+        if (resolutionLocal) {
+          const expStrLocal = resolutionLocal.getString("expiration_date");
+          if (expStrLocal) {
+            const expDateLocal = new Date(expStrLocal.slice(0, 10) + "T23:59:59-05:00");
+            if (new Date() > expDateLocal) {
+              throw new BadRequestError("La resolución DIAN para " + docTypeLocal + " (" + (resolutionLocal.getString("prefix") || "") + ") ha expirado el " + expStrLocal.slice(0, 10) + ".");
+            }
+          }
+          const minAuth = resolutionLocal.getInt("number_from") || 1;
+          const maxAuth = resolutionLocal.getInt("number_to");
+          if (numVal < minAuth || (maxAuth > 0 && numVal > maxAuth)) {
+            throw new BadRequestError("El consecutivo " + numVal + " está fuera del rango autorizado por la DIAN (" + minAuth + " - " + maxAuth + ") para " + docTypeLocal + ".");
+          }
+        }
+      }
+
       e.next();
 
       if (numVal > 0) {
         try {
-          let resolutionLocal = null;
-          if (prefixLocal) {
-            try { resolutionLocal = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + docTypeLocal + "' && prefix = '" + prefixLocal + "'"); } catch (_) {}
-            if (!resolutionLocal) {
-              try { resolutionLocal = $app.findFirstRecordByFilter("dian_resolutions", "active = true && prefix = '" + prefixLocal + "'"); } catch (_) {}
-            }
-          }
-          if (!resolutionLocal) {
-            try { resolutionLocal = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + docTypeLocal + "'"); } catch (_) {}
-          }
-          
           if (resolutionLocal && status !== "draft") {
-            const maxAuth = resolutionLocal.getInt("number_to");
-            if (maxAuth > 0 && numVal > maxAuth) {
-              console.log("[GRAVY-RESOLUCIONES] ADVERTENCIA: Consecutivo directo " + numVal + " excede el rango máximo autorizado (" + maxAuth + ") para resolución " + prefixLocal);
-            } else {
-              const currentResNum = resolutionLocal.getInt("current_number");
-              if (numVal > currentResNum) {
-                try {
-                  const freshRes = $app.findRecordById("dian_resolutions", resolutionLocal.id);
-                  if (numVal > freshRes.getInt("current_number")) {
-                    freshRes.set("current_number", numVal);
-                    $app.save(freshRes);
-                    console.log("[GRAVY-RESOLUCIONES] Consecutivo de resolución DIAN guardado directo a: " + numVal);
-                  }
-                } catch (errRes) {
-                  console.log("[GRAVY-RESOLUCIONES] Error actualizando resolución: " + errRes);
-                }
+            $app.runInTransaction((txApp) => {
+              const freshRes = txApp.findRecordById("dian_resolutions", resolutionLocal.id);
+              if (numVal > freshRes.getInt("current_number")) {
+                freshRes.set("current_number", numVal);
+                txApp.save(freshRes);
+                console.log("[GRAVY-RESOLUCIONES] Consecutivo de resolución DIAN guardado directo a: " + numVal);
               }
-            }
+            });
           }
           if (txTypeIdLocal) {
             const parts = currentNum.split("-");
@@ -607,12 +642,13 @@ const resolutionHandler = (e) => {
       throw new BadRequestError("No se encontró ninguna resolución activa de tipo " + docType + ".");
     }
 
+    const minNumber = resolution.getInt("number_from") || 1;
     const maxNumber = resolution.getInt("number_to");
     const expirationStr = resolution.getString("expiration_date");
 
-    // Validar fecha de expiración
+    // Validar fecha de expiración en zona horaria Colombia (UTC-5)
     if (expirationStr) {
-      const expDate = new Date(expirationStr.slice(0, 10) + "T23:59:59");
+      const expDate = new Date(expirationStr.slice(0, 10) + "T23:59:59-05:00");
       const today = new Date();
       if (today > expDate) {
         throw new BadRequestError("La resolución DIAN para " + docType + " ha expirado el " + expirationStr.slice(0, 10) + ".");
@@ -621,8 +657,6 @@ const resolutionHandler = (e) => {
 
     const prefix = resolution.getString("prefix");
 
-    // Sincronizar dinámicamente el número actual con el máximo consecutivo entero real en BD
-    // IMPORTANTE: Separar ámbito de ventas vs compras para evitar contaminación cruzada de prefijos
     let realMaxInDB = 0;
     if (collectionName === "purchase_invoices" || docType === "DS" || docType === "NDS") {
       const maxPur = fetchMaxConsecutive("purchase_invoices", prefix);
@@ -634,67 +668,56 @@ const resolutionHandler = (e) => {
       realMaxInDB = Math.max(maxInv, maxTx);
     }
 
-    let currentResNum = resolution.getInt("current_number");
-    if (realMaxInDB > currentResNum) {
-      if (maxNumber > 0 && realMaxInDB > maxNumber) {
-        console.log("[GRAVY-RESOLUCIONES] ADVERTENCIA: El número detectado en BD (" + realMaxInDB + ") excede el rango máximo autorizado de la resolución (" + maxNumber + "). No se actualizará current_number fuera de rango legal.");
-      } else {
-        console.log("[GRAVY-RESOLUCIONES] Sincronizando consecutivo desfasado (" + currentResNum + " -> " + realMaxInDB + ")");
-        currentResNum = realMaxInDB;
-        try {
-          $app.runInTransaction((txApp) => {
-            const resRec = txApp.findRecordById("dian_resolutions", resolution.id);
-            if (realMaxInDB > resRec.getInt("current_number")) {
-              resRec.set("current_number", realMaxInDB);
-              txApp.save(resRec);
-            }
-          });
-        } catch (_) {}
-      }
-    }
-
-    let nextNumber = currentResNum;
-
-    while (true) {
-      nextNumber++;
-
-      // Validar límites del rango
-      if (nextNumber > maxNumber) {
-        throw new BadRequestError("Rango de consecutivos agotado para la resolución DIAN de " + docType + " (Máx autorizado: " + maxNumber + ").");
+    // Reserva atómica dentro de transacción para eliminar race conditions entre cajas/usuarios
+    let reservedNumber = 0;
+    $app.runInTransaction((txApp) => {
+      const freshRes = txApp.findRecordById("dian_resolutions", resolution.id);
+      const freshMin = freshRes.getInt("number_from") || 1;
+      const freshMax = freshRes.getInt("number_to");
+      let baseNum = Math.max(freshRes.getInt("current_number") || 0, freshMin - 1);
+      if (realMaxInDB > baseNum && (freshMax <= 0 || realMaxInDB <= freshMax)) {
+        baseNum = realMaxInDB;
       }
 
-      // Generar y asignar el número definitivo normalizado
-      formattedNumber = prefix ? (prefix + "-" + String(nextNumber).padStart(8, '0')) : String(nextNumber).padStart(8, '0');
-
-      let found = false;
-      try {
-        $app.findFirstRecordByFilter(collectionName, "number='" + formattedNumber + "'");
-        found = true;
-      } catch (e) {}
-
-      if (!found) {
+      let candidate = baseNum;
+      while (true) {
+        candidate++;
+        if (freshMax > 0 && candidate > freshMax) {
+          throw new BadRequestError("Rango de consecutivos agotado para la resolución DIAN de " + docType + " (Máx autorizado: " + freshMax + ").");
+        }
+        const candFormatted = prefix ? (prefix + "-" + String(candidate).padStart(8, '0')) : String(candidate).padStart(8, '0');
+        let found = false;
         try {
-          $app.findFirstRecordByFilter("transactions", "number='" + formattedNumber + "'");
+          txApp.findFirstRecordByFilter(collectionName, "number='" + candFormatted.replace(/'/g, "''") + "'");
           found = true;
-        } catch (e) {}
+        } catch (_) {}
+        if (!found) {
+          try {
+            txApp.findFirstRecordByFilter("transactions", "number='" + candFormatted.replace(/'/g, "''") + "'");
+            found = true;
+          } catch (_) {}
+        }
+        if (!found) {
+          reservedNumber = candidate;
+          formattedNumber = candFormatted;
+          freshRes.set("current_number", candidate);
+          txApp.save(freshRes);
+          break;
+        }
       }
+    });
 
-      if (!found) {
-        break;
-      }
-    }
-    
+    const nextNumber = reservedNumber;
     record.set("number", formattedNumber);
     if (collectionName === "purchase_invoices") {
       record.set("tx_number", formattedNumber);
     }
 
-    // Guardar variables para actualización posterior si e.next() tiene éxito
     resolutionIdToUpdate = resolution.id;
     nextNumberToSave = nextNumber;
     formattedNumberLog = formattedNumber;
 
-    console.log("[GRAVY-RESOLUCIONES] Asignado consecutivo secuencial (pre-guardado): " + formattedNumber);
+    console.log("[GRAVY-RESOLUCIONES] Consecutivo reservado atómicamente: " + formattedNumber);
   } catch (err) {
     // Fallback de contingencia: si no hay ninguna resolución configurada en la DB (ej: primer arranque local)
     // generamos un número automático para que el sistema siga operando sin fallar.

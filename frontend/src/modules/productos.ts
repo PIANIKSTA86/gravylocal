@@ -608,9 +608,14 @@ async function renderProductos(c) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Catálogo Maestro de Productos y Servicios</h3>
-          <p class="text-sm" style="color:#6B7280">Gestión de portafolio, precios de venta, codificación y clasificación contable.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Catálogo Maestro',
+            whatIs: 'Maestro central de productos, servicios, listas de precios, códigos de barras y cuentas PUC.',
+            purpose: 'Estandarizar tarifas de IVA, unidades de medida y comportamiento contable en compras, POS y ventas.',
+            howItWorks: 'Configura la codificación automática, categorías y crea o importa ítems con sus parámetros fiscales.',
+          })}
         </div>
         <div class="flex flex-wrap items-center gap-2">
           ${can('canWrite') ? '<button class="btn btn-outline" id="btn-config-codificacion" onclick="window._openConfigCodificacionModal()"><i class="fas fa-gear"></i> Codificación</button>' : ''}
@@ -1742,6 +1747,31 @@ async function openProductForm(row = null, accounts = null, catalog = {}, initia
     ? Number(row.iva_rate)
     : Number(defaultProductConfig?.defaultIvaRate ?? 19);
 
+  let dynamicIvaRates = [...IVA_RATES];
+  try {
+    const [rawSalesCfg, rawPosCfg] = await Promise.all([
+      API.getSetting('sales_settings_v2').catch(() => null),
+      API.getSetting('pos_settings_v1').catch(() => null),
+    ]);
+    const extraRates = new Set<number>(IVA_RATES.map(r => r.value));
+    [rawSalesCfg, rawPosCfg].forEach((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        const byRate = parsed?.accounting?.accounts?.iva_by_rate || {};
+        Object.keys(byRate).forEach((k) => {
+          const n = Number(k);
+          if (!isNaN(n) && n >= 0) extraRates.add(n);
+        });
+      } catch (_) {}
+    });
+    if (!isNaN(defaultIvaRate)) extraRates.add(defaultIvaRate);
+    dynamicIvaRates = Array.from(extraRates).sort((a, b) => a - b).map((v) => {
+      const known = IVA_RATES.find(r => r.value === v);
+      return known || { value: v, label: `${v}% — Tarifa configurada` };
+    });
+  } catch (_) {}
+
   openModal(
     row ? `Editar — ${esc(row.code)}` : 'Nuevo Producto / Servicio',
     `<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1802,7 +1832,7 @@ async function openProductForm(row = null, accounts = null, catalog = {}, initia
       <div class="form-group">
         <label class="form-label">Tarifa IVA <span style="color:#EF4444">*</span></label>
         <select id="pf-iva" class="form-input">
-          ${IVA_RATES.map(r => `<option value="${r.value}" ${defaultIvaRate === r.value ? 'selected' : ''}>${r.label}</option>`).join('')}
+          ${dynamicIvaRates.map(r => `<option value="${r.value}" ${defaultIvaRate === r.value ? 'selected' : ''}>${r.label}</option>`).join('')}
         </select>
       </div>
       <div class="form-group">
@@ -1810,6 +1840,29 @@ async function openProductForm(row = null, accounts = null, catalog = {}, initia
         <input id="pf-cost-price" type="number" min="0" step="0.01" class="form-input text-right font-semibold" value="${row?.cost_price ?? ''}" placeholder="0.00">
       </div>
       <div class="form-group"></div>
+
+      <!-- Fila 3B: Impuestos Especiales DIAN (INC / Bolsas / ICUI-IBUA) -->
+      <div class="form-group md:col-span-3 border p-3 rounded-xl bg-amber-50/40" style="border-color:#FDE68A">
+        <div class="text-[11px] font-bold text-amber-900 mb-2 flex items-center gap-1.5">
+          <i class="fas fa-percent text-amber-600"></i> Impuestos Especiales DIAN (Opcional — Heredados automáticamente en POS)
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="form-label text-xs">Impoconsumo (INC %)</label>
+            <select id="pf-inc-rate" class="form-input text-xs">
+              ${[0, 4, 8, 16].map(r => `<option value="${r}" ${Number(row?.inc_rate || 0) === r ? 'selected' : ''}>${r === 0 ? '0% — No aplica INC' : `${r}% — Impoconsumo`}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="form-label text-xs">Imp. Nominal Bolsa ($/und)</label>
+            <input id="pf-bag-tax" type="number" min="0" step="1" class="form-input text-xs text-right" value="${Number(row?.bag_tax_per_unit || 0)}" placeholder="Ej: 66">
+          </div>
+          <div>
+            <label class="form-label text-xs">ICUI / IBUA / Otros (%)</label>
+            <input id="pf-other-tax" type="number" min="0" step="0.01" class="form-input text-xs text-right" value="${Number(row?.other_tax_rate || 0)}" placeholder="Ej: 10, 15, 20">
+          </div>
+        </div>
+      </div>
 
       <!-- Fila 4: Cálculo Opcional de Precio Venta 1 desde Costo -->
       <div class="form-group md:col-span-3 border p-3.5 rounded-xl bg-slate-50/80" style="border-color:#E2E8F0">
@@ -2637,6 +2690,9 @@ async function openProductForm(row = null, accounts = null, catalog = {}, initia
       formData.append('categoria', getSelectVal('pf-categoria'));
       formData.append('linea', getSelectVal('pf-linea'));
       formData.append('iva_rate', String(Number(getSelectVal('pf-iva') || 0)));
+      formData.append('inc_rate', String(Math.max(0, Number(getSelectVal('pf-inc-rate') || 0))));
+      formData.append('bag_tax_per_unit', String(Math.max(0, parseFloat(getInputVal('pf-bag-tax') || '0') || 0)));
+      formData.append('other_tax_rate', String(Math.max(0, parseFloat(getInputVal('pf-other-tax') || '0') || 0)));
       formData.append('base_price', String(parseFloat(getInputVal('pf-base-price') || '0') || 0));
       
       const valV2 = toNullableNumber(getInputVal('pf-sale-price-2'));
@@ -3262,7 +3318,7 @@ async function prodOpenQuickPalletModal(productId: string, productName: string) 
                         <td class="text-right font-mono">${plt.boxes_current || 0} / ${plt.boxes_initial || 0} cjs</td>
                         <td class="text-right font-mono font-bold text-blue-900">${(window as any).fmtN(plt.units_available || 0)}</td>
                         <td class="text-center">
-                          <span class="badge ${plt.status === 'full' ? 'badge-green' : plt.status === 'partial' ? 'badge-orange' : plt.status === 'depleted' ? 'badge-red' : 'badge-gray'}">${plt.status === 'full' ? 'Completa' : plt.status === 'partial' ? 'Parcial' : plt.status === 'depleted' ? 'Agotada' : (window as any).esc(plt.status || 'Activa')}</span>
+                          <span class="badge ${plt.status === 'full' ? 'badge-green' : plt.status === 'partial' ? 'badge-orange' : plt.status === 'depleted' ? 'badge-red' : 'badge-gray'}">${plt.status === 'full' ? 'Completa' : plt.status === 'partial' ? 'Parcial' : plt.status === 'depleted' ? 'Agotada' : (window as any).esc((window as any).translateStatus ? (window as any).translateStatus(plt.status, 'Activa') : (plt.status || 'Activa'))}</span>
                         </td>
                         <td class="text-center">
                           <button type="button" class="btn btn-outline btn-xs px-2 py-0.5" onclick="window.invPrintSinglePalletLabel('${plt.id}')" title="Imprimir Rótulo Térmico">

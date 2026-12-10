@@ -7,6 +7,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+import { pbEmployeeRoleFilter } from '../utils/employee-roles';
 
 // Archivo PDF del RUT seleccionado pendiente de subida al servidor
 let _stagedRutFile: File | null = null;
@@ -81,11 +82,17 @@ async function renderTerceros(c) {
     <!-- Cabecera Editorial con Identidad y Acciones -->
     <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
       <div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-xl font-bold tracking-tight" style="color:#0F172A">Directorio de Terceros</h3>
           <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">${totalTerceros} registros</span>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Directorio de Terceros',
+            normative: 'RUT DIAN · Exógena Art. 631 ET',
+            whatIs: 'Maestro unificado de clientes, proveedores, empleados y accionistas con sus datos fiscales.',
+            purpose: 'Centralizar NIT/CC, dígito de verificación, responsabilidades DIAN, cuentas bancarias y cupos de crédito.',
+            howItWorks: 'Busca por documento o nombre; puedes importar desde RUT PDF o gestionar sucursales por tercero.',
+          })}
         </div>
-        <p class="text-sm mt-0.5" style="color:#64748B">Control maestro de clientes, proveedores, colaboradores y datos tributarios DIAN.</p>
       </div>
       <div class="flex items-center gap-2.5">
         <button class="btn btn-outline" onclick="exportTercerosExcel()" style="border-color:#E2E8F0;background:#FFFFFF;color:#334155;box-shadow:0 1px 2px rgba(0,0,0,0.04);">
@@ -294,7 +301,7 @@ function terceroFormHtml(row) {
   <!-- ── Pestañas Nav ─────────────────────────────────────────── -->
   <div id="tpf-tab-nav"
     style="display:flex;border-bottom:2px solid #E5E7EB;margin:-4px -4px 16px;overflow-x:auto">
-    ${['Datos Básicos','Ubicación y Contacto','Tributario y Retenciones','Condiciones de Crédito','Datos Bancarios y Pago','Notas','Sedes y Sucursales'].map((label,i) => `
+    ${['Datos Básicos','Ubicación y Contacto','Tributario y Retenciones','Condiciones de Crédito','Notas','Sedes y Sucursales'].map((label,i) => `
       <button type="button" id="tpf-tab-${i}" onclick="_tpfSwitchTab(${i})"
         style="padding:10px 14px;border:none;background:none;cursor:pointer;font-size:13px;
                white-space:nowrap;margin-bottom:-2px;
@@ -639,78 +646,16 @@ function terceroFormHtml(row) {
     </div>
   </div>
 
-  <!-- ══ TAB 4 — Datos Bancarios y Pago ═════════════════════════ -->
+  <!-- ══ TAB 4 — Notas ══════════════════════════════════════════ -->
   <div id="tpf-panel-4" style="display:none">
-    <div style="background:#F0FDF4;border:1px solid #DCFCE7;border-radius:10px;padding:12px 16px;margin-bottom:16px">
-      <p style="font-size:13px;color:#166534;margin:0">
-        <i class="fas fa-building-columns mr-1"></i>
-        Información bancaria para dispersión de pagos, transferencias y reporte oficial en <strong>Nómina Electrónica UBL 2.1 ante la DIAN</strong>.
-      </p>
-    </div>
-    <datalist id="tpf-colombian-banks">
-      <option value="Bancolombia">
-      <option value="Banco de Bogotá">
-      <option value="Davivienda">
-      <option value="BBVA Colombia">
-      <option value="Banco de Occidente">
-      <option value="Nequi">
-      <option value="Daviplata">
-      <option value="Scotiabank Colpatria">
-      <option value="Banco Popular">
-      <option value="Banco AV Villas">
-      <option value="Banco Caja Social">
-      <option value="Banco Agrario de Colombia">
-      <option value="Banco Falabella">
-      <option value="Banco Pichincha">
-      <option value="Banco Santander">
-      <option value="Banco Itaú">
-      <option value="Bancoomeva">
-      <option value="Lulo Bank">
-      <option value="Dale!">
-      <option value="Ualá">
-      <option value="Nubank">
-    </datalist>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div class="form-group">
-        <label class="form-label">Entidad Bancaria</label>
-        <input id="tpf-bank-name" list="tpf-colombian-banks" class="form-input"
-          placeholder="Selecciona o escribe el banco..." value="${esc(row?.bank_name || '')}">
-      </div>
-      <div class="form-group">
-        <label class="form-label">Tipo de Cuenta</label>
-        <select id="tpf-bank-account-type" class="form-input">
-          <option value="Ahorros" ${(row?.bank_account_type || 'Ahorros') === 'Ahorros' ? 'selected' : ''}>Cuenta de Ahorros</option>
-          <option value="Corriente" ${row?.bank_account_type === 'Corriente' ? 'selected' : ''}>Cuenta Corriente</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Número de Cuenta</label>
-        <input id="tpf-bank-account" type="text" class="form-input font-mono"
-          placeholder="Ej: 12345678901" value="${esc(row?.bank_account || '')}">
-      </div>
-      <div class="form-group">
-        <label class="form-label">Método de Pago Predeterminado (DIAN)</label>
-        <select id="tpf-payment-method" class="form-input">
-          <option value="30" ${(row?.payment_method || (row?.bank_account ? '30' : '10')) === '30' ? 'selected' : ''}>30 - Transferencia Débito Interbancaria (ACH)</option>
-          <option value="47" ${row?.payment_method === '47' ? 'selected' : ''}>47 - Transferencia Débito Bancaria (Mismo Banco)</option>
-          <option value="10" ${(row?.payment_method || (row?.bank_account ? '30' : '10')) === '10' ? 'selected' : ''}>10 - Efectivo</option>
-          <option value="42" ${row?.payment_method === '42' ? 'selected' : ''}>42 - Consignación Bancaria</option>
-        </select>
-        <p class="text-xs text-gray-500 mt-1">Utilizado para generar el nodo &lt;Pago&gt; en el XML de Nómina Electrónica.</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- ══ TAB 5 — Notas ══════════════════════════════════════════ -->
-  <div id="tpf-panel-5" style="display:none">
     <div class="form-group">
       <label class="form-label">Observaciones / Notas Internas</label>
       <textarea id="tpf-notes" class="form-input font-mono" rows="7" placeholder="Información adicional sobre el tercero...">${esc(row?.notes || '')}</textarea>
     </div>
   </div>
 
-  <!-- ══ TAB 6 — Sedes y Sucursales ═════════════════════════════ -->
-  <div id="tpf-panel-6" style="display:none">
+  <!-- ══ TAB 5 — Sedes y Sucursales ═════════════════════════════ -->
+  <div id="tpf-panel-5" style="display:none">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
       <div>
         <h4 style="font-size:14px;font-weight:700;color:#0D2137;margin:0 0 2px;">Establecimientos y Sucursales</h4>
@@ -745,7 +690,7 @@ function terceroFormHtml(row) {
    HELPERS DEL FORMULARIO
    ═══════════════════════════════════════════════════════════ */
 function _tpfSwitchTab(idx) {
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 6; i++) {
     const panel = $(`#tpf-panel-${i}`);
     const btn   = $(`#tpf-tab-${i}`);
     if (!panel || !btn) continue;
@@ -756,7 +701,7 @@ function _tpfSwitchTab(idx) {
     btn.style.fontWeight = on ? '600' : '400';
   }
 
-  if (idx === 6 && _currentEditingRow?.id) {
+  if (idx === 5 && _currentEditingRow?.id) {
     renderThirdPartyBranches(_currentEditingRow.id);
   }
 }
@@ -988,7 +933,7 @@ function _tpfBindAdvisorSearch() {
     if ((window as any)._tpfVendedoresCache) return (window as any)._tpfVendedoresCache;
     try {
       const list = await pb.listAll('third_parties', {
-        filter: 'type="EMPLEADO" && active=true',
+        filter: pbEmployeeRoleFilter('VENDEDOR'),
         sort: 'name',
         fields: 'id,name,doc_number',
       });
@@ -1128,10 +1073,6 @@ function terceroPayload() {
     pi:              parseFloat(getInputVal('tpf-pi')) || 0,
     piv:             parseFloat(getInputVal('tpf-piv')) || 0,
     resp:            respList,
-    bank_name:       getInputVal('tpf-bank-name').trim(),
-    bank_account:    getInputVal('tpf-bank-account').trim(),
-    bank_account_type: getSelectVal('tpf-bank-account-type') || 'Ahorros',
-    payment_method:  getSelectVal('tpf-payment-method') || '30',
     notes:           getInputVal('tpf-notes'),
   };
 }
@@ -1283,8 +1224,8 @@ function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preS
           const formData = new FormData();
           // Agregar todos los campos del payload a FormData con tipado compatible para PocketBase
           for (const [key, value] of Object.entries(payload)) {
-            if (key === 'resp') {
-              formData.append('resp', JSON.stringify(value || []));
+            if (key === 'resp' || Array.isArray(value)) {
+              formData.append(key, JSON.stringify(value || []));
             } else if (typeof value === 'boolean') {
               formData.append(key, String(value));
             } else if (value !== null && value !== undefined) {
@@ -1370,6 +1311,9 @@ function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preS
             }
           }
         }
+
+        // Invalidar caché de vendedores
+        (window as any)._tpfVendedoresCache = null;
 
         // Limpiar estado del PDF pendiente
         _stagedRutFile = null;

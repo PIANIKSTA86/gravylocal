@@ -193,6 +193,19 @@ onRecordCreateRequest((e) => {
       } catch(_) {}
     }
 
+    const txCache = {};
+    function getTxRecord(txId) {
+      if (!txId) return null;
+      if (txCache.hasOwnProperty(txId)) return txCache[txId];
+      try {
+        const tx = $app.findRecordById("transactions", txId);
+        txCache[txId] = tx || null;
+      } catch (_) {
+        txCache[txId] = null;
+      }
+      return txCache[txId];
+    }
+
     const docsMap = {};
     for (const line of lines) {
       try {
@@ -200,10 +213,8 @@ onRecordCreateRequest((e) => {
         let ref = String(line.get("cross_doc_ref") || "").trim();
 
         let code = '';
-        try {
-          const acct = $app.findRecordById("accounts", lineAccountId);
-          code = String(acct.get("code") || "");
-        } catch(_) {}
+        const acct = getAccountRecord(lineAccountId);
+        if (acct) code = String(acct.get("code") || "");
 
         let esCuentaCruce = false;
         let esCuentaAnticipo = false;
@@ -234,11 +245,9 @@ onRecordCreateRequest((e) => {
         if (!propId && inBlocked && !esCuentaAnticipo) continue;
 
         let txDate = "";
-        try {
-          const tx = $app.findRecordById("transactions", line.get("tx_id"));
-          if (tx && tx.get("status") === "voided") continue;
-          if (tx) txDate = String(tx.get("date") || "").slice(0, 10);
-        } catch(_) {}
+        const tx = getTxRecord(line.get("tx_id"));
+        if (tx && tx.get("status") === "voided") continue;
+        if (tx) txDate = String(tx.get("date") || "").slice(0, 10);
 
         const lineDueDate = String(line.get("due_date") || "").slice(0, 10);
         const lineCrossDate = String(line.get("cross_doc_date") || "").slice(0, 10);

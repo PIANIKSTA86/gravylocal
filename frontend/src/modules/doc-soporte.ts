@@ -348,11 +348,18 @@ function getDsPeriodDates(periodType: string): { from: string; to: string } {
   c.innerHTML = `
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-xl font-bold" style="color:#0D2137">
           <i class="fas fa-file-signature text-indigo-600 mr-2"></i>Documento Soporte Electrónico (DS / NDS)
         </h3>
-        <p class="text-sm" style="color:#6B7280">Emisión, firma digital y transmisión ante la DIAN para adquisiciones a sujetos no obligados a facturar.</p>
+        <span class="badge badge-indigo text-[11px] font-semibold">Art. 771-2 ET</span>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Documento Soporte Electrónico',
+          normative: 'Res. DIAN 000167/2021 · Art. 771-2 ET',
+          whatIs: 'Soporte fiscal para compras o servicios adquiridos a sujetos no obligados a facturar.',
+          purpose: 'Soportar costos, deducciones e impuestos descontables ante la DIAN.',
+          howItWorks: 'Crea el borrador, aplica retenciones automáticas y firma/transmite el XML con CUDE a la DIAN.',
+        })}
       </div>
       <div class="flex gap-2">
         <button class="btn btn-outline" id="btn-ds-config" title="Configuración general y contable de Documento Soporte">
@@ -669,6 +676,7 @@ async function openDocSoporteSettingsModal() {
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs mt-2">
           <label class="inline-flex items-center gap-2"><input id="ds-cfg-withholding" type="checkbox" ${cfg.operational.enable_withholdings ? 'checked' : ''}>Habilitar cálculo de retenciones</label>
           <label class="inline-flex items-center gap-2"><input id="ds-cfg-auto-emit" type="checkbox" ${cfg.operational.auto_emit_dian ? 'checked' : ''}>Transmitir a la DIAN automáticamente al guardar</label>
+          <label class="inline-flex items-center gap-2"><input id="ds-cfg-immediate-posting" type="checkbox" ${cfg.operational.immediate_posting ? 'checked' : ''}>Contabilización inmediata (activar asiento al contabilizar/firmar)</label>
           <div class="form-group mb-0">
             <label class="form-label font-semibold">Plazo vencimiento por defecto (días)</label>
             <input id="ds-cfg-default-due" class="form-input text-xs" type="number" min="0" value="${esc(String(cfg.operational.default_due_days || 30))}">
@@ -701,9 +709,15 @@ async function openDocSoporteSettingsModal() {
       <!-- Tabla de Configuración Dinámica de Retenciones -->
       <div class="rounded-xl border p-4 bg-slate-50 border-slate-200">
         <div class="flex items-center justify-between mb-2">
-          <div>
+          <div class="flex items-center gap-1.5">
             <h4 class="font-bold text-slate-800"><i class="fas fa-percent mr-2 text-indigo-600"></i>Reglas de Retención (ReteFuente, ReteICA, ReteIVA)</h4>
-            <p class="text-xs text-slate-500">Configura los porcentajes, bases mínimas y cuentas contables pasivas de retención.</p>
+            ${((window as any).gravyInfoTip || (() => ''))({
+              title: 'Reglas de Retención DS',
+              normative: 'Estatuto Tributario · UVT vigente',
+              whatIs: 'Tabla parametrizable de retenciones aplicables al Documento Soporte.',
+              purpose: 'Calcular y contabilizar automáticamente las retenciones según base mínima y tarifa.',
+              howItWorks: 'Define el porcentaje, base mínima en COP y la cuenta contable pasiva (clase 2365/2367/2368).',
+            })}
           </div>
           <button type="button" class="btn btn-xs btn-outline" id="btn-add-ds-cfg-ret"><i class="fas fa-plus mr-1"></i>Agregar regla</button>
         </div>
@@ -765,6 +779,7 @@ async function openDocSoporteSettingsModal() {
   document.getElementById('btn-save-ds-cfg')?.addEventListener('click', async () => {
     cfg.operational.enable_withholdings = (document.getElementById('ds-cfg-withholding') as HTMLInputElement).checked;
     cfg.operational.auto_emit_dian = (document.getElementById('ds-cfg-auto-emit') as HTMLInputElement).checked;
+    cfg.operational.immediate_posting = (document.getElementById('ds-cfg-immediate-posting') as HTMLInputElement).checked;
     cfg.operational.default_due_days = parseInt((document.getElementById('ds-cfg-default-due') as HTMLInputElement).value || '30', 10);
     
     const payableCode = (document.getElementById('ds-cfg-payable') as HTMLSelectElement).value;
@@ -823,9 +838,10 @@ async function openDocSoporteSettingsModal() {
 }
 
 // ── Modal de Creación / Edición de Documento Soporte ──────────────────────────
-async function openNuevoDsModal(editId: string | null = null, preResolutions: any[] = [], preThirds: any[] = []) {
-  const [resolutions, thirdParties, bankAccounts, txTypes, warehouses, products, accounts, cfg, costCenters] = await Promise.all([
-    preResolutions.length ? preResolutions : pb.listAll('dian_resolutions', { filter: 'active=true && document_type="DS"' }),
+async function openNuevoDsModal(editId: string | null = null, _preResolutions: any[] = [], preThirds: any[] = []) {
+  const [resolutions, existingDocNums, thirdParties, bankAccounts, txTypes, warehouses, products, accounts, cfg, costCenters] = await Promise.all([
+    pb.listAll('dian_resolutions', { filter: 'active=true && document_type="DS"' }),
+    editId ? Promise.resolve([]) : pb.listAll('support_documents', { fields: 'number', filter: 'number!=""' }).catch(() => []),
     preThirds.length ? preThirds : pb.listAll('third_parties', { filter: 'active=true', sort: 'name' }),
     pb.listAll('bank_accounts', { filter: 'active=true', sort: 'name' }).catch(() => []),
     pb.listAll('transaction_types', { filter: 'active=true' }).catch(() => []),
@@ -946,8 +962,20 @@ async function openNuevoDsModal(editId: string | null = null, preResolutions: an
     }
 
     if (selectedRes) {
-      const nextNum = (selectedRes.current_number ? selectedRes.current_number + 1 : selectedRes.number_from) || 1;
-      const prefix = selectedRes.prefix ? selectedRes.prefix + '-' : '';
+      const resPrefix = String(selectedRes.prefix || '').trim();
+      let maxUsed = Math.max(Number(selectedRes.current_number || 0), (Number(selectedRes.number_from || 1) - 1));
+      for (const d of (existingDocNums as any[])) {
+        const s = String(d?.number || '').trim();
+        if (!s || s.startsWith('BORR-') || s.startsWith('TEMP-')) continue;
+        if (resPrefix && !s.toUpperCase().startsWith(resPrefix.toUpperCase())) continue;
+        const m = s.match(/(\d+)$/);
+        if (m) {
+          const val = parseInt(m[1], 10);
+          if (!isNaN(val) && val > maxUsed) maxUsed = val;
+        }
+      }
+      const nextNum = maxUsed + 1;
+      const prefix = resPrefix ? resPrefix + '-' : '';
       prevEl.value = `${prefix}${String(nextNum).padStart(8, '0')}`;
       prevEl.style.color = '#1E293B';
     } else {
@@ -2305,39 +2333,33 @@ async function openNuevaNdsModal(resolutions: any[], dsList: DocSoporteItem[], p
 };
 
 (window as any).emitDsDocFromRow = async function(id: string, txId: string, docNumber: string) {
-  if (!txId) {
-    confirmDialog(
-      'Documento en Estado Borrador',
-      `El documento <strong>${esc(docNumber)}</strong> se encuentra en estado Borrador.<br><br>Para realizar la Firma Electrónica ante la DIAN es <strong>requisito obligatorio</strong> contabilizarlo previamente.<br><br>¿Deseas contabilizar el documento ahora y proceder con la emisión?`,
-      async () => {
-        try {
-          showToast('Contabilizando documento soporte...', 'info');
-          const api = (window as any).API;
-          const posted = api?.postSupportDocument
-            ? await api.postSupportDocument(id)
-            : await api?.postPurchaseInvoice(id);
-          if (posted && posted.tx && posted.tx.id) {
-            showToast(`Documento contabilizado (${posted.doc?.number || posted.inv?.number || docNumber}). Transmitiendo a la DIAN...`, 'info');
-            if (typeof (window as any).emitDocSoporteFromList === 'function') {
-              await (window as any).emitDocSoporteFromList(posted.tx.id, posted.doc?.number || posted.inv?.number || docNumber);
-            } else if (typeof (window as any).emitDianDocFromList === 'function') {
-              await (window as any).emitDianDocFromList('', posted.tx.id, posted.doc?.number || posted.inv?.number || docNumber);
-            }
-            if ((window as any).reloadTab) (window as any).reloadTab('doc-soporte');
-            else renderDocSoporte();
-          }
-        } catch (err: any) {
-          showToast('Error al contabilizar: ' + (err.message || err), 'error');
-        }
+  let targetTxId = txId;
+  let targetNumber = docNumber;
+
+  if (!targetTxId) {
+    try {
+      showToast('Contabilizando documento soporte...', 'info');
+      const api = (window as any).API;
+      const posted = api?.postSupportDocument
+        ? await api.postSupportDocument(id)
+        : await api?.postPurchaseInvoice(id);
+      if (posted && posted.tx && posted.tx.id) {
+        targetTxId = posted.tx.id;
+        targetNumber = posted.doc?.number || posted.inv?.number || docNumber;
+        showToast(`Documento contabilizado (${targetNumber}). Iniciando firma DIAN...`, 'info');
+      } else {
+        throw new Error('No se obtuvo la transacción contable al contabilizar el Documento Soporte.');
       }
-    );
-    return;
+    } catch (err: any) {
+      showToast('Error al contabilizar: ' + (err.message || err), 'error');
+      return;
+    }
   }
 
   if (typeof (window as any).emitDocSoporteFromList === 'function') {
-    await (window as any).emitDocSoporteFromList(txId, docNumber);
+    await (window as any).emitDocSoporteFromList(targetTxId, targetNumber);
   } else if (typeof (window as any).emitDianDocFromList === 'function') {
-    await (window as any).emitDianDocFromList('', txId, docNumber);
+    await (window as any).emitDianDocFromList('', targetTxId, targetNumber);
   }
 };
 

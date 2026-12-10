@@ -361,14 +361,20 @@ routerAdd("POST", "/api/gravy/bulk-tx", (e) => {
       if (txData.is_import != null) {
         txRec.set("is_import", !!txData.is_import);
       }
-      if (txData.import_id && String(txData.import_id).trim()) {
-        txRec.set("import_id", String(txData.import_id).trim());
-      }
-      if (txData.import_invoice_ref != null) {
-        txRec.set("import_invoice_ref", String(txData.import_invoice_ref).trim());
-      }
-      if (txData.import_trm != null && Number(txData.import_trm) > 0) {
-        txRec.set("import_trm", Number(txData.import_trm));
+      if (txData.is_import === false) {
+        txRec.set("import_id", "");
+        txRec.set("import_invoice_ref", "");
+        txRec.set("import_trm", 0);
+      } else {
+        if (txData.import_id !== undefined) {
+          txRec.set("import_id", txData.import_id ? String(txData.import_id).trim() : "");
+        }
+        if (txData.import_invoice_ref !== undefined) {
+          txRec.set("import_invoice_ref", txData.import_invoice_ref ? String(txData.import_invoice_ref).trim() : "");
+        }
+        if (txData.import_trm !== undefined) {
+          txRec.set("import_trm", (txData.import_trm != null && Number(txData.import_trm) > 0) ? Number(txData.import_trm) : 0);
+        }
       }
 
       txApp.save(txRec);
@@ -882,14 +888,20 @@ routerAdd("POST", "/api/gravy/bulk-tx-batch", (e) => {
     if (txData.is_import != null) {
       txRec.set("is_import", !!txData.is_import);
     }
-    if (txData.import_id && String(txData.import_id).trim()) {
-      txRec.set("import_id", String(txData.import_id).trim());
-    }
-    if (txData.import_invoice_ref != null) {
-      txRec.set("import_invoice_ref", String(txData.import_invoice_ref).trim());
-    }
-    if (txData.import_trm != null && Number(txData.import_trm) > 0) {
-      txRec.set("import_trm", Number(txData.import_trm));
+    if (txData.is_import === false) {
+      txRec.set("import_id", "");
+      txRec.set("import_invoice_ref", "");
+      txRec.set("import_trm", 0);
+    } else {
+      if (txData.import_id !== undefined) {
+        txRec.set("import_id", txData.import_id ? String(txData.import_id).trim() : "");
+      }
+      if (txData.import_invoice_ref !== undefined) {
+        txRec.set("import_invoice_ref", txData.import_invoice_ref ? String(txData.import_invoice_ref).trim() : "");
+      }
+      if (txData.import_trm !== undefined) {
+        txRec.set("import_trm", (txData.import_trm != null && Number(txData.import_trm) > 0) ? Number(txData.import_trm) : 0);
+      }
     }
 
     txApp.save(txRec);

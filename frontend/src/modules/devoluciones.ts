@@ -876,6 +876,9 @@ let _rwDebounceTimer: any = null;
   const linesToSubmit: any[] = [];
   let subtotalSum = 0;
   let ivaSum = 0;
+  let incSum = 0;
+  let bagSum = 0;
+  let otherTaxSum = 0;
 
   rawLines.forEach((l, idx) => {
     const qtyInp = document.getElementById(`rw-qty-${idx}`) as HTMLInputElement;
@@ -886,8 +889,17 @@ let _rwDebounceTimer: any = null;
       const rate = Number(l.iva_rate || 0);
       const sub = qty * price;
       const iva = sub * (rate / 100);
+      const qtyOrig = Number(l.qty || 1) || 1;
+      const ratio = Math.min(1, qty / qtyOrig);
+      const incAmt = Math.round((Number(l.inc_amount || 0) * ratio) * 100) / 100 || Math.round((sub * Number(l.inc_rate || 0) / 100) * 100) / 100;
+      const bagAmt = Math.round((Number(l.bag_tax_amount || 0) * ratio) * 100) / 100;
+      const otherAmt = Math.round((Number(l.other_tax_amount || 0) * ratio) * 100) / 100;
+
       subtotalSum += sub;
       ivaSum += iva;
+      incSum += incAmt;
+      bagSum += bagAmt;
+      otherTaxSum += otherAmt;
 
       linesToSubmit.push({
         product_id: l.product_id || null,
@@ -900,7 +912,7 @@ let _rwDebounceTimer: any = null;
         iva_rate: rate,
         iva_amount: iva,
         subtotal: sub,
-        total: sub + iva,
+        total: sub + iva + incAmt + bagAmt + otherAmt,
         physical_condition: condSel?.value || 'BUENO_REINGRESABLE',
         target_warehouse_id: whId,
       });
@@ -912,6 +924,9 @@ let _rwDebounceTimer: any = null;
   }
 
   const thirdPartyId = (type === 'VENTA') ? inv.customer_id : inv.supplier_id;
+  const retTaxMeta = (incSum > 0 || bagSum > 0 || otherTaxSum > 0)
+    ? ` [RET_TAX_META:${JSON.stringify({ incSum: Math.round(incSum * 100) / 100, bagSum: Math.round(bagSum * 100) / 100, otherTaxSum: Math.round(otherTaxSum * 100) / 100 })}]`
+    : '';
 
   const returnPayload: any = {
     return_type: type,
@@ -920,10 +935,10 @@ let _rwDebounceTimer: any = null;
     third_party_id: thirdPartyId,
     warehouse_id: whId,
     reason_code: reasonCode,
-    reason_notes: notes,
+    reason_notes: `${notes}${retTaxMeta}`.trim(),
     subtotal: subtotalSum,
     iva_total: ivaSum,
-    total: subtotalSum + ivaSum,
+    total: Math.round((subtotalSum + ivaSum + incSum + bagSum + otherTaxSum) * 100) / 100,
     settlement_mode: settlementMode,
   };
 

@@ -60,11 +60,17 @@ async function renderConciliacion(c?: any) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-xl font-bold flex items-center gap-2" style="color:#0D2137">
             <i class="fas fa-scale-balanced text-blue-600"></i> Conciliación Bancaria Mensual Dual
           </h3>
-          <p class="text-sm text-gray-500">Cruce dinámico lado a lado entre el Libro Auxiliar Contable y el Extracto Bancario mensual.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Conciliación Bancaria Dual',
+            normative: 'Control Interno Contable · NIC 7',
+            whatIs: 'Cruce lado a lado entre el Libro Auxiliar Contable y el Extracto Bancario mensual.',
+            purpose: 'Identificar partidas conciliatorias (cheques en tránsito, notas débito/crédito no registradas) y certificar el saldo real.',
+            howItWorks: 'Importa el extracto bancario, empareja movimientos automáticamente o manualmente y genera el acta de conciliación.',
+          })}
         </div>
         ${can('canWrite') ? `
         <div class="flex flex-wrap gap-2">
@@ -3105,7 +3111,7 @@ async function openAdjustmentNoteModal(bankAccount: any, movements: any[], accou
             <label for="adj-unify-toggle" class="font-bold text-blue-900 cursor-pointer">
               <i class="fas fa-layer-group text-blue-600 mr-1"></i> Unificar y resumir partidas por cuenta contable PUC (Recomendado)
             </label>
-            <p class="text-blue-700 text-[11px] mb-0">Consolida partidas repetidas en líneas contables unificadas con contrapartida bancaria.</p>
+            <p class="text-blue-700 text-[11px] mb-0">Consolida por cuenta PUC y cierra cada rubro con su propia contrapartida bancaria. Desmarcar para cierre individual 1:1.</p>
           </div>
         </div>
         <span id="adj-unify-badge" class="badge badge-blue text-[11px] font-semibold"><i class="fas fa-check mr-1"></i>Resumen Activo</span>
@@ -3334,81 +3340,142 @@ async function openAdjustmentNoteModal(bankAccount: any, movements: any[], accou
       }
     });
 
-    if (!unifyChecked) {
-      if (previewContainer) previewContainer.style.display = 'none';
-      return;
-    }
-
     if (previewContainer) previewContainer.style.display = '';
 
-    const groupsMap = new Map<string, { accountId: string; accountObj: any; category: string; count: number; debit: number; credit: number }>();
+    const bankAccObj = accounts.find(a => a.id === bankAccount.account_id);
+    const bCode = bankAccObj ? bankAccObj.code : '1110';
+    const bName = bankAccObj ? bankAccObj.name : `Banco ${bankAccount.bank}`;
 
-    selected.forEach(({ it, accId }) => {
-      const acc = accounts.find(a => a.id === accId || (a.code || '').trim() === String(accId).trim());
-      const key = accId || 'sin_cuenta';
-
-      if (!groupsMap.has(key)) {
-        groupsMap.set(key, {
-          accountId: accId,
-          accountObj: acc,
-          category: it.category || 'Ajuste Bancario',
-          count: 0,
-          debit: 0,
-          credit: 0
-        });
-      }
-
-      const grp = groupsMap.get(key)!;
-      grp.count++;
-      if (it.mov.debit > 0) grp.debit += it.mov.debit;
-      if (it.mov.credit > 0) grp.credit += it.mov.credit;
-    });
-
-    let totExp = 0;
-    let totInc = 0;
     let rowsHtml = '';
     let unifiedLinesCount = 0;
 
-    groupsMap.forEach(grp => {
-      if (grp.debit > 0 || grp.credit > 0) {
-        unifiedLinesCount++;
-        totExp += grp.debit;
-        totInc += grp.credit;
+    if (unifyChecked) {
+      const groupsMap = new Map<string, { accountId: string; accountObj: any; category: string; debitCount: number; creditCount: number; debit: number; credit: number }>();
 
+      selected.forEach(({ it, accId }) => {
+        const acc = accounts.find(a => a.id === accId || (a.code || '').trim() === String(accId).trim());
+        const key = accId || 'sin_cuenta';
+
+        if (!groupsMap.has(key)) {
+          groupsMap.set(key, {
+            accountId: accId,
+            accountObj: acc,
+            category: it.category || 'Ajuste Bancario',
+            debitCount: 0,
+            creditCount: 0,
+            debit: 0,
+            credit: 0
+          });
+        }
+
+        const grp = groupsMap.get(key)!;
+        if (it.mov.debit > 0) {
+          grp.debit += it.mov.debit;
+          grp.debitCount++;
+        } else if (it.mov.credit > 0) {
+          grp.credit += it.mov.credit;
+          grp.creditCount++;
+        }
+      });
+
+      groupsMap.forEach(grp => {
         const accCode = grp.accountObj ? grp.accountObj.code : '---';
         const accName = grp.accountObj ? grp.accountObj.name : 'Sin cuenta asignada';
 
-        rowsHtml += `
-          <tr>
-            <td class="font-bold text-blue-900 whitespace-nowrap">${esc(accCode)} - ${esc(accName)}</td>
-            <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
-            <td>Resumen ${esc(grp.category)} (${grp.count} movimiento${grp.count > 1 ? 's' : ''})</td>
-            <td class="text-center font-semibold text-gray-700">${grp.count}</td>
-            <td class="text-right font-bold ${grp.debit > 0 ? 'text-red-600' : 'text-gray-400'}">${grp.debit > 0 ? fmt(grp.debit) : '$0'}</td>
-            <td class="text-right font-bold ${grp.credit > 0 ? 'text-emerald-600' : 'text-gray-400'}">${grp.credit > 0 ? fmt(grp.credit) : '$0'}</td>
-          </tr>
-        `;
-      }
-    });
+        if (grp.debit > 0) {
+          unifiedLinesCount += 2;
+          rowsHtml += `
+            <tr>
+              <td class="font-bold text-blue-900 whitespace-nowrap">${esc(accCode)} - ${esc(accName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td>Ajuste ${esc(grp.category)} (${grp.debitCount} mov${grp.debitCount > 1 ? 's' : ''})</td>
+              <td class="text-center font-semibold text-gray-700">${grp.debitCount}</td>
+              <td class="text-right font-bold text-red-600">${fmt(grp.debit)}</td>
+              <td class="text-right font-bold text-gray-400">$0</td>
+            </tr>
+            <tr class="bg-blue-50/50 font-semibold border-b border-blue-100">
+              <td class="text-blue-900 whitespace-nowrap">${esc(bCode)} - ${esc(bName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td class="text-blue-800">Contrapartida Banco — ${esc(grp.category)} (${grp.debitCount} mov${grp.debitCount > 1 ? 's' : ''})</td>
+              <td class="text-center text-blue-800">${grp.debitCount}</td>
+              <td class="text-right text-gray-400">$0</td>
+              <td class="text-right text-red-600">${fmt(grp.debit)}</td>
+            </tr>
+          `;
+        }
 
-    const netBank = totInc - totExp;
-    if (netBank !== 0) {
-      unifiedLinesCount++;
-      const bankAccObj = accounts.find(a => a.id === bankAccount.account_id);
-      const bCode = bankAccObj ? bankAccObj.code : '1110';
-      const bName = bankAccObj ? bankAccObj.name : `Banco ${bankAccount.bank}`;
-      const isBankDebit = netBank > 0;
+        if (grp.credit > 0) {
+          unifiedLinesCount += 2;
+          rowsHtml += `
+            <tr>
+              <td class="font-bold text-blue-900 whitespace-nowrap">${esc(accCode)} - ${esc(accName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td>Ajuste ${esc(grp.category)} (${grp.creditCount} mov${grp.creditCount > 1 ? 's' : ''})</td>
+              <td class="text-center font-semibold text-gray-700">${grp.creditCount}</td>
+              <td class="text-right font-bold text-gray-400">$0</td>
+              <td class="text-right font-bold text-emerald-600">${fmt(grp.credit)}</td>
+            </tr>
+            <tr class="bg-blue-50/50 font-semibold border-b border-blue-100">
+              <td class="text-blue-900 whitespace-nowrap">${esc(bCode)} - ${esc(bName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td class="text-blue-800">Contrapartida Banco — ${esc(grp.category)} (${grp.creditCount} mov${grp.creditCount > 1 ? 's' : ''})</td>
+              <td class="text-center text-blue-800">${grp.creditCount}</td>
+              <td class="text-right text-emerald-600">${fmt(grp.credit)}</td>
+              <td class="text-right text-gray-400">$0</td>
+            </tr>
+          `;
+        }
+      });
+    } else {
+      // Modo Detallado: cada registro cierra 1:1 contra su propia contrapartida en el banco
+      selected.forEach(({ it, accId }) => {
+        const m = it.mov;
+        const acc = accounts.find(a => a.id === accId || (a.code || '').trim() === String(accId).trim());
+        const accCode = acc ? acc.code : '---';
+        const accName = acc ? acc.name : 'Sin cuenta asignada';
 
-      rowsHtml += `
-        <tr class="bg-blue-50/50 font-bold border-t border-blue-200">
-          <td class="text-blue-900 whitespace-nowrap">${esc(bCode)} - ${esc(bName)}</td>
-          <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
-          <td class="text-blue-800">Contrapartida Neta Banco (${selected.length} movimientos procesados)</td>
-          <td class="text-center text-blue-800">${selected.length}</td>
-          <td class="text-right text-emerald-600">${isBankDebit ? fmt(netBank) : '$0'}</td>
-          <td class="text-right text-red-600">${!isBankDebit ? fmt(Math.abs(netBank)) : '$0'}</td>
-        </tr>
-      `;
+        if (m.debit > 0) {
+          unifiedLinesCount += 2;
+          rowsHtml += `
+            <tr>
+              <td class="font-bold text-blue-900 whitespace-nowrap">${esc(accCode)} - ${esc(accName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td class="truncate max-w-[180px]" title="${esc(m.description)}">${esc(m.description)}</td>
+              <td class="text-center font-semibold text-gray-700">1</td>
+              <td class="text-right font-bold text-red-600">${fmt(m.debit)}</td>
+              <td class="text-right font-bold text-gray-400">$0</td>
+            </tr>
+            <tr class="bg-blue-50/50 font-semibold border-b border-blue-100">
+              <td class="text-blue-900 whitespace-nowrap">${esc(bCode)} - ${esc(bName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td class="text-blue-800 truncate max-w-[180px]" title="${esc(m.description)}">Cierre 1:1 Banco — ${esc(m.description)}</td>
+              <td class="text-center text-blue-800">1</td>
+              <td class="text-right text-gray-400">$0</td>
+              <td class="text-right text-red-600">${fmt(m.debit)}</td>
+            </tr>
+          `;
+        } else if (m.credit > 0) {
+          unifiedLinesCount += 2;
+          rowsHtml += `
+            <tr>
+              <td class="font-bold text-blue-900 whitespace-nowrap">${esc(accCode)} - ${esc(accName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td class="truncate max-w-[180px]" title="${esc(m.description)}">${esc(m.description)}</td>
+              <td class="text-center font-semibold text-gray-700">1</td>
+              <td class="text-right font-bold text-gray-400">$0</td>
+              <td class="text-right font-bold text-emerald-600">${fmt(m.credit)}</td>
+            </tr>
+            <tr class="bg-blue-50/50 font-semibold border-b border-blue-100">
+              <td class="text-blue-900 whitespace-nowrap">${esc(bCode)} - ${esc(bName)}</td>
+              <td class="text-gray-700 whitespace-nowrap max-w-[140px] truncate" title="${esc(thirdLabel)}">${esc(thirdLabel)}</td>
+              <td class="text-blue-800 truncate max-w-[180px]" title="${esc(m.description)}">Cierre 1:1 Banco — ${esc(m.description)}</td>
+              <td class="text-center text-blue-800">1</td>
+              <td class="text-right text-emerald-600">${fmt(m.credit)}</td>
+              <td class="text-right text-gray-400">$0</td>
+            </tr>
+          `;
+        }
+      });
     }
 
     const tbody = $('#adj-unified-tbody');
@@ -3418,7 +3485,7 @@ async function openAdjustmentNoteModal(bankAccount: any, movements: any[], accou
 
     const countTag = $('#adj-unified-count-tag');
     if (countTag) {
-      countTag.innerHTML = `Asiento resultante: <strong class="text-blue-900 font-bold">${unifiedLinesCount} líneas unificadas</strong> con tercero asociado.`;
+      countTag.innerHTML = `Asiento resultante: <strong class="text-blue-900 font-bold">${unifiedLinesCount} líneas (${unifiedLinesCount / 2} cierre${unifiedLinesCount / 2 === 1 ? '' : 's'} contra banco)</strong>.`;
     }
   };
 
@@ -3547,12 +3614,12 @@ async function openAdjustmentNoteModal(bankAccount: any, movements: any[], accou
         return showToast('Selecciona el Tercero / Banco responsable para el comprobante', 'warning');
       }
 
-      let totExp = 0;
-      let totInc = 0;
       const lines: any[] = [];
+      const bankLineLinks: Array<{ lineOrder: number; movIds: string[] }> = [];
+      let lineOrderIdx = 1;
 
       if (unifyChecked) {
-        // Modo Unificado: Agrupar por cuenta contable PUC
+        // Modo Unificado: Agrupar por cuenta contable PUC y naturaleza (Débito/Crédito), cerrando cada rubro contra su propia línea en Banco (1110)
         const groupsMap = new Map<string, { accountId: string; category: string; count: number; debit: number; credit: number; debitMovIds: string[]; creditMovIds: string[] }>();
 
         selectedItems.forEach(it => {
@@ -3580,82 +3647,96 @@ async function openAdjustmentNoteModal(bankAccount: any, movements: any[], accou
           }
         });
 
-        let lineOrderIdx = 1;
         groupsMap.forEach(grp => {
           if (grp.debit > 0) {
-            totExp += grp.debit;
-            const order = lineOrderIdx++;
+            const pucOrder = lineOrderIdx++;
+            const bankOrder = lineOrderIdx++;
             lines.push({
               account_id: grp.accountId,
               third_party_id: thirdPartyId,
               debit: grp.debit,
               credit: 0,
               description: `Ajuste ${grp.category} (${grp.debitMovIds.length} movimientos extracto)`,
-              line_order: order,
+              line_order: pucOrder,
             });
+            lines.push({
+              account_id: bankAccount.account_id,
+              third_party_id: thirdPartyId,
+              debit: 0,
+              credit: grp.debit,
+              description: `Banco - Ajuste ${grp.category} (${grp.debitMovIds.length} movs)`,
+              line_order: bankOrder,
+            });
+            bankLineLinks.push({ lineOrder: bankOrder, movIds: grp.debitMovIds });
           }
           if (grp.credit > 0) {
-            totInc += grp.credit;
-            const order = lineOrderIdx++;
+            const pucOrder = lineOrderIdx++;
+            const bankOrder = lineOrderIdx++;
             lines.push({
               account_id: grp.accountId,
               third_party_id: thirdPartyId,
               debit: 0,
               credit: grp.credit,
               description: `Ajuste ${grp.category} (${grp.creditMovIds.length} movimientos extracto)`,
-              line_order: order,
+              line_order: pucOrder,
             });
+            lines.push({
+              account_id: bankAccount.account_id,
+              third_party_id: thirdPartyId,
+              debit: grp.credit,
+              credit: 0,
+              description: `Banco - Ajuste ${grp.category} (${grp.creditMovIds.length} movs)`,
+              line_order: bankOrder,
+            });
+            bankLineLinks.push({ lineOrder: bankOrder, movIds: grp.creditMovIds });
           }
         });
 
       } else {
-        // Modo Detallado: 1 línea por movimiento
-        selectedItems.forEach((it, i) => {
+        // Modo Detallado: cada registro del extracto genera su línea PUC + su línea contrapartida individual 1:1 en el Banco (1110)
+        selectedItems.forEach((it) => {
           const m = it.mov;
-          const order = i + 1;
           if (m.debit > 0) {
-            totExp += m.debit;
+            const pucOrder = lineOrderIdx++;
+            const bankOrder = lineOrderIdx++;
             lines.push({
               account_id: it.selectedAccountId,
               third_party_id: thirdPartyId,
               debit: m.debit,
               credit: 0,
               description: m.description,
-              line_order: order,
+              line_order: pucOrder,
             });
+            lines.push({
+              account_id: bankAccount.account_id,
+              third_party_id: thirdPartyId,
+              debit: 0,
+              credit: m.debit,
+              description: m.description,
+              line_order: bankOrder,
+            });
+            bankLineLinks.push({ lineOrder: bankOrder, movIds: [m.id] });
           } else if (m.credit > 0) {
-            totInc += m.credit;
+            const pucOrder = lineOrderIdx++;
+            const bankOrder = lineOrderIdx++;
             lines.push({
               account_id: it.selectedAccountId,
               third_party_id: thirdPartyId,
               debit: 0,
               credit: m.credit,
               description: m.description,
-              line_order: order,
+              line_order: pucOrder,
             });
+            lines.push({
+              account_id: bankAccount.account_id,
+              third_party_id: thirdPartyId,
+              debit: m.credit,
+              credit: 0,
+              description: m.description,
+              line_order: bankOrder,
+            });
+            bankLineLinks.push({ lineOrder: bankOrder, movIds: [m.id] });
           }
-        });
-      }
-
-      // Contrapartida Neta en la Cuenta Bancaria (bankAccount.account_id) con el NIT del Banco
-      const netBank = totInc - totExp;
-      if (netBank < 0) {
-        lines.unshift({
-          account_id: bankAccount.account_id,
-          third_party_id: thirdPartyId,
-          debit: 0,
-          credit: Math.abs(netBank),
-          description: txDesc,
-          line_order: 0,
-        });
-      } else if (netBank > 0) {
-        lines.unshift({
-          account_id: bankAccount.account_id,
-          third_party_id: thirdPartyId,
-          debit: netBank,
-          credit: 0,
-          description: txDesc,
-          line_order: 0,
         });
       }
 
@@ -3670,26 +3751,25 @@ async function openAdjustmentNoteModal(bankAccount: any, movements: any[], accou
 
       const createdTx = await (window as any).API.createTransaction(txPayload, lines);
 
-      // Consultar las líneas creadas para enlazar los bank_movements a la cuenta bancaria
+      // Consultar las líneas creadas para enlazar cada bank_movement con su línea bancaria 1110 correspondiente
       const safeTxId = pb.escapeFilterValue(createdTx.id);
       const createdTxLines = await pb.listAll('tx_lines', { filter: `tx_id="${safeTxId}"` });
 
-      // Localizar la línea contable correspondiente a la cuenta bancaria (PUC 1110)
-      const bankTxLine = createdTxLines.find(c => c.account_id === bankAccount.account_id)
-        || createdTxLines.find(c => c.line_order === 0)
-        || createdTxLines[0];
-
       let reconciledOk = 0;
-      if (bankTxLine) {
-        const allMovIds = selectedItems.map(it => it.mov.id);
-        const chunkSize = 15;
-        for (let i = 0; i < allMovIds.length; i += chunkSize) {
-          const chunk = allMovIds.slice(i, i + chunkSize);
+      const chunkSize = 15;
+      for (const link of bankLineLinks) {
+        const bankTxLine = createdTxLines.find(c => c.line_order === link.lineOrder && c.account_id === bankAccount.account_id)
+          || createdTxLines.find(c => c.line_order === link.lineOrder);
+        if (!bankTxLine) continue;
+
+        for (let i = 0; i < link.movIds.length; i += chunkSize) {
+          const chunk = link.movIds.slice(i, i + chunkSize);
           await Promise.all(chunk.map(async mId => {
             try {
               await pb.update('bank_movements', mId, {
                 reconciled: true,
-                tx_line_id: bankTxLine.id
+                tx_line_id: bankTxLine.id,
+                matched_tx_line_ids: [bankTxLine.id]
               });
               reconciledOk++;
             } catch (_) {}
@@ -3698,7 +3778,7 @@ async function openAdjustmentNoteModal(bankAccount: any, movements: any[], accou
       }
 
       closeModal();
-      showToast(`Se causó el Comprobante ${createdTx.number || ''} (${lines.length} líneas) y se conciliaron ${reconciledOk} movimientos del extracto.`, 'success');
+      showToast(`Se causó el Comprobante ${createdTx.number || ''} (${lines.length} líneas / ${bankLineLinks.length} cierres individuales contra banco) y se conciliaron ${reconciledOk} movimientos.`, 'success');
       if (onDoneCb) onDoneCb();
       else if ((window as any).reloadTab) (window as any).reloadTab('conciliacion');
       else renderConciliacion();

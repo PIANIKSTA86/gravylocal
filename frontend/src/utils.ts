@@ -188,40 +188,130 @@ function fmtDate(d) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-/* ── Traducción de Estados y Eventos (Inglés a Español) ───── */
+/* ── Traducción de Estados, Errores de BD y Eventos (Inglés a Español) ───── */
+const DB_PHRASE_TRANSLATIONS: Array<[RegExp, string]> = [
+  [/Failed to authenticate\.?/gi, 'Error de autenticación. Verifica tus credenciales.'],
+  [/Invalid login credentials\.?/gi, 'Credenciales de acceso inválidas.'],
+  [/Failed to create record\.?/gi, 'No se pudo crear el registro en la base de datos.'],
+  [/Failed to update record\.?/gi, 'No se pudo actualizar el registro en la base de datos.'],
+  [/Failed to delete record\.?/gi, 'No se pudo eliminar el registro en la base de datos.'],
+  [/The requested resource wasn't found\.?/gi, 'No se encontró el recurso solicitado.'],
+  [/Something went wrong while processing your request\.?/gi, 'Ocurrió un error interno al procesar la solicitud.'],
+  [/Only superusers can perform this action\.?/gi, 'Solo los superadministradores pueden realizar esta acción.'],
+  [/Only admins can perform this action\.?/gi, 'Solo los administradores pueden realizar esta acción.'],
+  [/You are not allowed to perform this request\.?/gi, 'No tienes permisos para realizar esta operación.'],
+  [/Too many requests, please try again later\.?/gi, 'Demasiadas solicitudes. Por favor intenta de nuevo más tarde.'],
+  [/Cannot be blank\.?/gi, 'No puede estar vacío.'],
+  [/Value must be unique\.?/gi, 'El valor ya existe y debe ser único.'],
+  [/Must be a valid email address\.?/gi, 'Debe ser un correo electrónico válido.'],
+  [/Must be a valid url\.?/gi, 'Debe ser una URL válida.'],
+  [/Must be a valid date\.?/gi, 'Debe ser una fecha válida.'],
+  [/Missing required value\.?/gi, 'Falta un valor obligatorio.'],
+  [/Invalid file type\.?/gi, 'Tipo de archivo no permitido.'],
+  [/Invalid value\.?/gi, 'Valor inválido.'],
+  [/Failed to fetch/gi, 'Error de conexión con el servidor.'],
+  [/NetworkError when attempting to fetch resource\.?/gi, 'Error de red al intentar conectar con el servidor.'],
+  [/\bInternal Server Error\b/gi, 'Error interno del servidor'],
+  [/\bBad Request\b/gi, 'Solicitud inválida'],
+  [/\bUnauthorized\b/gi, 'No autorizado'],
+  [/\bForbidden\b/gi, 'Acceso denegado'],
+  [/\bNot Found\b/gi, 'No encontrado'],
+];
+
+const STATUS_WORD_TRANSLATIONS: Array<{ eng: string; esp: string }> = [
+  { eng: 'drafts', esp: 'borradores' },
+  { eng: 'draft', esp: 'borrador' },
+  { eng: 'voided', esp: 'anulado' },
+  { eng: 'avoided', esp: 'anulado' },
+  { eng: 'void', esp: 'anulado' },
+  { eng: 'posted', esp: 'contabilizado' },
+  { eng: 'accounted', esp: 'contabilizado' },
+  { eng: 'approved', esp: 'aprobado' },
+  { eng: 'active', esp: 'activo' },
+  { eng: 'inactive', esp: 'inactivo' },
+  { eng: 'pending', esp: 'pendiente' },
+  { eng: 'paid', esp: 'pagado' },
+  { eng: 'unpaid', esp: 'sin pagar' },
+  { eng: 'partial', esp: 'parcial' },
+  { eng: 'overdue', esp: 'vencido' },
+  { eng: 'applied', esp: 'aplicado' },
+  { eng: 'processed', esp: 'procesado' },
+  { eng: 'processing', esp: 'en proceso' },
+  { eng: 'cancelled', esp: 'anulado' },
+  { eng: 'canceled', esp: 'anulado' },
+  { eng: 'rejected', esp: 'rechazado' },
+  { eng: 'accepted', esp: 'aceptado' },
+  { eng: 'open', esp: 'abierto' },
+  { eng: 'closed', esp: 'cerrado' },
+  { eng: 'published', esp: 'publicado' },
+  { eng: 'archived', esp: 'archivado' },
+  { eng: 'failed', esp: 'fallido' },
+  { eng: 'sent', esp: 'enviado' },
+  { eng: 'completed', esp: 'completado' },
+  { eng: 'settled', esp: 'liquidado' },
+  { eng: 'scheduled', esp: 'programado' },
+  { eng: 'expired', esp: 'vencido' },
+  { eng: 'in_progress', esp: 'en progreso' },
+  { eng: 'in_transit', esp: 'en tránsito' },
+  { eng: 'awaiting_approval', esp: 'pendiente de aprobación' },
+  { eng: 'delivered', esp: 'entregado' },
+  { eng: 'shipped', esp: 'despachado' },
+  { eng: 'returned', esp: 'devuelto' },
+  { eng: 'reconciled', esp: 'conciliado' },
+  { eng: 'quarantine', esp: 'en cuarentena' },
+  { eng: 'depleted', esp: 'agotado' },
+  { eng: 'full', esp: 'completo' },
+  { eng: 'enqueued', esp: 'en cola' },
+  { eng: 'queued', esp: 'en cola' },
+  { eng: 'generated', esp: 'generado' },
+  { eng: 'signed', esp: 'firmado' },
+  { eng: 'validated', esp: 'validado' },
+  { eng: 'verified', esp: 'verificado' },
+  { eng: 'suspended', esp: 'suspendido' },
+  { eng: 'blocked', esp: 'bloqueado' },
+  { eng: 'locked', esp: 'bloqueado' },
+  { eng: 'unlocked', esp: 'desbloqueado' },
+  { eng: 'deleted', esp: 'eliminado' },
+  { eng: 'reverted', esp: 'revertido' },
+];
+
 function translateText(text: string): string {
-  if (!text) return '';
-  let res = text;
+  if (text === null || text === undefined) return '';
+  let res = String(text);
+  if (!res) return '';
 
-  const translations = [
-    { eng: 'drafts', esp: 'borradores' },
-    { eng: 'draft', esp: 'borrador' },
-    { eng: 'approved', esp: 'aprobado' },
-    { eng: 'active', esp: 'activo' },
-    { eng: 'voided', esp: 'anulado' },
-    { eng: 'posted', esp: 'contabilizado' },
-    { eng: 'paid', esp: 'pagado' },
-    { eng: 'applied', esp: 'aplicado' },
-    { eng: 'processed', esp: 'procesado' },
-    { eng: 'void', esp: 'anulado' }
-  ];
+  for (const [pattern, replacement] of DB_PHRASE_TRANSLATIONS) {
+    res = res.replace(pattern, replacement);
+  }
 
-  for (const item of translations) {
-    const reLower = new RegExp('\\\\b' + item.eng + '\\\\b', 'g');
+  for (const item of STATUS_WORD_TRANSLATIONS) {
+    const reLower = new RegExp('\\b' + item.eng + '\\b', 'g');
     res = res.replace(reLower, item.esp);
 
     const capEng = item.eng.charAt(0).toUpperCase() + item.eng.slice(1);
     const capEsp = item.esp.charAt(0).toUpperCase() + item.esp.slice(1);
-    const reCap = new RegExp('\\\\b' + capEng + '\\\\b', 'g');
+    const reCap = new RegExp('\\b' + capEng + '\\b', 'g');
     res = res.replace(reCap, capEsp);
 
     const upperEng = item.eng.toUpperCase();
     const upperEsp = item.esp.toUpperCase();
-    const reUpper = new RegExp('\\\\b' + upperEng + '\\\\b', 'g');
+    const reUpper = new RegExp('\\b' + upperEng + '\\b', 'g');
     res = res.replace(reUpper, upperEsp);
   }
 
   return res;
+}
+
+function translateStatus(status: string, fallback = '—'): string {
+  const raw = String(status ?? '').trim();
+  if (!raw) return fallback;
+  const normalized = raw.toLowerCase();
+  const match = STATUS_WORD_TRANSLATIONS.find((item) => item.eng === normalized);
+  if (match) {
+    return match.esp.charAt(0).toUpperCase() + match.esp.slice(1);
+  }
+  const translated = translateText(raw);
+  return translated.charAt(0).toUpperCase() + translated.slice(1);
 }
 
 /* ── Toasts ───────────────────────────────────────────────── */
@@ -293,7 +383,7 @@ function getDianErrorMessage(err: any, fallback = 'Error en la comunicación con
     .replace(/^(?:MATIAS|DIAN)\s*API(?:\s+Error)?:\s*/i, '')
     .trim();
 
-  return clean || fallback;
+  return translateText(clean) || fallback;
 }
 
 function showDianErrorToast(err: any, prefixTitle = 'DIAN') {
@@ -1687,7 +1777,91 @@ function getCheckVal(id) { return !!$(`#${id}`)?.checked; }
 function getSelectVal(id) { return $(`#${id}`)?.value ?? ''; }
 function setInputVal(id, v) { const el = $(`#${id}`); if (el) el.value = v ?? ''; }
 
+function initKeyboardAutocomplete({
+  input,
+  results,
+  itemSelector,
+  onSelect
+}: {
+  input: any;
+  results: any;
+  itemSelector: string;
+  onSelect?: (el: any) => void;
+}) {
+  if (!input || !results) return;
+
+  let highlightedIndex = -1;
+
+  const getItems = () => Array.from(results.querySelectorAll(itemSelector)) as HTMLElement[];
+
+  const highlightItem = (index: number) => {
+    const items = getItems();
+    items.forEach((el) => {
+      el.style.background = '';
+      el.classList.remove('highlighted');
+    });
+    if (index >= 0 && index < items.length) {
+      const el = items[index];
+      el.style.background = '#EEF4FF';
+      el.classList.add('highlighted');
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
+  const handleKeyDown = (ev: KeyboardEvent) => {
+    if (results.style.display === 'none') return;
+    const items = getItems();
+    if (!items.length) return;
+
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      highlightedIndex = Math.min(highlightedIndex + 1, items.length - 1);
+      highlightItem(highlightedIndex);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      highlightedIndex = Math.max(highlightedIndex - 1, 0);
+      highlightItem(highlightedIndex);
+    } else if (ev.key === 'Enter') {
+      const activeItems = getItems();
+      const targetIndex = highlightedIndex >= 0 ? highlightedIndex : 0;
+      const target = activeItems[targetIndex];
+      if (target) {
+        ev.preventDefault();
+        if (typeof onSelect === 'function') {
+          onSelect(target);
+        } else {
+          target.click();
+        }
+        results.style.display = 'none';
+        highlightedIndex = -1;
+      }
+    } else if (ev.key === 'Escape') {
+      results.style.display = 'none';
+      highlightedIndex = -1;
+    }
+  };
+
+  input.addEventListener('keydown', handleKeyDown);
+  input.addEventListener('input', () => { highlightedIndex = -1; });
+  input.addEventListener('focus', () => { highlightedIndex = -1; });
+}
+
+function currentPeriod(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function fmtPeriod(p: string): string {
+  if (!p) return '—';
+  const [y, m] = String(p).split('-');
+  const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+  return `${months[(parseInt(m, 10) || 1) - 1]} ${y}`;
+}
+
 // --- VITE MIGRATION GLOBALS ---
+(window as any).fmtPeriod = fmtPeriod;
+(window as any).currentPeriod = currentPeriod;
+(window as any).initKeyboardAutocomplete = initKeyboardAutocomplete;
 (window as any).getCheckVal = getCheckVal;
 (window as any)._lineCommentState = _lineCommentState;
 (window as any).fmt = fmt;
@@ -1733,6 +1907,7 @@ function setInputVal(id, v) { const el = $(`#${id}`); if (el) el.value = v ?? ''
 (window as any).getDianErrorMessage = getDianErrorMessage;
 (window as any).showDianErrorToast = showDianErrorToast;
 (window as any).translateText = translateText;
+(window as any).translateStatus = translateStatus;
 (window as any).setInputVal = setInputVal;
 (window as any).ROLES = ROLES;
 (window as any).todayStr = todayStr;

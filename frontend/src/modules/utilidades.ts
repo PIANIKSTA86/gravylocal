@@ -1251,7 +1251,7 @@ function _massFixedAssetsRenderPreview(rows: any[]) {
         <td>${r.is_depreciable === false ? '<span class="text-gray-400">—</span>' : (r.initial_depreciation_niif ? `<strong class="text-emerald-700">${fmt(r.initial_depreciation_niif)}</strong>` : '$ 0')}</td>
         <td>${r.is_depreciable === false ? '<span class="text-gray-400">—</span>' : (r.last_depreciation_period ? `<span class="badge badge-purple font-mono">${esc(r.last_depreciation_period)}</span>` : '<span class="text-gray-400">Sin corte</span>')}</td>
         <td><span class="text-xxs text-gray-500">${esc(r.costCenterDisplay)}</span></td>
-        <td>${statusMap[r.status] || `<span class="badge badge-green">${esc(r.status)}</span>`}</td>
+        <td>${statusMap[r.status] || `<span class="badge badge-green">${esc((window as any).translateStatus ? (window as any).translateStatus(r.status) : r.status)}</span>`}</td>
         <td><span class="badge ${r.mode === 'update' ? 'badge-orange' : 'badge-blue'}">${r.mode === 'update' ? 'Actualizar' : 'Crear'}</span></td>
       </tr>`;
     }
@@ -2130,8 +2130,8 @@ async function _handleCreateBackup(options?: { configOnly?: boolean }) {
       .replace(/_+/g, '_')
       .replace(/^_+|_+$/g, '');
 
-    // Serializar y descargar
-    const json = JSON.stringify(backup, null, 2);
+    // Serializar en formato compacto para reducir peso del archivo y acelerar transferencia
+    const json = JSON.stringify(backup);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -2207,6 +2207,7 @@ async function _handleRestoreFileSelected(e) {
   const meta = backup._meta;
   const colCount = Object.keys(backup.collections).length;
   const recCount = Object.values(backup.collections).reduce((s, r) => s + (r?.length ?? 0), 0);
+  const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
 
   // Crear desglose de colecciones con datos
   const collectionsSummary = Object.entries(backup.collections)
@@ -2269,6 +2270,7 @@ async function _handleRestoreFileSelected(e) {
           <span style="color:#6B7280">Generado por:</span><strong style="color:#0D2137">${esc(meta.user)}</strong>
           <span style="color:#6B7280">Colecciones:</span><strong style="color:#0D2137">${colCount}</strong>
           <span style="color:#6B7280">Registros totales:</span><strong style="color:#E87D1E">${recCount.toLocaleString('es-CO')}</strong>
+          <span style="color:#6B7280">Tamaño archivo:</span><strong style="color:#0D2137">${fileSizeMB} MB</strong>
         </div>
         ${breakdownHTML}
       </div>
@@ -2285,24 +2287,53 @@ async function _doRestore(backup) {
   _restoreInProgress = true;
   closeModal();
 
-  showToast('Iniciando restauración en el servidor...', 'info');
+  openModal('Restaurando respaldo...', `
+    <div class="flex flex-col items-center gap-4 py-6 text-center">
+      <div class="w-12 h-12 rounded-full flex items-center justify-center" style="background:#EFF6FF;color:#2563EB">
+        <i class="fas fa-spinner fa-spin text-2xl"></i>
+      </div>
+      <div>
+        <p class="font-bold text-sm mb-1" style="color:#0D2137">Procesando restauración en el servidor...</p>
+        <p class="text-xs" style="color:#6B7280;line-height:1.5">
+          Subiendo datos y ejecutando transacción en base de datos.<br>
+          Por favor <strong>no cierres ni recargues esta ventana</strong>; en respaldos grandes puede tardar varios segundos.
+        </p>
+      </div>
+    </div>`, []);
 
   try {
+    const payload = JSON.stringify(backup);
     const res = await fetch(`${pb.baseUrl}/api/gravy/restore`, {
       method: 'POST',
       headers: pb.headers(),
-      body: JSON.stringify(backup)
+      body: payload
     });
 
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.message || 'Error desconocido durante la restauración');
+    const rawText = await res.text();
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      data = { message: rawText || `Error HTTP ${res.status}` };
     }
 
+    if (!res.ok) {
+      if (res.status === 413) {
+        throw new Error('El respaldo excede el límite de tamaño permitido por el servidor (HTTP 413).');
+      }
+      throw new Error(data.message || `Error HTTP ${res.status} durante la restauración`);
+    }
+
+    closeModal();
     const msg = `Restauración completada con éxito — ${data.restored || 0} registros restaurados, ${data.skipped || 0} omitidos`;
-    showToast(msg, (data.skipped || 0) > 0 ? 'warning' : 'success', 5000);
-  } catch (err) {
-    showToast(`Error al restaurar: ${err.message}`, 'error', 6000);
+    showToast(msg, (data.skipped || 0) > 0 ? 'warning' : 'success', 6000);
+  } catch (err: any) {
+    closeModal();
+    const isNetworkErr = err instanceof TypeError && /fetch|network/i.test(err.message || '');
+    const userMsg = isNetworkErr
+      ? 'Se perdió la conexión con el servidor durante la restauración. Verifica que el servicio en puerto 8090 esté activo y revisa si el respaldo supera la capacidad del equipo.'
+      : (err?.message || 'Error desconocido durante la restauración');
+    showToast(`Error al restaurar: ${userMsg}`, 'error', 8000);
     console.error('[Restore Error]', err);
   } finally {
     _restoreInProgress = false;
@@ -7317,69 +7348,7 @@ async function _openRenumberTxModal() {
   });
 }
 
-function initKeyboardAutocomplete({
-  input,
-  results,
-  itemSelector,
-  onSelect
-}) {
-  if (!input || !results) return;
-
-  let highlightedIndex = -1;
-
-  const getItems = () => Array.from(results.querySelectorAll(itemSelector));
-
-  const highlightItem = (index) => {
-    const items = getItems();
-    items.forEach((el) => {
-      el.style.background = '';
-      el.classList.remove('highlighted');
-    });
-    if (index >= 0 && index < items.length) {
-      const el = items[index];
-      el.style.background = '#EEF4FF';
-      el.classList.add('highlighted');
-      el.scrollIntoView({ block: 'nearest' });
-    }
-  };
-
-  const handleKeyDown = (ev) => {
-    if (results.style.display === 'none') return;
-    const items = getItems();
-    if (!items.length) return;
-
-    if (ev.key === 'ArrowDown') {
-      ev.preventDefault();
-      highlightedIndex = Math.min(highlightedIndex + 1, items.length - 1);
-      highlightItem(highlightedIndex);
-    } else if (ev.key === 'ArrowUp') {
-      ev.preventDefault();
-      highlightedIndex = Math.max(highlightedIndex - 1, 0);
-      highlightItem(highlightedIndex);
-    } else if (ev.key === 'Enter') {
-      const activeItems = getItems();
-      const targetIndex = highlightedIndex >= 0 ? highlightedIndex : 0;
-      const target = activeItems[targetIndex];
-      if (target) {
-        ev.preventDefault();
-        if (typeof onSelect === 'function') {
-          onSelect(target);
-        } else {
-          target.click();
-        }
-        results.style.display = 'none';
-        highlightedIndex = -1;
-      }
-    } else if (ev.key === 'Escape') {
-      results.style.display = 'none';
-      highlightedIndex = -1;
-    }
-  };
-
-  input.addEventListener('keydown', handleKeyDown);
-  input.addEventListener('input', () => { highlightedIndex = -1; });
-  input.addEventListener('focus', () => { highlightedIndex = -1; });
-}
+// initKeyboardAutocomplete movido a src/utils.ts para disponibilidad global inmediata
 
 /* ══════════════════════════════════════════════════════════
    RENUMERACIÓN MASIVA DE REFERENCIAS DE PRODUCTOS (SOLO SUPERADMIN)
@@ -7853,7 +7822,6 @@ async function _openRenumberProductsModal() {
 
 // --- VITE MIGRATION GLOBALS ---
 (window as any)._openRenumberProductsModal = _openRenumberProductsModal;
-(window as any).initKeyboardAutocomplete = initKeyboardAutocomplete;
 (window as any)._loadLastBackupInfo = _loadLastBackupInfo;
 (window as any).renderUtilidades = renderUtilidades;
 (window as any)._executeMassTxImport = _executeMassTxImport;

@@ -33,9 +33,13 @@ export async function renderReservasImportacion(container: HTMLElement) {
 async function loadReservasPage(c: HTMLElement, activeTab: string = 'reservas') {
   c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Logística de Reservas & Tránsito</h3>
-        <p class="text-sm" style="color:#6B7280">Gestión de reservas de clientes y reporte de disponibilidad de inventario en tránsito para el equipo comercial.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Reservas & Inventario en Tránsito',
+          whatIs: 'Control de reservas de clientes y disponibilidad de mercancía en camino.',
+          purpose: 'Permitir al equipo comercial ofertar unidades en tránsito sin sobrevender.',
+        })}
       </div>
     </div>
 

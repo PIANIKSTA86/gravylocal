@@ -7,6 +7,8 @@
 
 'use strict';
 
+import { pbEmployeeRoleFilter } from '../utils/employee-roles';
+
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { geoTracking, TrackingTelemetry } from '../services/geo-tracking';
@@ -635,7 +637,7 @@ export async function renderRutasMonitoreo(container: HTMLElement) {
         sort: 'visit_date,order_seq',
       }).catch(() => []),
       pb.listAll('third_parties', {
-        filter: 'type="VENDEDOR" || type="EMPLEADO"',
+        filter: pbEmployeeRoleFilter('VENDEDOR'),
         sort: 'name',
         fields: 'id,name,doc_number'
       }).catch(() => []),
@@ -714,7 +716,7 @@ export async function renderRutasControl(container: HTMLElement) {
         sort: 'visit_date,order_seq',
       }).catch(() => []),
       pb.listAll('third_parties', {
-        filter: 'type="VENDEDOR" || type="EMPLEADO"',
+        filter: pbEmployeeRoleFilter('VENDEDOR'),
         sort: 'name',
         fields: 'id,name,doc_number'
       }).catch(() => []),
@@ -788,7 +790,7 @@ export async function renderRutasPlanificador(container: HTMLElement) {
         sort: 'visit_date,order_seq',
       }).catch(() => []),
       pb.listAll('third_parties', {
-        filter: 'type="VENDEDOR" || type="EMPLEADO"',
+        filter: pbEmployeeRoleFilter('VENDEDOR'),
         sort: 'name',
         fields: 'id,name,doc_number'
       }).catch(() => []),

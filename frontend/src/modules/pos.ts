@@ -6,6 +6,10 @@ function defaultPOSConfig() {
       enable_discounts: true,
       enable_freight: false,
       enable_withholdings: true,
+      inherit_sales_tax_rules: true,
+      enable_inc: true,
+      enable_bag_tax: true,
+      default_bag_tax: 66,
       withholdings: {
         reterenta: true,
         reteiva: false,
@@ -20,10 +24,13 @@ function defaultPOSConfig() {
         sales_code: '',
         cash_code: '',
         iva_by_rate: {
-          '0': '',
-          '5': '',
-          '19': '',
+          '0': '240805',
+          '5': '240805',
+          '19': '240805',
         },
+        inc_code: '249505',
+        bag_tax_code: '249510',
+        other_tax_code: '249515',
         discount_code: '',
         freight_code: '',
         payment_accounts: {
@@ -39,34 +46,103 @@ function defaultPOSConfig() {
       require_customer: true,
       price_source: 'base_price',
       catalog_view_mode: 'grid',
-      show_product_images: true,  // true = muestra miniaturas de fotos de producto en el catálogo
-      prices_include_iva: false,  // true = precios con IVA incluido (precio tax-in)
+      show_product_images: true,
+      prices_include_iva: false,
       default_customer_id: '',
       print_logo: true,
       enable_dian_button: true,
       keyboard_mode: false,
+      uvt_value: 49799,
+      uvt5_policy: 'warn',
+      tax_regime_label: 'Responsable de IVA',
+      software_manufacturer_company: 'GRAVY TECH SAS',
+      software_manufacturer_name: 'GRAVY POS',
       ticket_title: 'DOCUMENTO EQUIVALENTE ELECTRÓNICO POS\n(Tiquete de máquina registradora con sistema P.O.S.)',
     }
   };
 }
 
 /**
- * Calcula base imponible e IVA para un ítem del carrito.
- * - prices_include_iva = false (defecto): precio es la BASE. iva = base * rate/100
- * - prices_include_iva = true:  precio es TOTAL con IVA. base = precio/(1+rate/100), iva = precio - base
+ * Calcula base imponible, IVA, INC (Impoconsumo), Impuesto a Bolsas (nominal) y Otros (ICUI/IBUA) para un ítem.
  */
-function calcItemTax(salesPrice: number, ivaRate: number, cfg: any) {
+function calcItemTax(salesPrice: number, ivaRate: number, cfg: any, extraTax: { incRate?: number; bagTaxPerUnit?: number; otherTaxRate?: number } = {}) {
   const includesIva = !!cfg?.special?.prices_include_iva;
   const rate = Number(ivaRate || 0);
-  if (includesIva && rate > 0) {
-    const divisor = 1 + rate / 100;
-    const base = salesPrice / divisor;
-    const ivaAmount = salesPrice - base;
-    return { base: Math.round(base * 100) / 100, ivaAmount: Math.round(ivaAmount * 100) / 100, total: salesPrice };
+  const incRate = Number(extraTax.incRate || 0);
+  const otherRate = Number(extraTax.otherTaxRate || 0);
+  const bagPerUnit = Math.max(0, Number(extraTax.bagTaxPerUnit || 0));
+  const totalPctRate = rate + incRate + otherRate;
+
+  let base = salesPrice;
+  let ivaAmount = 0;
+  let incAmount = 0;
+  let otherTaxAmount = 0;
+
+  if (includesIva && totalPctRate > 0) {
+    const netExclBag = Math.max(0, salesPrice - bagPerUnit);
+    base = Math.round((netExclBag / (1 + totalPctRate / 100)) * 100) / 100;
+    ivaAmount = rate > 0 ? Math.round((base * rate / 100) * 100) / 100 : 0;
+    incAmount = incRate > 0 ? Math.round((base * incRate / 100) * 100) / 100 : 0;
+    otherTaxAmount = otherRate > 0 ? Math.round((base * otherRate / 100) * 100) / 100 : 0;
+  } else {
+    base = Math.round(salesPrice * 100) / 100;
+    ivaAmount = rate > 0 ? Math.round((base * rate / 100) * 100) / 100 : 0;
+    incAmount = incRate > 0 ? Math.round((base * incRate / 100) * 100) / 100 : 0;
+    otherTaxAmount = otherRate > 0 ? Math.round((base * otherRate / 100) * 100) / 100 : 0;
   }
-  // precio = base, IVA adicional
-  const ivaAmount = salesPrice * rate / 100;
-  return { base: salesPrice, ivaAmount: Math.round(ivaAmount * 100) / 100, total: salesPrice + ivaAmount };
+  const total = Math.round((base + ivaAmount + incAmount + otherTaxAmount + bagPerUnit) * 100) / 100;
+  return { base, ivaAmount, incAmount, bagTaxAmount: bagPerUnit, otherTaxAmount, total };
+}
+
+/**
+ * Calcula los totales consolidados del carrito POS (incluyendo descuentos de línea/promos, descuento global, IVA, INC, Bolsas y Otros).
+ */
+function calcPOSCartTotals(cart: any[], cfg: any, discType: 'percent' | 'flat', discVal: number, freightVal: number) {
+  let subtotal = 0;
+  let ivaTotal = 0;
+  let incTotal = 0;
+  let bagTaxTotal = 0;
+  let otherTaxTotal = 0;
+  let totalLineSavings = 0;
+
+  for (const item of cart) {
+    const discountAmt = item.discount_amount || 0;
+    const netUnitPrice = Math.max(0, item.sales_price - discountAmt);
+    if (discountAmt > 0) {
+      totalLineSavings += discountAmt * item.qty;
+    }
+    const tax = calcItemTax(netUnitPrice, item.iva_rate, cfg, {
+      incRate: item.inc_rate || 0,
+      bagTaxPerUnit: item.bag_tax_per_unit || 0,
+      otherTaxRate: item.other_tax_rate || 0,
+    });
+    subtotal += item.qty * tax.base;
+    ivaTotal += item.qty * tax.ivaAmount;
+    incTotal += item.qty * tax.incAmount;
+    bagTaxTotal += item.qty * tax.bagTaxAmount;
+    otherTaxTotal += item.qty * tax.otherTaxAmount;
+  }
+
+  subtotal = Math.round(subtotal * 100) / 100;
+  ivaTotal = Math.round(ivaTotal * 100) / 100;
+  incTotal = Math.round(incTotal * 100) / 100;
+  bagTaxTotal = Math.round(bagTaxTotal * 100) / 100;
+  otherTaxTotal = Math.round(otherTaxTotal * 100) / 100;
+  totalLineSavings = Math.round(totalLineSavings * 100) / 100;
+
+  const discountAmount = discType === 'percent'
+    ? Math.round(subtotal * (discVal / 100) * 100) / 100
+    : Math.min(subtotal, Math.round(discVal * 100) / 100);
+  if (discountAmount > 0 && subtotal > 0) {
+    const netFactor = Math.max(0, (subtotal - discountAmount) / subtotal);
+    if (ivaTotal > 0) ivaTotal = Math.round(ivaTotal * netFactor * 100) / 100;
+    if (incTotal > 0) incTotal = Math.round(incTotal * netFactor * 100) / 100;
+    if (otherTaxTotal > 0) otherTaxTotal = Math.round(otherTaxTotal * netFactor * 100) / 100;
+  }
+  const freightAmount = Math.round(Number(freightVal || 0) * 100) / 100;
+  const total = Math.max(0, Math.round((subtotal - discountAmount + ivaTotal + incTotal + bagTaxTotal + otherTaxTotal + freightAmount) * 100) / 100);
+
+  return { subtotal, ivaTotal, incTotal, bagTaxTotal, otherTaxTotal, totalLineSavings, discountAmount, freightAmount, total };
 }
 
 function playPOSBeep() {
@@ -573,23 +649,42 @@ async function openPOSSettingsModal(onSaved: any = null) {
   const formHtml = `
     <div class="space-y-5" style="color:#374151">
       <div class="rounded-xl border p-4" style="border-color:#E5E7EB;background:#FCFCFD">
-        <h4 class="font-bold mb-1" style="color:#0D2137"><i class="fas fa-sliders mr-2"></i>Parámetros operativos</h4>
-        <p class="text-xs mb-3" style="color:#6B7280">Opciones generales del punto de venta.</p>
+        <div class="flex items-center gap-1.5 mb-3">
+          <h4 class="font-bold" style="color:#0D2137"><i class="fas fa-sliders mr-2"></i>Parámetros operativos</h4>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Parámetros Operativos POS',
+            whatIs: 'Opciones generales de comportamiento del punto de venta.',
+            purpose: 'Habilitar descuentos, fletes, retenciones, impuestos especiales (INC/ICUI/IBUA/Bolsas) y control de arqueo.',
+          })}
+        </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
           <label class="inline-flex items-center gap-2"><input id="pos-cfg-discount" type="checkbox" ${cfg.operational.enable_discounts ? 'checked' : ''}>Habilitar descuentos</label>
           <label class="inline-flex items-center gap-2"><input id="pos-cfg-freight" type="checkbox" ${cfg.operational.enable_freight ? 'checked' : ''}>Habilitar fletes</label>
-          <label class="inline-flex items-center gap-2"><input id="pos-cfg-withholding" type="checkbox" ${cfg.operational.enable_withholdings ? 'checked' : ''}>Habilitar retenciones</label>
+          <label class="inline-flex items-center gap-2"><input id="pos-cfg-withholding" type="checkbox" ${cfg.operational.enable_withholdings ? 'checked' : ''}>Habilitar retenciones en caja</label>
+          <label class="inline-flex items-center gap-2"><input id="pos-cfg-inherit-sales-rules" type="checkbox" ${cfg.operational.inherit_sales_tax_rules !== false ? 'checked' : ''}>Heredar reglas de retenciones e IVA de Facturación Comercial</label>
+          <label class="inline-flex items-center gap-2"><input id="pos-cfg-enable-inc" type="checkbox" ${cfg.operational.enable_inc !== false ? 'checked' : ''}>Habilitar Impoconsumo (INC 8%/4%) e ICUI/IBUA</label>
+          <label class="inline-flex items-center gap-2"><input id="pos-cfg-enable-bag-tax" type="checkbox" ${cfg.operational.enable_bag_tax !== false ? 'checked' : ''}>Habilitar Impuesto Nominal Bolsas Plásticas</label>
           <label class="inline-flex items-center gap-2"><input id="pos-cfg-neg-stock" type="checkbox" ${cfg.operational.allow_negative_stock ? 'checked' : ''}>Permitir stock negativo</label>
           <label class="inline-flex items-center gap-2"><input id="pos-cfg-cash-count" type="checkbox" ${cfg.operational.require_cash_count ? 'checked' : ''}>Exigir arqueo de caja</label>
           <div class="form-group mb-0">
             <label class="form-label">Plazo por defecto (días)</label>
             <input id="pos-cfg-default-due" class="form-input" type="number" min="0" step="1" value="${(window as any).esc(String(cfg.operational.default_due_days || 0))}">
           </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Tarifa Bolsa Plástica ($/und)</label>
+            <input id="pos-cfg-default-bag-tax" class="form-input" type="number" min="0" step="1" value="${(window as any).esc(String(cfg.operational.default_bag_tax ?? 66))}">
+          </div>
         </div>
       </div>
       <div class="rounded-xl border p-4" style="border-color:#E5E7EB;background:#FCFCFD">
-        <h4 class="font-bold mb-1" style="color:#0D2137"><i class="fas fa-book mr-2"></i>Parámetros contables</h4>
-        <p class="text-xs mb-3" style="color:#6B7280">Cuentas usadas en la contabilización automática de ventas POS.</p>
+        <div class="flex items-center gap-1.5 mb-3">
+          <h4 class="font-bold" style="color:#0D2137"><i class="fas fa-book mr-2"></i>Parámetros contables</h4>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Parámetros Contables POS',
+            whatIs: 'Cuentas PUC predeterminadas para la contabilización automática de ventas POS.',
+            purpose: 'Asegurar que cada factura POS genere su asiento de ingresos, caja/bancos, descuentos y fletes.',
+          })}
+        </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div class="form-group mb-0">
             <label class="form-label">Cuenta Ventas Fallback (Cr)</label>
@@ -614,6 +709,18 @@ async function openPOSSettingsModal(onSaved: any = null) {
           <div class="form-group mb-0">
             <label class="form-label">Crédito Cuenta CxC (Dr)</label>
             <select id="pos-cfg-credit-acct" class="form-input">${accountOptions(cfg.accounting?.accounts?.payment_accounts?.credito_code)}</select>
+          </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Cuenta INC / Impoconsumo por Pagar (2495)</label>
+            <select id="pos-cfg-inc-acct" class="form-input">${accountOptions(cfg.accounting?.accounts?.inc_code || '249505')}</select>
+          </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Cuenta Impuesto Bolsas Plásticas (2495)</label>
+            <select id="pos-cfg-bag-acct" class="form-input">${accountOptions(cfg.accounting?.accounts?.bag_tax_code || '249510')}</select>
+          </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Cuenta ICUI / IBUA / Otros Tributos (2495)</label>
+            <select id="pos-cfg-other-tax-acct" class="form-input">${accountOptions(cfg.accounting?.accounts?.other_tax_code || '249515')}</select>
           </div>
 
           <div class="mt-4 rounded-xl border p-3 col-span-2" style="border-color:#E5E7EB;background:#fff">
@@ -660,6 +767,25 @@ async function openPOSSettingsModal(onSaved: any = null) {
               <option value="lines" ${cfg.special.catalog_view_mode === 'lines' ? 'selected' : ''}>Navegación por Carpetas de Líneas (Oculta pestañas)</option>
               <option value="flat" ${cfg.special.catalog_view_mode === 'flat' ? 'selected' : ''}>Cuadrícula Plana (Sin pestañas ni carpetas)</option>
             </select>
+          </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Valor UVT Vigente (COP)</label>
+            <input id="pos-cfg-uvt-value" class="form-input" type="number" min="1" step="1" value="${(window as any).esc(String(cfg.special?.uvt_value || 49799))}">
+          </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Política Ventas &gt; 5 UVT (DIAN)</label>
+            <select id="pos-cfg-uvt5-policy" class="form-input">
+              <option value="warn" ${(cfg.special?.uvt5_policy || 'warn') === 'warn' ? 'selected' : ''}>Advertir al cajero (Permitir POS)</option>
+              <option value="force_fe" ${cfg.special?.uvt5_policy === 'force_fe' ? 'selected' : ''}>Forzar cambio a Factura Electrónica (FE)</option>
+            </select>
+          </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Régimen Fiscal Emisor (Tirilla)</label>
+            <input id="pos-cfg-tax-regime" class="form-input" type="text" value="${(window as any).esc(cfg.special?.tax_regime_label || 'Responsable de IVA')}">
+          </div>
+          <div class="form-group mb-0">
+            <label class="form-label">Fabricante Software POS (Tirilla/DIAN)</label>
+            <input id="pos-cfg-sw-mfg" class="form-input" type="text" value="${(window as any).esc(cfg.special?.software_manufacturer_company || 'GRAVY TECH SAS')}">
           </div>
           <div class="form-group mb-0 col-span-2">
             <label class="form-label">Título impreso en Tiquete POS</label>
@@ -716,6 +842,10 @@ async function openPOSSettingsModal(onSaved: any = null) {
           enable_discounts: (document.getElementById('pos-cfg-discount') as HTMLInputElement)?.checked,
           enable_freight: (document.getElementById('pos-cfg-freight') as HTMLInputElement)?.checked,
           enable_withholdings: (document.getElementById('pos-cfg-withholding') as HTMLInputElement)?.checked,
+          inherit_sales_tax_rules: (document.getElementById('pos-cfg-inherit-sales-rules') as HTMLInputElement)?.checked,
+          enable_inc: (document.getElementById('pos-cfg-enable-inc') as HTMLInputElement)?.checked,
+          enable_bag_tax: (document.getElementById('pos-cfg-enable-bag-tax') as HTMLInputElement)?.checked,
+          default_bag_tax: Math.max(0, Number((document.getElementById('pos-cfg-default-bag-tax') as HTMLInputElement)?.value || 66)),
           allow_negative_stock: (document.getElementById('pos-cfg-neg-stock') as HTMLInputElement)?.checked,
           require_cash_count: (document.getElementById('pos-cfg-cash-count') as HTMLInputElement)?.checked,
           default_due_days: Number((document.getElementById('pos-cfg-default-due') as HTMLInputElement)?.value || 0),
@@ -731,6 +861,9 @@ async function openPOSSettingsModal(onSaved: any = null) {
             cash_code: (document.getElementById('pos-cfg-cash-acct') as HTMLSelectElement)?.value,
             discount_code: (document.getElementById('pos-cfg-discount-acct') as HTMLSelectElement)?.value,
             freight_code: (document.getElementById('pos-cfg-freight-acct') as HTMLSelectElement)?.value,
+            inc_code: (document.getElementById('pos-cfg-inc-acct') as HTMLSelectElement)?.value || '249505',
+            bag_tax_code: (document.getElementById('pos-cfg-bag-acct') as HTMLSelectElement)?.value || '249510',
+            other_tax_code: (document.getElementById('pos-cfg-other-tax-acct') as HTMLSelectElement)?.value || '249515',
             payment_accounts: {
               efectivo_code: (document.getElementById('pos-cfg-cash-acct') as HTMLSelectElement)?.value,
               transferencia_code: (document.getElementById('pos-cfg-transfer-acct') as HTMLSelectElement)?.value,
@@ -738,7 +871,7 @@ async function openPOSSettingsModal(onSaved: any = null) {
             },
             iva_by_rate: ivaByRate,
           },
-          withholding_rules: [],
+          withholding_rules: cfg.accounting?.withholding_rules || [],
         },
         special: {
           allow_price_edit: (document.getElementById('pos-cfg-price-edit') as HTMLInputElement)?.checked,
@@ -751,6 +884,11 @@ async function openPOSSettingsModal(onSaved: any = null) {
           print_logo: (document.getElementById('pos-cfg-print-logo') as HTMLInputElement)?.checked,
           enable_dian_button: (document.getElementById('pos-cfg-enable-dian') as HTMLInputElement)?.checked,
           keyboard_mode: (document.getElementById('pos-cfg-keyboard-mode') as HTMLInputElement)?.checked,
+          uvt_value: Math.max(1, Number((document.getElementById('pos-cfg-uvt-value') as HTMLInputElement)?.value || 49799)),
+          uvt5_policy: (document.getElementById('pos-cfg-uvt5-policy') as HTMLSelectElement)?.value || 'warn',
+          tax_regime_label: (document.getElementById('pos-cfg-tax-regime') as HTMLInputElement)?.value || 'Responsable de IVA',
+          software_manufacturer_company: (document.getElementById('pos-cfg-sw-mfg') as HTMLInputElement)?.value || 'GRAVY TECH SAS',
+          software_manufacturer_name: cfg.special?.software_manufacturer_name || 'GRAVY POS',
           ticket_title: (document.getElementById('pos-cfg-ticket-title') as HTMLTextAreaElement)?.value || '',
         }
       };
@@ -778,6 +916,8 @@ async function openPOSSettingsModal(onSaved: any = null) {
  */
 
 'use strict';
+
+import { pbEmployeeRoleFilter } from '../utils/employee-roles';
 
 interface PosCartItem {
   id: string;
@@ -1230,8 +1370,9 @@ window.openPOSShift = async function() {
       (window as any).showToast(`❌ Esta caja ya está abierta por: ${blocker} (desde ${openedAt}). Pídele que cierre su turno primero.`, 'error');
       return;
     }
-  } catch (_) {
-    // Si falla la verificación, continuar con precaución
+  } catch (chkErr: any) {
+    (window as any).showToast('No se pudo verificar si la caja ya tiene un turno abierto. Verifica tu conexión e intenta de nuevo.', 'error');
+    return;
   }
 
   try {
@@ -1448,8 +1589,14 @@ window.loadPOSInterface = async function() {
             </div>` : ''}
 
             <div class="space-y-1 text-xs">
+              ${posConfig.operational.enable_bag_tax !== false ? `
+              <div class="flex justify-end pb-1">
+                <button type="button" class="px-2 py-0.5 rounded-md border border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100 text-[10px] font-bold cursor-pointer" onclick="window.addPlasticBagToPOSCart()">
+                  <i class="fas fa-bag-shopping mr-1"></i> + Bolsa Plástica ($${posConfig.operational.default_bag_tax ?? 66})
+                </button>
+              </div>` : ''}
               <div class="flex justify-between" style="color:#6B7280"><span>Subtotal:</span> <span id="pos-cart-sub" class="font-bold" style="color:#374151">$ 0</span></div>
-              <div class="flex justify-between" style="color:#6B7280"><span>IVA Calculado:</span> <span id="pos-cart-iva" class="font-bold" style="color:#374151">$ 0</span></div>
+              <div class="flex justify-between" style="color:#6B7280"><span>Impuestos (IVA/INC/Bolsas):</span> <span id="pos-cart-iva" class="font-bold" style="color:#374151">$ 0</span></div>
               <div class="flex justify-between text-emerald-600 font-bold" id="pos-cart-promo-savings-row" style="display:none"><span>Ahorro en Promos:</span> <span id="pos-cart-promo-savings-val">-$ 0</span></div>
               ${posConfig.operational.enable_discounts ? `<div class="flex justify-between text-red-500" id="pos-cart-discount-row" style="display:none"><span>Descuento Gral:</span> <span id="pos-cart-discount-val" class="font-bold">-$ 0</span></div>` : ''}
               ${posConfig.operational.enable_freight ? `<div class="flex justify-between text-emerald-600" id="pos-cart-freight-row" style="display:none"><span>Flete:</span> <span id="pos-cart-freight-val" class="font-bold">+$ 0</span></div>` : ''}
@@ -2142,7 +2289,7 @@ window.filterPosProducts = function() {
               ${imageHtml}
               <div class="flex justify-between items-start gap-1">
                 <span class="text-[9px] font-mono text-gray-400 block truncate" title="${(window as any).esc(p.code || '')}">[${(window as any).esc(p.code || 'S/C')}]</span>
-                <span class="text-[9px] px-1.5 py-0.5 rounded font-bold ${stockBadgeClass} hover:scale-105 active:scale-95 transition-transform flex-shrink-0" onclick="event.stopPropagation(); (window as any).showStockBreakdownModal('${p.id}', '${(window as any).esc(p.name)}')">${stockLabel}</span>
+                <span class="text-[9px] px-1.5 py-0.5 rounded font-bold ${stockBadgeClass} hover:scale-105 active:scale-95 transition-transform flex-shrink-0" onclick="event.stopPropagation(); window.showStockBreakdownModal('${p.id}', '${(window as any).esc(p.name)}')">${stockLabel}</span>
               </div>
               <h4 class="font-semibold text-xs text-gray-800 mt-1 line-clamp-2 leading-snug" title="${(window as any).esc(p.name)}">${(window as any).esc(p.name)}</h4>
             </div>
@@ -2332,12 +2479,55 @@ window.addToPOSCart = function(productId: string) {
       name: prod.name,
       sales_price: price,
       iva_rate: prod.iva_rate ?? 19,
+      inc_rate: Number(prod.inc_rate || 0),
+      bag_tax_per_unit: Number(prod.bag_tax_per_unit || 0),
+      other_tax_rate: Number(prod.other_tax_rate || 0),
       qty: 1,
       type: prod.type,
     });
   }
 
   (window as any).showToast(`Agregado al carrito: ${prod.name}`, 'info', 1500);
+  window.renderPOSCart();
+};
+
+(window as any).togglePOSCartLineInc = function(id: string) {
+  const item = posCart.find(x => x.id === id);
+  if (!item) return;
+  if (Number(item.inc_rate || 0) > 0) {
+    item.inc_rate = 0;
+  } else {
+    item.inc_rate = 8;
+    item.iva_rate = 0; // Consumo inmediato 8% INC excluye IVA
+  }
+  window.renderPOSCart();
+};
+
+(window as any).addPlasticBagToPOSCart = function() {
+  if (posConfig?.operational?.enable_bag_tax === false) {
+    (window as any).showToast('El impuesto a bolsas plásticas está deshabilitado en Configuración POS.', 'warning');
+    return;
+  }
+  const bagTax = Math.max(0, Number(posConfig?.operational?.default_bag_tax ?? 66));
+  const bagId = '__POS_PLASTIC_BAG__';
+  const existing = posCart.find(x => x.id === bagId);
+  if (existing) {
+    existing.qty++;
+  } else {
+    posCart.push({
+      id: bagId,
+      code: 'BOLSA-INC',
+      name: 'Bolsa Plástica (Imp. Nominal)',
+      sales_price: bagTax,
+      iva_rate: 0,
+      inc_rate: 0,
+      bag_tax_per_unit: bagTax,
+      other_tax_rate: 0,
+      qty: 1,
+      type: 'SERVICIO',
+      is_bag_tax: true,
+    });
+  }
   window.renderPOSCart();
 };
 
@@ -2523,7 +2713,11 @@ window.renderPOSCart = function() {
       totalLineSavings += discountAmt * item.qty;
     }
 
-    const tax = calcItemTax(netUnitPrice, item.iva_rate, posConfig);
+    const tax = calcItemTax(netUnitPrice, item.iva_rate, posConfig, {
+      incRate: item.inc_rate || 0,
+      bagTaxPerUnit: item.bag_tax_per_unit || 0,
+      otherTaxRate: item.other_tax_rate || 0,
+    });
     const itemSub = item.qty * tax.base;
     const itemIva = item.qty * tax.ivaAmount;
     const itemTotal = item.qty * tax.total;
@@ -2546,16 +2740,23 @@ window.renderPOSCart = function() {
     const stockLabelVal = item.type === 'SERVICIO' ? 'SERVICIO' : `${prod ? prod.stock : 0} DISP`;
     const stockCartHtml = item.type === 'SERVICIO'
       ? ''
-      : `<span>| Stock: </span><span class="cursor-pointer hover:underline text-blue-600 font-bold" onclick="(window as any).showStockBreakdownModal('${item.id}', '${(window as any).esc(item.name)}')">${stockLabelVal} <i class="fas fa-circle-info text-[9px]"></i></span>`;
+      : `<span>| Stock: </span><span class="cursor-pointer hover:underline text-blue-600 font-bold" onclick="window.showStockBreakdownModal('${item.id}', '${(window as any).esc(item.name)}')">${stockLabelVal} <i class="fas fa-circle-info text-[9px]"></i></span>`;
+
+    const extraTaxBadges = [
+      (item.inc_rate > 0 ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">INC ${item.inc_rate}%</span>` : ''),
+      (item.bag_tax_per_unit > 0 ? `<span class="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[9px] font-bold">Bolsa ${(window as any).fmt(item.bag_tax_per_unit)}</span>` : ''),
+      (item.other_tax_rate > 0 ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-bold">ICUI ${item.other_tax_rate}%</span>` : ''),
+      (posConfig?.operational?.enable_inc !== false && !item.is_bag_tax ? `<button type="button" class="px-1.5 py-0.5 rounded border border-amber-300 text-amber-700 hover:bg-amber-50 text-[9px] font-semibold cursor-pointer bg-white" onclick="window.togglePOSCartLineInc('${item.id}')" title="Alternar Impoconsumo 8%">${item.inc_rate > 0 ? 'Quitar INC' : '+INC 8%'}</button>` : ''),
+    ].filter(Boolean).join(' ');
 
     const ivaLabel = includesIva
-      ? `<span class="text-orange-500 font-bold">(IVA incl. ${item.iva_rate}%)</span> ${stockCartHtml}`
-      : `<span>| IVA: ${item.iva_rate}%</span> ${stockCartHtml}`;
+      ? `<span class="text-orange-500 font-bold">(IVA incl. ${item.iva_rate}%)</span> ${extraTaxBadges} ${stockCartHtml}`
+      : `<span>| IVA: ${item.iva_rate}%</span> ${extraTaxBadges} ${stockCartHtml}`;
 
     const manualDiscInput = posConfig.operational.enable_discounts
-      ? `<div class="flex items-center gap-1 mt-1 text-[10px]">
+      ? `<div class="flex items-center gap-1.5 mt-1 text-[11px]">
            <span class="text-gray-500">Desc %:</span>
-           <input type="number" min="0" max="100" class="form-input text-center font-bold text-gray-700" value="${item.manual_discount_pct ?? 0}" onchange="window.updateCartItemDiscount('${item.id}', this.value)" style="background:#fff;color:#0D2137;border:1px solid #DCE6F8;height:20px;width:38px;padding:2px 0;font-size:9px">
+           <input type="number" min="0" max="100" class="form-input text-center font-bold text-gray-800" value="${item.manual_discount_pct ?? 0}" onchange="window.updateCartItemDiscount('${item.id}', this.value)" style="background:#FFFFFF;color:#0D2137;border:1px solid #CBD5E1;height:28px;width:48px;padding:2px 4px;font-size:11px;border-radius:6px">
          </div>`
       : '';
 
@@ -2564,33 +2765,35 @@ window.renderPOSCart = function() {
       : '';
 
     return `
-      <div class="rounded-xl p-3 border flex justify-between items-center gap-3 bg-white/[0.01]" style="border-color:rgba(255,255,255,0.05)">
+      <div class="rounded-xl p-3 border flex justify-between items-center gap-3 transition-all" style="border-color:#E2E8F0;background:#FFFFFF;box-shadow:0 1px 2px rgba(13,33,55,0.04)">
         <div class="flex-grow">
-          <h5 class="font-bold text-xs text-black line-clamp-1">${(window as any).esc(item.name)}</h5>
-          <div class="text-[10px] text-gray-400 mt-1 flex items-center gap-1.5 flex-wrap">
+          <h5 class="font-bold text-xs text-slate-900 line-clamp-1">${(window as any).esc(item.name)}</h5>
+          <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
             <span>Precio:</span> ${priceDisplay} ${ivaLabel}
             ${manualDiscInput}
             ${promoBadge}
-            <span class="ml-auto font-bold text-gray-600">${(window as any).fmt(itemTotal)}</span>
+            <span class="ml-auto font-bold text-slate-700">${(window as any).fmt(itemTotal)}</span>
           </div>
         </div>
-        <div class="flex items-center gap-2">
-          <div class="flex items-center gap-1 border rounded-lg p-0.5" style="border-color:rgba(255,255,255,0.1);background:rgba(255,255,255,0.02)">
-            <button type="button" class="w-6 h-6 rounded flex items-center justify-center text-black hover:bg-black/[0.05] border-none bg-transparent cursor-pointer" onclick="window.updateCartQty('${item.id}', -1)"><i class="fas fa-minus text-[10px]"></i></button>
-            <span class="text-xs text-black font-bold px-1.5">${(window as any).fmtN(item.qty)}</span>
-            <button type="button" class="w-6 h-6 rounded flex items-center justify-center text-black hover:bg-black/[0.05] border-none bg-transparent cursor-pointer" onclick="window.updateCartQty('${item.id}', 1)"><i class="fas fa-plus text-[10px]"></i></button>
+        <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-0.5 border rounded-lg p-0.5" style="border-color:#CBD5E1;background:#F8FAFC">
+            <button type="button" class="w-9 h-9 rounded-md flex items-center justify-center text-slate-800 hover:bg-slate-200/70 active:scale-95 transition-transform border-none bg-transparent cursor-pointer" onclick="window.updateCartQty('${item.id}', -1)" title="Disminuir cantidad"><i class="fas fa-minus text-xs"></i></button>
+            <span class="text-xs text-slate-900 font-bold px-2 min-w-[24px] text-center">${(window as any).fmtN(item.qty)}</span>
+            <button type="button" class="w-9 h-9 rounded-md flex items-center justify-center text-slate-800 hover:bg-slate-200/70 active:scale-95 transition-transform border-none bg-transparent cursor-pointer" onclick="window.updateCartQty('${item.id}', 1)" title="Aumentar cantidad"><i class="fas fa-plus text-xs"></i></button>
           </div>
-          <button type="button" class="text-gray-500 hover:text-red-400 p-1 border-none bg-transparent cursor-pointer" onclick="window.removeCartItem('${item.id}')"><i class="fas fa-times text-sm"></i></button>
+          <button type="button" class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 active:scale-95 transition-all border-none bg-transparent cursor-pointer" onclick="window.removeCartItem('${item.id}')" title="Quitar producto"><i class="fas fa-times text-sm"></i></button>
         </div>
       </div>
     `;
   }).join('');
 
-  const discountAmount = posDiscountType === 'percent'
-    ? Math.round(subtotal * (posDiscountValue / 100) * 100) / 100
-    : Math.min(subtotal, Math.round(posDiscountValue * 100) / 100);
-  const freightAmount = Number(posFreightAmt || 0);
-  const total = subtotal - discountAmount + ivaTotal + freightAmount;
+  const cartTotals = calcPOSCartTotals(posCart, posConfig, posDiscountType, posDiscountValue, posFreightAmt);
+  subtotal = cartTotals.subtotal;
+  ivaTotal = cartTotals.ivaTotal + cartTotals.incTotal + cartTotals.bagTaxTotal + cartTotals.otherTaxTotal;
+  totalLineSavings = cartTotals.totalLineSavings;
+  const discountAmount = cartTotals.discountAmount;
+  const freightAmount = cartTotals.freightAmount;
+  const total = cartTotals.total;
 
   const subLbl = document.getElementById('pos-cart-sub');
   const ivaLbl = document.getElementById('pos-cart-iva');
@@ -2775,6 +2978,7 @@ window.closePOSShift = async function() {
 
     const diff = counted - expected;
     const closedShiftId = activeShift.id;
+    activeShift = null;
     clearActivePOSCartState();
 
     // Mostrar modal con resumen de cierre y opciones de impresión
@@ -3033,7 +3237,18 @@ window.printInformeDiarioTicket = async function(shiftId: string) {
       }
     });
 
+    const posMetaByInvId: Record<string, any> = {};
+    invoices.forEach((inv: any) => {
+      const m = String(inv.notes || '').match(/\[POS_TAX_META:(.*?)\]/);
+      if (m && m[1]) {
+        try { posMetaByInvId[inv.id] = JSON.parse(m[1]); } catch (_) {}
+      }
+    });
+
     const taxSummary: { [rate: number]: { base: number, iva: number } } = {};
+    let shiftIncTotal = 0;
+    let shiftBagTotal = 0;
+    let shiftOtherTaxTotal = 0;
     lines.forEach((l: any) => {
       const rate = Number(l.iva_rate || 0);
       const sub = Number(l.subtotal || 0);
@@ -3043,7 +3258,17 @@ window.printInformeDiarioTicket = async function(shiftId: string) {
       }
       taxSummary[rate].base += sub;
       taxSummary[rate].iva += iva;
+      shiftIncTotal += Number(l.inc_amount || 0);
+      shiftBagTotal += Number(l.bag_tax_amount || 0);
+      shiftOtherTaxTotal += Number(l.other_tax_amount || 0);
     });
+    if (shiftIncTotal === 0 && shiftBagTotal === 0 && shiftOtherTaxTotal === 0) {
+      Object.values(posMetaByInvId).forEach((meta: any) => {
+        shiftIncTotal += Number(meta?.incTotal || 0);
+        shiftBagTotal += Number(meta?.bagTaxTotal || 0);
+        shiftOtherTaxTotal += Number(meta?.otherTaxTotal || 0);
+      });
+    }
 
     let payCashVal = 0, payCashCount = 0;
     let payCardVal = 0, payCardCount = 0;
@@ -3158,9 +3383,12 @@ window.printInformeDiarioTicket = async function(shiftId: string) {
         <div class="hr"></div>
         ${deptHtml || '<div class="center">Sin ventas registradas</div>'}
         <div class="dbl-hr"></div>
-        <div class="center bold">DESGLOSE DE IVA POR TARIFA</div>
+        <div class="center bold">DESGLOSE DE IMPUESTOS Y TRIBUTOS</div>
         <div class="hr"></div>
         ${taxSummaryHtml || '<div class="center">Sin IVA registrado</div>'}
+        ${shiftIncTotal > 0 ? `<div class="flex-between"><span>INC (Impoconsumo):</span><span>${(window as any).fmt(shiftIncTotal)}</span></div>` : ''}
+        ${shiftBagTotal > 0 ? `<div class="flex-between"><span>Imp. Bolsas Plásticas:</span><span>${(window as any).fmt(shiftBagTotal)}</span></div>` : ''}
+        ${shiftOtherTaxTotal > 0 ? `<div class="flex-between"><span>ICUI / IBUA:</span><span>${(window as any).fmt(shiftOtherTaxTotal)}</span></div>` : ''}
         <div class="dbl-hr"></div>
         <div class="center bold">TOTALIZACIÓN MEDIOS DE PAGO</div>
         <div class="hr"></div>
@@ -3230,7 +3458,7 @@ window.openPOSPaymentModal = async function() {
   let bankAccounts: any[] = [];
   try {
     const [sList, bList] = await Promise.all([
-      (window as any).pb.listAll('third_parties', { filter: 'type="EMPLEADO" && active=true', sort: 'name' }),
+      (window as any).pb.listAll('third_parties', { filter: pbEmployeeRoleFilter(['VENDEDOR', 'CAJERO']), sort: 'name' }),
       (window as any).pb.listAll('bank_accounts', { filter: 'active=true', sort: 'name' })
     ]);
     sellers = sList;
@@ -3239,23 +3467,47 @@ window.openPOSPaymentModal = async function() {
     console.warn("Fallo al obtener maestros en POS payment modal:", err);
   }
 
-  let subtotal = 0;
-  let ivaTotal = 0;
-  posCart.forEach(item => {
-    const tax = calcItemTax(item.sales_price, item.iva_rate, posConfig);
-    subtotal += item.qty * tax.base;
-    ivaTotal += item.qty * tax.ivaAmount;
-  });
-  const discountAmount = posDiscountType === 'percent'
-    ? Math.round(subtotal * (posDiscountValue / 100) * 100) / 100
-    : Math.min(subtotal, Math.round(posDiscountValue * 100) / 100);
-  const freightAmount = Number(posFreightAmt || 0);
-  const total = subtotal - discountAmount + ivaTotal + freightAmount;
+  const { subtotal, ivaTotal, incTotal, bagTaxTotal, otherTaxTotal, discountAmount, freightAmount, total } = calcPOSCartTotals(
+    posCart, posConfig, posDiscountType, posDiscountValue, posFreightAmt
+  );
+  const uvtValue = Number(posConfig?.special?.uvt_value || 49799);
+  const maxPosUvt5 = uvtValue * 5;
+  const forceFeOn5Uvt = posConfig?.special?.uvt5_policy === 'force_fe' && total > maxPosUvt5;
+  if (total > maxPosUvt5) {
+    (window as any).showToast(
+      forceFeOn5Uvt
+        ? `Normativa DIAN (> 5 UVT / ${(window as any).fmt(maxPosUvt5)}): Se ha cambiado automáticamente a Factura Electrónica.`
+        : `Aviso DIAN: Esta venta supera 5 UVT (${(window as any).fmt(maxPosUvt5)}). Si el cliente requiere deducción de costos/gastos o factura electrónica, cambia a FE.`,
+      'warning',
+      7000
+    );
+  }
   const includesIva = !!posConfig?.special?.prices_include_iva;
-  
+
+  let activeRetRules: any[] = [];
+  if (posConfig?.operational?.enable_withholdings) {
+    try {
+      if (posConfig?.operational?.inherit_sales_tax_rules !== false) {
+        const rawSales = await (window as any).API.getSetting('sales_settings_v2');
+        if (rawSales) {
+          const parsedSales = JSON.parse(rawSales);
+          if (Array.isArray(parsedSales?.accounting?.withholding_rules)) {
+            activeRetRules = parsedSales.accounting.withholding_rules;
+          }
+        }
+      } else if (Array.isArray(posConfig?.accounting?.withholding_rules)) {
+        activeRetRules = posConfig.accounting.withholding_rules;
+      }
+    } catch (_) {}
+  }
+  (window as any).__posActiveRetRules = activeRetRules;
+
   let ivaModeDetails = `Base: ${(window as any).fmt(subtotal)}`;
   if (discountAmount > 0) ivaModeDetails += ` - Desc: ${(window as any).fmt(discountAmount)}`;
-  ivaModeDetails += ` + IVA: ${(window as any).fmt(ivaTotal)}`;
+  if (ivaTotal > 0) ivaModeDetails += ` + IVA: ${(window as any).fmt(ivaTotal)}`;
+  if (incTotal > 0) ivaModeDetails += ` + INC: ${(window as any).fmt(incTotal)}`;
+  if (bagTaxTotal > 0) ivaModeDetails += ` + Bolsas: ${(window as any).fmt(bagTaxTotal)}`;
+  if (otherTaxTotal > 0) ivaModeDetails += ` + Otros Imp: ${(window as any).fmt(otherTaxTotal)}`;
   if (freightAmount > 0) ivaModeDetails += ` + Flete: ${(window as any).fmt(freightAmount)}`;
 
   const ivaModeLabel = includesIva
@@ -3414,7 +3666,7 @@ window.openPOSPaymentModal = async function() {
     if (fld) {
       fld.focus();
       fld.select();
-      fld.addEventListener('keydown', (ev) => {
+      fld.onkeydown = (ev) => {
         if (ev.key === 'Enter') {
           ev.preventDefault();
           const confirmBtn = document.getElementById('btn-pos-pay-confirm') as HTMLButtonElement;
@@ -3424,7 +3676,7 @@ window.openPOSPaymentModal = async function() {
             }
           }
         }
-      });
+      };
     }
   }, 150);
 };
@@ -3475,7 +3727,7 @@ window.selectPosPayMethod = function(method: string) {
         efecInput.select();
       }
       if (recInput) {
-        recInput.addEventListener('keydown', (ev) => {
+        recInput.onkeydown = (ev) => {
           if (ev.key === 'Enter') {
             ev.preventDefault();
             const confirmBtn = document.getElementById('btn-pos-pay-confirm') as HTMLButtonElement;
@@ -3485,7 +3737,7 @@ window.selectPosPayMethod = function(method: string) {
               }
             }
           }
-        });
+        };
       }
     }, 150);
   } else {
@@ -3551,6 +3803,12 @@ window.posMixedCalc = function() {
 
   if (assignedLbl) assignedLbl.textContent = (window as any).fmt(assigned);
 
+  if (efec < 0 || trans < 0 || cred < 0) {
+    if (assignedLbl) assignedLbl.className = "text-red-500 font-extrabold text-sm";
+    if (confirmBtn) confirmBtn.disabled = true;
+    return;
+  }
+
   if (Math.abs(diff) < 0.01) {
     if (assignedLbl) {
       assignedLbl.className = "text-emerald-600 font-extrabold text-sm";
@@ -3582,8 +3840,15 @@ window.posMixedCalc = function() {
 
 // --- Procesar y Guardar Venta POS ---
 
+let _isConfirmingPOSPayment = false;
+let _pendingPosInvoiceId: string | null = null;
+
 window.confirmPOSPayment = async function() {
+  if (_isConfirmingPOSPayment) return;
+  _isConfirmingPOSPayment = true;
   const btn = document.getElementById('btn-pos-pay-confirm') as HTMLButtonElement;
+  if (btn) { btn.disabled = true; btn.textContent = 'Validando...'; }
+  try {
   const tot = parseFloat(document.getElementById('pos-pay-tot')?.getAttribute('data-val') || '0');
   const sellerId = (document.getElementById('pos-pay-seller') as HTMLSelectElement)?.value || null;
 
@@ -3610,6 +3875,11 @@ window.confirmPOSPayment = async function() {
     const trans = parseFloat((document.getElementById('pos-mixed-transferencia') as HTMLInputElement)?.value || '0') || 0;
     const cred = parseFloat((document.getElementById('pos-mixed-credito') as HTMLInputElement)?.value || '0') || 0;
     
+    if (efec < 0 || trans < 0 || cred < 0) {
+      (window as any).showToast('Los montos de pago mixto no pueden ser negativos.', 'warning');
+      return;
+    }
+
     if (Math.abs(tot - (efec + trans + cred)) > 0.01) {
       (window as any).showToast('La asignación de valores no coincide con el total.', 'warning');
       return;
@@ -3633,7 +3903,6 @@ window.confirmPOSPayment = async function() {
 
   if (btn) { btn.disabled = true; btn.textContent = 'Emitiendo ticket contable...'; }
 
-  try {
     const invoiceNumber = "AUTO";
 
     const lines = posCart.map(item => {
@@ -3641,36 +3910,42 @@ window.confirmPOSPayment = async function() {
       const netUnitPrice = item.sales_price - discountAmt;
       
       const originalTax = calcItemTax(item.sales_price, item.iva_rate, posConfig);
-      const tax = calcItemTax(netUnitPrice, item.iva_rate, posConfig);
+      const tax = calcItemTax(netUnitPrice, item.iva_rate, posConfig, {
+        incRate: item.inc_rate || 0,
+        bagTaxPerUnit: item.bag_tax_per_unit || 0,
+        otherTaxRate: item.other_tax_rate || 0,
+      });
       
-      const lineBase = item.qty * tax.base;
-      const lineIva  = item.qty * tax.ivaAmount;
+      const lineBase = Math.round((item.qty * tax.base) * 100) / 100;
+      const lineIva  = Math.round((item.qty * tax.ivaAmount) * 100) / 100;
+      const lineInc  = Math.round((item.qty * tax.incAmount) * 100) / 100;
+      const lineBag  = Math.round((item.qty * tax.bagTaxAmount) * 100) / 100;
+      const lineOther = Math.round((item.qty * tax.otherTaxAmount) * 100) / 100;
       const discountRateExclIva = originalTax.base - tax.base;
 
       return {
-        product_id: item.id,
+        product_id: item.is_bag_tax ? null : item.id,
+        description: item.is_bag_tax ? item.name : undefined,
         qty: item.qty,
-        unit_price: originalTax.base,          // precio unitario SIN IVA original
+        unit_price: Math.round(originalTax.base * 100) / 100,
         iva_rate: item.iva_rate,
         iva_amount: lineIva,
+        inc_rate: item.inc_rate || 0,
+        inc_amount: lineInc,
+        bag_tax_per_unit: item.bag_tax_per_unit || 0,
+        bag_tax_amount: lineBag,
+        other_tax_rate: item.other_tax_rate || 0,
+        other_tax_amount: lineOther,
         subtotal: lineBase,
-        total: lineBase + lineIva,
+        total: Math.round((lineBase + lineIva + lineInc + lineBag + lineOther) * 100) / 100,
         discount_pct: item.discount_pct || 0,
         discount_rate: Math.round(discountRateExclIva * 100) / 100
       };
     });
 
-    let subtotal = 0;
-    posCart.forEach(item => {
-      const discountAmt = item.discount_amount || 0;
-      const netUnitPrice = item.sales_price - discountAmt;
-      const tax = calcItemTax(netUnitPrice, item.iva_rate, posConfig);
-      subtotal += item.qty * tax.base;
-    });
-    const discountAmount = posDiscountType === 'percent'
-      ? Math.round(subtotal * (posDiscountValue / 100) * 100) / 100
-      : Math.min(subtotal, Math.round(posDiscountValue * 100) / 100);
-    const freightAmount = Number(posFreightAmt || 0);
+    const { subtotal, ivaTotal, incTotal, bagTaxTotal, otherTaxTotal, discountAmount, freightAmount } = calcPOSCartTotals(
+      posCart, posConfig, posDiscountType, posDiscountValue, posFreightAmt
+    );
 
     // Precalcular comisiones si es histórico
     let commissionRate = 0;
@@ -3680,19 +3955,28 @@ window.confirmPOSPayment = async function() {
         const commSettingsRaw = await (window as any).API.getSetting('commission_settings_v1');
         const commSettings = commSettingsRaw ? JSON.parse(commSettingsRaw) : { method: 'dinamico' };
         if (commSettings.method === 'historico') {
-          // Cargar reglas de comisión activas
-          const rules = await (window as any).pb.listAll('commission_rules', { filter: 'active=true' });
-          // Calcular para cada línea
-          for (const line of lines) {
-            const matchedRule = rules.find((r: any) => r.seller_id === sellerId && r.product_id === line.product_id) ||
-                                rules.find((r: any) => !r.seller_id && r.product_id === line.product_id) ||
-                                rules.find((r: any) => r.seller_id === sellerId && r.type === 'total_sale') ||
-                                rules.find((r: any) => !r.seller_id && r.type === 'total_sale');
-            if (matchedRule) {
-              commissionAmount += (matchedRule.rate / 100) * (line.subtotal || 0);
+          // Cargar reglas de comisión activas ordenadas por prioridad explícita
+          const rules = await (window as any).pb.listAll('commission_rules', { filter: 'active=true', sort: 'priority,name' });
+          const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+          if (lines.length > 0) {
+            for (const line of lines) {
+              const matchedRule = rules.find((r: any) => r.seller_id === sellerId && r.product_id === line.product_id) ||
+                                  rules.find((r: any) => !r.seller_id && r.product_id === line.product_id) ||
+                                  rules.find((r: any) => r.seller_id === sellerId && r.type === 'total_sale') ||
+                                  rules.find((r: any) => !r.seller_id && r.type === 'total_sale');
+              if (matchedRule) {
+                commissionAmount += (Number(matchedRule.rate || 0) / 100) * Number(line.subtotal || 0);
+              }
+            }
+          } else {
+            const totalRule = rules.find((r: any) => r.seller_id === sellerId && r.type === 'total_sale') ||
+                              rules.find((r: any) => !r.seller_id && r.type === 'total_sale');
+            if (totalRule) {
+              commissionAmount = (Number(totalRule.rate || 0) / 100) * Number(subtotal || 0);
             }
           }
-          commissionRate = subtotal > 0 ? (commissionAmount / subtotal) * 100 : 0;
+          commissionAmount = round2(commissionAmount);
+          commissionRate = subtotal > 0 ? round2((commissionAmount / subtotal) * 100) : 0;
         }
       } catch (err) {
         console.warn("Fallo al pre-calcular comisión histórica en POS:", err);
@@ -3744,12 +4028,37 @@ window.confirmPOSPayment = async function() {
     const isFE = currentPOSDocType === 'FE';
     if (isFE) {
       const cust = posCustomers.find((c: any) => c.id === selectedCustomerId);
-      if (cust && (cust.doc_number === '222222222' || cust.nit === '222222222' || (cust.name || '').toLowerCase().includes('consumidor'))) {
+      const custDocVal = String(cust?.doc_number || cust?.nit || '').replace(/[^0-9]/g, '');
+      const isFinalConsumer = !cust || custDocVal === '222222222' || custDocVal === '222222222222' || (cust.name || '').toLowerCase().includes('consumidor');
+      if (isFinalConsumer) {
         (window as any).showToast('Para emitir Factura Electrónica debes asignar un cliente con NIT o Cédula válido, no Consumidor Final.', 'warning');
         if (btn) { btn.disabled = false; btn.textContent = 'CONFIRMAR E IMPRIMIR'; }
         return;
       }
+      if (!cust.email || !String(cust.email).includes('@')) {
+        (window as any).showToast('El cliente seleccionado no tiene correo electrónico válido para recibir la Factura Electrónica.', 'warning');
+        if (btn) { btn.disabled = false; btn.textContent = 'CONFIRMAR E IMPRIMIR'; }
+        return;
+      }
     }
+
+    const posTaxMeta = {
+      incTotal,
+      bagTaxTotal,
+      otherTaxTotal,
+      lines: lines.map((l: any, idx: number) => ({
+        idx,
+        incRate: l.inc_rate || 0,
+        incAmount: l.inc_amount || 0,
+        bagTaxPerUnit: l.bag_tax_per_unit || 0,
+        bagTaxAmount: l.bag_tax_amount || 0,
+        otherTaxRate: l.other_tax_rate || 0,
+        otherTaxAmount: l.other_tax_amount || 0,
+      })).filter((x: any) => x.incAmount > 0 || x.bagTaxAmount > 0 || x.otherTaxAmount > 0),
+    };
+    const hasExtraTaxes = incTotal > 0 || bagTaxTotal > 0 || otherTaxTotal > 0;
+    const baseNotes = isFE ? `Factura Electrónica emitida en POS turno #${activeShift.id.slice(-5)}` : `Venta POS turno #${activeShift.id.slice(-5)}`;
+    const fullNotes = hasExtraTaxes ? `${baseNotes} [POS_TAX_META:${JSON.stringify(posTaxMeta)}]` : baseNotes;
 
     const header = {
       number: invoiceNumber,
@@ -3760,11 +4069,15 @@ window.confirmPOSPayment = async function() {
       commission_amount: commissionAmount,
       date: (window as any).todayStr(),
       due_date: posDueDate,
-      notes: isFE ? `Factura Electrónica emitida en POS turno #${activeShift.id.slice(-5)}` : `Venta POS turno #${activeShift.id.slice(-5)}`,
+      notes: fullNotes,
       payment_method: currentPOSPayMethod,
       payment_form: posPayForm,
       payment_dian_code: posPayDianCode,
       ret_total: 0,
+      subtotal,
+      iva_total: ivaTotal,
+      total: Math.max(0, Math.round((subtotal - discountAmount + ivaTotal + incTotal + bagTaxTotal + otherTaxTotal + freightAmount) * 100) / 100),
+      payable_total: Math.max(0, Math.round((subtotal - discountAmount + ivaTotal + incTotal + bagTaxTotal + otherTaxTotal + freightAmount) * 100) / 100),
       status: 'draft',
       pos_shift_id: activeShift.id,
       branch_id: activeShift.branch_id || null,
@@ -3776,11 +4089,19 @@ window.confirmPOSPayment = async function() {
       is_electronic: isFE,
     };
 
-    // 1. Crea factura
-    const inv = await (window as any).API.createInvoice(header, lines);
+    // 1. Crea factura (reutiliza borrador si falló el postInvoice previo)
+    let inv: any = null;
+    if (_pendingPosInvoiceId) {
+      inv = await (window as any).pb.get('invoices', _pendingPosInvoiceId).catch(() => null);
+    }
+    if (!inv) {
+      inv = await (window as any).API.createInvoice(header, lines);
+      _pendingPosInvoiceId = inv.id;
+    }
 
     // 2. Contabiliza en caliente
     await (window as any).API.postInvoice(inv.id);
+    _pendingPosInvoiceId = null;
 
     (window as any).showToast('Venta procesada y contabilizada', 'success');
 
@@ -3799,6 +4120,8 @@ window.confirmPOSPayment = async function() {
     window.showThermalTicketReceipt(inv.id, received, change);
   } catch (err: any) {
     (window as any).showToast(err.message || 'Error al procesar cobro', 'error');
+  } finally {
+    _isConfirmingPOSPayment = false;
     if (btn) { btn.disabled = false; btn.textContent = 'CONFIRMAR E IMPRIMIR'; }
   }
 };
@@ -3822,6 +4145,39 @@ function generateStableCufe(seed: string) {
   return cufe;
 }
 
+/**
+ * Construye el bloque QR y CUFE de la tirilla térmica.
+ * - En modo DIAN (enable_dian_button !== false): solo muestra QR/CUFE si el documento fue aceptado ante la DIAN.
+ * - En modalidad sin firma DIAN (enable_dian_button === false): genera CUFE y QR de simulación completa.
+ */
+function buildThermalQrAndCufeHtml(einvoiceDoc: any, isAccepted: boolean, invoiceId: string, allowSimulatedCufe: boolean, isPrintMode: boolean) {
+  const realCufe = (einvoiceDoc?.cufe && String(einvoiceDoc.cufe).trim().length >= 32) ? String(einvoiceDoc.cufe).trim() : '';
+  const cufeVal = (realCufe && isAccepted)
+    ? realCufe
+    : (allowSimulatedCufe ? generateStableCufe(invoiceId) : '');
+  const sep = isPrintMode ? '<div class="dbl-hr"></div>' : '<div>================================</div>';
+  const centerClass = isPrintMode ? 'class="center" ' : '';
+
+  if (cufeVal) {
+    return `
+      ${sep}
+      <div ${centerClass}style="text-align:center;margin-top:8px">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent('https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=' + cufeVal)}" style="display:inline-block;width:120px;height:120px;" alt="QR DIAN"/>
+      </div>
+      <div ${centerClass}style="word-break:break-all;text-align:center;margin-top:4px;line-height:1.1">
+        <strong>CUFE / CUDE:</strong><br>${cufeVal}
+      </div>
+    `;
+  }
+
+  return `
+    ${sep}
+    <div ${centerClass}style="word-break:break-word;text-align:center;margin-top:6px;line-height:1.2;${isPrintMode ? '' : 'color:#475569'}">
+      <strong>CUFE / CUDE:</strong><br>(Pendiente de emisión DIAN — Sin validez electrónica)
+    </div>
+  `;
+}
+
 // --- Tirilla Térmica 80mm Simulador ---
 
 window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash: number, changeCash: number) {
@@ -3829,7 +4185,7 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
     if (!posConfig) {
       posConfig = await getPOSConfig();
     }
-    const inv = await (window as any).pb.get('invoices', invoiceId, { expand: 'customer_id,warehouse_id,tx_id,tx_id.tx_type_id,pos_shift_id' });
+    const inv = await (window as any).pb.get('invoices', invoiceId, { expand: 'customer_id,warehouse_id,tx_id,tx_id.tx_type_id,pos_shift_id,pos_shift_id.user_id,pos_shift_id.pos_register_id' });
     const lines = await (window as any).API.getInvoiceLines(invoiceId);
 
     const [compName, compNit, compAddress, compPhone, compEmail, compCity, compCountry, compLogo] = await Promise.all([
@@ -3858,21 +4214,6 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
       }
     }
 
-    const isAccepted = einvoiceDoc && einvoiceDoc.status === 'aceptada';
-    const rawTitle = isAccepted 
-      ? 'FACTURA ELECTRÓNICA DE VENTA' 
-      : (posConfig?.special?.ticket_title || 'DOCUMENTO EQUIVALENTE ELECTRÓNICO POS\n(Tiquete de máquina registradora con sistema P.O.S.)');
-    const title = (window as any).esc(rawTitle).replace(/\n/g, '<br>');
-
-    let clientName = inv.expand?.customer_id?.name || 'Consumidor Final';
-    let clientDoc = inv.expand?.customer_id?.doc_number || inv.expand?.customer_id?.nit || '222222222222';
-    if (clientDoc === '222222222') {
-      clientDoc = '222222222222';
-    }
-
-    const resolutionName = inv.expand?.tx_id?.expand?.tx_type_id?.name || 'DOCUMENTO EQUIVALENTE DE VENTA';
-    const resolutionDesc = inv.expand?.tx_id?.expand?.tx_type_id?.description || '';
-
     let prefix = '';
     if (inv.number && inv.number.includes('-')) {
       prefix = inv.number.split('-')[0].trim().toUpperCase();
@@ -3886,6 +4227,21 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
     } else if (!inv.pos_shift_id) {
       docType = 'FV';
     }
+
+    const isAccepted = einvoiceDoc && einvoiceDoc.status === 'aceptada';
+    const rawTitle = docType === 'FV'
+      ? 'FACTURA ELECTRÓNICA DE VENTA'
+      : (posConfig?.special?.ticket_title || 'DOCUMENTO EQUIVALENTE ELECTRÓNICO POS\n(Tiquete de máquina registradora con sistema P.O.S.)');
+    const title = (window as any).esc(rawTitle).replace(/\n/g, '<br>');
+
+    let clientName = inv.expand?.customer_id?.name || 'Consumidor Final';
+    let clientDoc = inv.expand?.customer_id?.doc_number || inv.expand?.customer_id?.nit || '222222222222';
+    if (clientDoc === '222222222') {
+      clientDoc = '222222222222';
+    }
+
+    const resolutionName = inv.expand?.tx_id?.expand?.tx_type_id?.name || 'DOCUMENTO EQUIVALENTE DE VENTA';
+    const resolutionDesc = inv.expand?.tx_id?.expand?.tx_type_id?.description || '';
 
     let resolutionInfoHtml = '';
     try {
@@ -3940,15 +4296,46 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
       console.warn("Error resolviendo resolución DIAN para ticket:", err);
     }
 
-    const taxGroups: { [rate: number]: { base: number, tax: number } } = {};
-    for (const l of lines) {
-      const rate = Number(l.iva_rate || 0);
-      if (!taxGroups[rate]) {
-        taxGroups[rate] = { base: 0, tax: 0 };
-      }
-      taxGroups[rate].base += Number(l.subtotal || 0);
-      taxGroups[rate].tax += Number(l.iva_amount || 0);
+    let posTaxMeta: any = null;
+    const rawNotesStr = String(inv.notes || '');
+    const taxMetaMatch = rawNotesStr.match(/\[POS_TAX_META:(.*?)\]/);
+    if (taxMetaMatch && taxMetaMatch[1]) {
+      try { posTaxMeta = JSON.parse(taxMetaMatch[1]); } catch (_) {}
     }
+    const metaLinesMap: Record<number, any> = {};
+    if (posTaxMeta && Array.isArray(posTaxMeta.lines)) {
+      posTaxMeta.lines.forEach((ml: any) => { metaLinesMap[Number(ml.idx)] = ml; });
+    }
+
+    const taxGroups: { [rate: number]: { base: number, tax: number } } = {};
+    const incGroups: { [rate: number]: { base: number, tax: number } } = {};
+    let totalBagCount = 0;
+    let totalBagTax = 0;
+    let totalOtherTax = 0;
+
+    lines.forEach((l: any, idx: number) => {
+      const mLine = metaLinesMap[idx] || {};
+      const rate = Number(l.iva_rate || 0);
+      const incRate = Number(l.inc_rate || mLine.incRate || 0);
+      const incAmt = Number(l.inc_amount || mLine.incAmount || 0);
+      const bagAmt = Number(l.bag_tax_amount || mLine.bagTaxAmount || 0);
+      const otherAmt = Number(l.other_tax_amount || mLine.otherTaxAmount || 0);
+
+      if (bagAmt > 0) {
+        totalBagCount += Number(l.qty || 1);
+        totalBagTax += bagAmt;
+      } else {
+        if (!taxGroups[rate]) taxGroups[rate] = { base: 0, tax: 0 };
+        taxGroups[rate].base += Number(l.subtotal || 0);
+        taxGroups[rate].tax += Number(l.iva_amount || 0);
+      }
+      if (incAmt > 0 || incRate > 0) {
+        if (!incGroups[incRate]) incGroups[incRate] = { base: 0, tax: 0 };
+        incGroups[incRate].base += Number(l.subtotal || 0);
+        incGroups[incRate].tax += incAmt;
+      }
+      if (otherAmt > 0) totalOtherTax += otherAmt;
+    });
 
     const includesIva = !!posConfig?.special?.prices_include_iva;
     let totalLineDiscounts = 0;
@@ -3966,48 +4353,54 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
 
     let taxBreakdownHtml = `
       <div>--------------------------------</div>
-      <div style="font-weight:bold;text-align:center">DESGLOSE DE IMPUESTOS (IVA)</div>
-      <div style="display:flex;justify-content:between;font-weight:bold">
-        <span>Tarifa</span>
+      <div style="font-weight:bold;text-align:center">DESGLOSE DE IMPUESTOS Y TRIBUTOS</div>
+      <div style="display:flex;justify-content:space-between;font-weight:bold">
+        <span style="width:34%">Tributo</span>
         <span style="width:33%;text-align:right">Base</span>
-        <span style="width:33%;text-align:right;float:right">Impuesto</span>
+        <span style="width:33%;text-align:right">Valor</span>
       </div>
     `;
     for (const rate of Object.keys(taxGroups).map(Number).sort((a,b)=>a-b)) {
       const g = taxGroups[rate];
       taxBreakdownHtml += `
-        <div style="display:flex;justify-content:between">
-          <span>IVA ${rate}%</span>
+        <div style="display:flex;justify-content:space-between">
+          <span style="width:34%">IVA ${rate}%</span>
           <span style="width:33%;text-align:right">${(window as any).fmt(g.base)}</span>
-          <span style="width:33%;text-align:right;float:right">${(window as any).fmt(g.tax)}</span>
+          <span style="width:33%;text-align:right">${(window as any).fmt(g.tax)}</span>
+        </div>
+      `;
+    }
+    for (const incRate of Object.keys(incGroups).map(Number).sort((a,b)=>a-b)) {
+      const g = incGroups[incRate];
+      taxBreakdownHtml += `
+        <div style="display:flex;justify-content:space-between">
+          <span style="width:34%">INC ${incRate}%</span>
+          <span style="width:33%;text-align:right">${(window as any).fmt(g.base)}</span>
+          <span style="width:33%;text-align:right">${(window as any).fmt(g.tax)}</span>
+        </div>
+      `;
+    }
+    if (totalBagTax > 0) {
+      taxBreakdownHtml += `
+        <div style="display:flex;justify-content:space-between">
+          <span style="width:34%">INC Bolsas (${totalBagCount})</span>
+          <span style="width:33%;text-align:right">$ 0</span>
+          <span style="width:33%;text-align:right">${(window as any).fmt(totalBagTax)}</span>
+        </div>
+      `;
+    }
+    if (totalOtherTax > 0) {
+      taxBreakdownHtml += `
+        <div style="display:flex;justify-content:space-between">
+          <span style="width:34%">ICUI/IBUA</span>
+          <span style="width:33%;text-align:right">—</span>
+          <span style="width:33%;text-align:right">${(window as any).fmt(totalOtherTax)}</span>
         </div>
       `;
     }
 
-    let qrAndCufeHtml = '';
-    const cufeVal = einvoiceDoc?.cufe || generateStableCufe(invoiceId);
-    if (cufeVal) {
-      qrAndCufeHtml = `
-        <div>================================</div>
-        <div style="text-align:center;margin-top:8px">
-          <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent('https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=' + cufeVal)}" style="display:inline-block;width:120px;height:120px;" alt="QR DIAN"/>
-        </div>
-        <div style="word-break:break-all;text-align:center;margin-top:4px;line-height:1.1">
-          <strong>CUFE:</strong><br>${cufeVal}
-        </div>
-      `;
-    } else {
-      const qrData = `Num: ${inv.number} | Nit: ${compNit} | Cliente: ${clientDoc} | Total: ${inv.payable_total ?? inv.total ?? 0} | CUFE: Temporal`;
-      qrAndCufeHtml = `
-        <div>================================</div>
-        <div style="text-align:center;margin-top:8px">
-          <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(qrData)}" style="display:inline-block;width:120px;height:120px;" alt="QR Borrador"/>
-        </div>
-        <div style="word-break:break-all;text-align:center;margin-top:4px;line-height:1.1;">
-          <strong>CUFE/CUDE:</strong><br>(Pendiente de emisión DIAN)
-        </div>
-      `;
-    }
+    const allowSimulatedCufe = posConfig?.special?.enable_dian_button === false;
+    const qrAndCufeHtml = buildThermalQrAndCufeHtml(einvoiceDoc, isAccepted, invoiceId, allowSimulatedCufe, false);
 
     let splitHtml = '';
     if (inv.payment_method === 'MIXTO' && inv.payment_split) {
@@ -4015,7 +4408,7 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
         const split = typeof inv.payment_split === 'string' ? JSON.parse(inv.payment_split) : inv.payment_split;
         splitHtml = Object.keys(split).map(k => {
           if (split[k] > 0) {
-            return `<div style="display:flex;justify-content:between;padding-left:10px"><span>- ${k}:</span><span style="float:right">${(window as any).fmt(split[k])}</span></div>`;
+            return `<div style="display:flex;justify-content:space-between;padding-left:10px"><span>- ${k}:</span><span>${(window as any).fmt(split[k])}</span></div>`;
           }
           return '';
         }).join('');
@@ -4023,13 +4416,33 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
     }
 
     let errorDianHtml = '';
-    if (einvoiceDoc && (einvoiceDoc.status === 'rechazada' || (einvoiceDoc.dian_response && einvoiceDoc.dian_response.toLowerCase().includes('error')))) {
+    const isPendingValidation = einvoiceDoc && einvoiceDoc.status === 'en_validacion';
+    if (isPendingValidation) {
       errorDianHtml = `
-        <div class="p-3 mb-3 rounded-xl border text-red-800 bg-red-50 border-red-200 text-xs">
-          <div class="font-bold flex items-center gap-1.5 mb-1 text-red-900">
-            <i class="fas fa-circle-exclamation text-sm"></i> Rechazado por la DIAN / Error de Emisión
+        <div class="p-3 mb-3 rounded-xl border text-amber-900 bg-amber-50 border-amber-200 text-xs flex items-start justify-between gap-3">
+          <div>
+            <div class="font-bold flex items-center gap-1.5 mb-1 text-amber-900">
+              <i class="fas fa-clock text-sm"></i> En validación ante la DIAN
+            </div>
+            <p class="font-medium">${(window as any).esc(einvoiceDoc.dian_response || 'El documento está siendo validado. Consulta su estado antes de reintentar.')}</p>
           </div>
-          <p class="font-medium">${(window as any).esc(einvoiceDoc.dian_response || 'Error desconocido al emitir a la DIAN.')}</p>
+          <button type="button" class="btn btn-sm btn-outline flex-shrink-0 text-xs" onclick="window.checkPosDianStatus('${invoiceId}', ${receivedCash}, ${changeCash})">
+            <i class="fas fa-rotate mr-1"></i> Consultar Estado
+          </button>
+        </div>
+      `;
+    } else if (einvoiceDoc && (einvoiceDoc.status === 'rechazada' || (einvoiceDoc.dian_response && einvoiceDoc.dian_response.toLowerCase().includes('error')))) {
+      errorDianHtml = `
+        <div class="p-3 mb-3 rounded-xl border text-red-800 bg-red-50 border-red-200 text-xs flex items-start justify-between gap-3">
+          <div>
+            <div class="font-bold flex items-center gap-1.5 mb-1 text-red-900">
+              <i class="fas fa-circle-exclamation text-sm"></i> Rechazado por la DIAN / Error de Emisión
+            </div>
+            <p class="font-medium">${(window as any).esc(einvoiceDoc.dian_response || 'Error desconocido al emitir a la DIAN.')}</p>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline flex-shrink-0 text-xs" onclick="window.emitPosToDian('${invoiceId}', ${receivedCash}, ${changeCash})">
+            <i class="fas fa-paper-plane mr-1"></i> Reintentar
+          </button>
         </div>
       `;
     }
@@ -4047,46 +4460,56 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
           ` : ''}
           <div class="text-center" style="font-weight:bold">${(window as any).esc(compName)}</div>
           <div class="text-center">NIT: ${(window as any).esc(compNit)}</div>
+          <div class="text-center" style="font-size:10px">${(window as any).esc(posConfig?.special?.tax_regime_label || 'Responsable de IVA')}</div>
           ${compAddress ? `<div class="text-center">${(window as any).esc(compAddress)}</div>` : ''}
           ${compPhone ? `<div class="text-center">Teléfono: ${(window as any).esc(compPhone)}</div>` : ''}
           <div class="text-center">================================</div>
           <div class="text-center" style="font-weight:bold;line-height:1.2">${title}</div>
           <div class="text-center" style="font-weight:bold">${inv.number}</div>
           <div>================================</div>
-          <div>Fecha: ${(window as any).fmtDate(inv.date)} ${(window as any).nowStr().slice(11, 16)}</div>
-          <div>Cajero: ${(window as any).esc((window as any).pb.currentUser?.name)}</div>
+          <div>Fecha Emisión: ${(window as any).fmtDate(inv.date)} ${((einvoiceDoc?.sent_at || inv.created || '').slice(11, 16) || (window as any).nowStr().slice(11, 16))}</div>
+          <div>Cajero: ${(window as any).esc(inv.expand?.pos_shift_id?.expand?.user_id?.name || (window as any).pb.currentUser?.name || 'Cajero POS')} | Caja: ${(window as any).esc(inv.expand?.pos_shift_id?.expand?.pos_register_id?.name || 'Principal')}</div>
           <div>Cliente: ${(window as any).esc(clientName)}</div>
           <div>NIT/C.C: ${clientDoc}</div>
           <div>================================</div>
-          <div style="font-weight:bold;display:flex;justify-content:between"><span>DETALLE</span><span style="float:right">TOTAL</span></div>
+          <div style="font-weight:bold;display:flex;justify-content:space-between"><span>DETALLE</span><span>TOTAL</span></div>
           <div>--------------------------------</div>
-          ${lines.map((l: any) => {
+          ${lines.map((l: any, idx: number) => {
+            const mLine = metaLinesMap[idx] || {};
+            const incRate = Number(l.inc_rate || mLine.incRate || 0);
+            const bagAmt = Number(l.bag_tax_amount || mLine.bagTaxAmount || 0);
             const unitOrigPrice = includesIva ? Math.round(l.unit_price * (1 + (l.iva_rate || 0) / 100) * 100) / 100 : l.unit_price;
+            const lineTaxLbl = bagAmt > 0 ? `Bolsa Nominal: ${(window as any).fmt(bagAmt)}` : (incRate > 0 ? `INC: ${incRate}%` : `IVA: ${l.iva_rate ?? 0}%`);
             return `
               <div style="margin-bottom:4px">
                 <div style="font-weight:bold">${(window as any).esc(l.expand?.product_id?.name || l.description)}</div>
-                <div style="color:#000;">Cód: ${(window as any).esc(l.expand?.product_id?.code || '—')} | IVA: ${l.iva_rate ?? 0}%</div>
-                <div style="display:flex;justify-content:between">
+                <div style="color:#000;">Cód: ${(window as any).esc(l.expand?.product_id?.code || '—')} | ${lineTaxLbl}</div>
+                <div style="display:flex;justify-content:space-between">
                   <span>${(window as any).fmtN(l.qty)} ${(window as any).esc(l.expand?.product_id?.unit || 'Und')} x ${(window as any).fmt(unitOrigPrice)}${l.discount_pct > 0 ? ` (Desc. ${l.discount_pct}%)` : ''}</span>
-                  <span style="float:right">${(window as any).fmt(l.total)}</span>
+                  <span>${(window as any).fmt(l.total)}</span>
                 </div>
               </div>
             `;
           }).join('')}
           <div>--------------------------------</div>
-          <div style="display:flex;justify-content:between"><span>Subtotal:</span><span style="float:right">${(window as any).fmt(inv.subtotal || 0)}</span></div>
-          ${totalLineDiscounts > 0 ? `<div style="display:flex;justify-content:between;color:#10b981"><span>Ahorro Promos:</span><span style="float:right">-${(window as any).fmt(totalLineDiscounts)}</span></div>` : ''}
-          ${inv.discount_amount > 0 ? `<div style="display:flex;justify-content:between;color:#dc2626"><span>Descuento Gral:</span><span style="float:right">-${(window as any).fmt(inv.discount_amount)}</span></div>` : ''}
-          ${inv.freight_amount > 0 ? `<div style="display:flex;justify-content:between;color:#059669"><span>Flete:</span><span style="float:right">+${(window as any).fmt(inv.freight_amount)}</span></div>` : ''}
-          <div style="display:flex;justify-content:between"><span>IVA:</span><span style="float:right">${(window as any).fmt(inv.iva_total || 0)}</span></div>
-          <div style="display:flex;justify-content:between;font-weight:bold;"><span>TOTAL:</span><span style="float:right">${(window as any).fmt(inv.payable_total ?? inv.total ?? 0)}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>Subtotal:</span><span>${(window as any).fmt(inv.subtotal || 0)}</span></div>
+          ${totalLineDiscounts > 0 ? `<div style="display:flex;justify-content:space-between;color:#10b981"><span>Ahorro Promos:</span><span>-${(window as any).fmt(totalLineDiscounts)}</span></div>` : ''}
+          ${inv.discount_amount > 0 ? `<div style="display:flex;justify-content:space-between;color:#dc2626"><span>Descuento Gral:</span><span>-${(window as any).fmt(inv.discount_amount)}</span></div>` : ''}
+          ${inv.freight_amount > 0 ? `<div style="display:flex;justify-content:space-between;color:#059669"><span>Flete:</span><span>+${(window as any).fmt(inv.freight_amount)}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between"><span>IVA:</span><span>${(window as any).fmt(inv.iva_total || 0)}</span></div>
+          ${(posTaxMeta?.incTotal > 0) ? `<div style="display:flex;justify-content:space-between"><span>INC (Impoconsumo):</span><span>${(window as any).fmt(posTaxMeta.incTotal)}</span></div>` : ''}
+          ${totalBagTax > 0 ? `<div style="display:flex;justify-content:space-between"><span>Imp. Bolsas:</span><span>${(window as any).fmt(totalBagTax)}</span></div>` : ''}
+          ${totalOtherTax > 0 ? `<div style="display:flex;justify-content:space-between"><span>ICUI / IBUA:</span><span>${(window as any).fmt(totalOtherTax)}</span></div>` : ''}
+          ${(inv.ret_total > 0) ? `<div style="display:flex;justify-content:space-between;color:#dc2626"><span>Retenciones:</span><span>-${(window as any).fmt(inv.ret_total)}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between;font-weight:bold;"><span>TOTAL:</span><span>${(window as any).fmt(inv.payable_total ?? inv.total ?? 0)}</span></div>
           ${taxBreakdownHtml}
           <div>================================</div>
-          <div style="display:flex;justify-content:between"><span>Método Pago:</span><span style="float:right">${inv.payment_method}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>Forma Pago:</span><span>${inv.payment_form === '2' || inv.payment_method === 'CREDITO' ? `Crédito (Vence ${inv.due_date || inv.date})` : 'Contado'}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>Medio Pago:</span><span>${inv.payment_method}</span></div>
           ${splitHtml}
           ${(inv.payment_method === 'EFECTIVO' || (inv.payment_method === 'MIXTO' && receivedCash > 0)) ? `
-            <div style="display:flex;justify-content:between"><span>Recibido:</span><span style="float:right">${(window as any).fmt(receivedCash)}</span></div>
-            <div style="display:flex;justify-content:between;font-weight:bold"><span>Vueltas:</span><span style="float:right">${(window as any).fmt(changeCash)}</span></div>
+            <div style="display:flex;justify-content:space-between"><span>Recibido:</span><span>${(window as any).fmt(receivedCash)}</span></div>
+            <div style="display:flex;justify-content:space-between;font-weight:bold"><span>Vueltas:</span><span>${(window as any).fmt(changeCash)}</span></div>
           ` : ''}
           <div>================================</div>
           ${(resolutionName && !resolutionName.toLowerCase().includes('factura de venta pos')) ? `
@@ -4095,7 +4518,7 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
           ${resolutionDesc ? `<div class="text-center">${resolutionDesc}</div>` : ''}
           ${resolutionInfoHtml}
           <div class="text-center" style="margin-top:6px">
-            Software: GRAVY POS | Fabricante: JULIAN ESPINOSA ARRUBLA, NIT. 1130636393-2
+            Software: ${(window as any).esc(posConfig?.special?.software_manufacturer_name || 'GRAVY POS')} | Fabricante: ${(window as any).esc(posConfig?.special?.software_manufacturer_company || 'GRAVY TECH SAS')}
           </div>
           ${qrAndCufeHtml}
         </div>
@@ -4106,9 +4529,15 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
       <button class="btn btn-outline" onclick="closeModal(); window.renderPOSCart(); window.loadPosProductsWithStock();">Nueva Venta</button>
     `;
     if (!isAccepted && posConfig?.special?.enable_dian_button !== false) {
-      footer += `
-        <button class="btn btn-secondary" onclick="window.emitPosToDian('${invoiceId}', ${receivedCash}, ${changeCash})"><i class="fas fa-paper-plane mr-1"></i> Emitir a DIAN</button>
-      `;
+      if (isPendingValidation) {
+        footer += `
+          <button id="btn-pos-dian-status" class="btn btn-secondary" onclick="window.checkPosDianStatus('${invoiceId}', ${receivedCash}, ${changeCash})"><i class="fas fa-rotate mr-1"></i> Consultar Estado DIAN</button>
+        `;
+      } else {
+        footer += `
+          <button id="btn-pos-emit-dian" class="btn btn-secondary" onclick="window.emitPosToDian('${invoiceId}', ${receivedCash}, ${changeCash})"><i class="fas fa-paper-plane mr-1"></i> Emitir a DIAN</button>
+        `;
+      }
     }
     footer += `
       <button class="btn btn-primary" onclick="window.printThermalReceipt('${invoiceId}', ${receivedCash}, ${changeCash})"><i class="fas fa-print"></i> Imprimir Tirilla</button>
@@ -4117,6 +4546,34 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
     (window as any).openModal(`Tirilla de Venta Emitida`, ticketHtml, footer, false);
   } catch (err: any) {
     (window as any).showToast('Error al generar tirilla', 'error');
+  }
+};
+
+window.checkPosDianStatus = async function(invoiceId: string, receivedCash: number = 0, changeCash: number = 0) {
+  const btn = document.getElementById('btn-pos-dian-status') as HTMLButtonElement | null;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Consultando...'; }
+  try {
+    const inv = await (window as any).pb.get('invoices', invoiceId);
+    if (!inv.tx_id) {
+      (window as any).showToast('Esta venta no tiene transacción contable asociada.', 'warning');
+      return;
+    }
+    const res = await (window as any).pb.send('/api/dian/check-status', {
+      method: 'POST',
+      body: JSON.stringify({ txId: inv.tx_id }),
+      headers: { 'Content-Type': 'application/json' }
+    });
+    if (res && res.success) {
+      (window as any).showToast(`Estado DIAN actualizado: ${res.status || 'Procesado'}`, res.status === 'aceptada' ? 'success' : 'info');
+      (window as any).closeModal();
+      window.showThermalTicketReceipt(invoiceId, receivedCash, changeCash);
+    } else {
+      (window as any).showToast(res?.dianResponse || res?.message || 'Aún en validación ante la DIAN.', 'warning');
+    }
+  } catch (err: any) {
+    (window as any).showToast(err?.response?.message || err?.message || 'Error consultando estado DIAN', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-rotate mr-1"></i> Consultar Estado DIAN'; }
   }
 };
 
@@ -4133,6 +4590,8 @@ window.emitPosToDian = async function(invoiceId: string, receivedCash: number = 
       'Emitir Factura POS a la DIAN',
       `¿Deseas firmar digitalmente y emitir el tiquete POS <strong>${inv.number}</strong> a la DIAN como factura electrónica?`,
       async () => {
+        const emitBtn = document.getElementById('btn-pos-emit-dian') as HTMLButtonElement | null;
+        if (emitBtn) { emitBtn.disabled = true; emitBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Emitiendo...'; }
         try {
           (window as any).showToast('Generando y emitiendo XML POS a DIAN...', 'info');
           const res = await (window as any).pb.send('/api/dian/emit', {
@@ -4141,7 +4600,11 @@ window.emitPosToDian = async function(invoiceId: string, receivedCash: number = 
             headers: { 'Content-Type': 'application/json' }
           });
           
-          if (res && res.success) {
+          if (res && res.pendingValidation) {
+            (window as any).showToast(res.dianResponse || 'Documento en validación DIAN. Consulta su estado en unos segundos.', 'warning');
+            (window as any).closeModal();
+            window.showThermalTicketReceipt(invoiceId, receivedCash, changeCash);
+          } else if (res && res.success) {
             (window as any).showToast(`Tiquete POS ${inv.number} emitido correctamente a la DIAN. Estado: ${res.status}. ${res.simulated ? '(MODO SIMULADO)' : ''}`, 'success');
             (window as any).closeModal();
             window.showThermalTicketReceipt(invoiceId, receivedCash, changeCash);
@@ -4151,6 +4614,8 @@ window.emitPosToDian = async function(invoiceId: string, receivedCash: number = 
         } catch (err: any) {
           const errMsg = err.response?.message || err.message || 'Error en comunicación';
           (window as any).showToast(errMsg, 'error');
+        } finally {
+          if (emitBtn) { emitBtn.disabled = false; emitBtn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Emitir a DIAN'; }
         }
       }
     );
@@ -4164,7 +4629,7 @@ window.printThermalReceipt = async function(invoiceId: string, receivedCash: num
     if (!posConfig) {
       posConfig = await getPOSConfig();
     }
-    const inv = await (window as any).pb.get('invoices', invoiceId, { expand: 'customer_id,warehouse_id,tx_id,tx_id.tx_type_id,pos_shift_id' });
+    const inv = await (window as any).pb.get('invoices', invoiceId, { expand: 'customer_id,warehouse_id,tx_id,tx_id.tx_type_id,pos_shift_id,pos_shift_id.user_id,pos_shift_id.pos_register_id' });
     const lines = await (window as any).API.getInvoiceLines(invoiceId);
 
     const [compName, compNit, compAddress, compPhone, compEmail, compCity, compCountry, compLogo] = await Promise.all([
@@ -4193,21 +4658,6 @@ window.printThermalReceipt = async function(invoiceId: string, receivedCash: num
       }
     }
 
-    const isAccepted = einvoiceDoc && einvoiceDoc.status === 'aceptada';
-    const rawTitle = isAccepted 
-      ? 'FACTURA ELECTRÓNICA DE VENTA' 
-      : (posConfig?.special?.ticket_title || 'DOCUMENTO EQUIVALENTE ELECTRÓNICO POS\n(Tiquete de máquina registradora con sistema P.O.S.)');
-    const title = (window as any).esc(rawTitle).replace(/\n/g, '<br>');
-
-    let clientName = inv.expand?.customer_id?.name || 'Consumidor Final';
-    let clientDoc = inv.expand?.customer_id?.doc_number || inv.expand?.customer_id?.nit || '222222222222';
-    if (clientDoc === '222222222') {
-      clientDoc = '222222222222';
-    }
-
-    const resolutionName = inv.expand?.tx_id?.expand?.tx_type_id?.name || 'DOCUMENTO EQUIVALENTE DE VENTA';
-    const resolutionDesc = inv.expand?.tx_id?.expand?.tx_type_id?.description || '';
-
     let prefix = '';
     if (inv.number && inv.number.includes('-')) {
       prefix = inv.number.split('-')[0].trim().toUpperCase();
@@ -4221,6 +4671,21 @@ window.printThermalReceipt = async function(invoiceId: string, receivedCash: num
     } else if (!inv.pos_shift_id) {
       docType = 'FV';
     }
+
+    const isAccepted = einvoiceDoc && einvoiceDoc.status === 'aceptada';
+    const rawTitle = docType === 'FV'
+      ? 'FACTURA ELECTRÓNICA DE VENTA'
+      : (posConfig?.special?.ticket_title || 'DOCUMENTO EQUIVALENTE ELECTRÓNICO POS\n(Tiquete de máquina registradora con sistema P.O.S.)');
+    const title = (window as any).esc(rawTitle).replace(/\n/g, '<br>');
+
+    let clientName = inv.expand?.customer_id?.name || 'Consumidor Final';
+    let clientDoc = inv.expand?.customer_id?.doc_number || inv.expand?.customer_id?.nit || '222222222222';
+    if (clientDoc === '222222222') {
+      clientDoc = '222222222222';
+    }
+
+    const resolutionName = inv.expand?.tx_id?.expand?.tx_type_id?.name || 'DOCUMENTO EQUIVALENTE DE VENTA';
+    const resolutionDesc = inv.expand?.tx_id?.expand?.tx_type_id?.description || '';
 
     let resolutionInfoHtml = '';
     try {
@@ -4319,30 +4784,8 @@ window.printThermalReceipt = async function(invoiceId: string, receivedCash: num
       `;
     }
 
-    let qrAndCufeHtml = '';
-    const cufeVal = einvoiceDoc?.cufe || generateStableCufe(invoiceId);
-    if (cufeVal) {
-      qrAndCufeHtml = `
-        <div class="dbl-hr"></div>
-        <div class="center" style="margin-top:8px">
-          <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent('https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=' + cufeVal)}" style="display:inline-block;width:120px;height:120px;" />
-        </div>
-        <div class="center" style="word-break:break-all;margin-top:4px;line-height:1.1">
-          <strong>CUFE:</strong><br>${cufeVal}
-        </div>
-      `;
-    } else {
-      const qrData = `Num: ${inv.number} | Nit: ${compNit} | Cliente: ${clientDoc} | Total: ${inv.payable_total ?? inv.total ?? 0} | CUFE: Temporal`;
-      qrAndCufeHtml = `
-        <div class="dbl-hr"></div>
-        <div class="center" style="margin-top:8px">
-          <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(qrData)}" style="display:inline-block;width:120px;height:120px;" />
-        </div>
-        <div class="center" style="word-break:break-all;margin-top:4px;line-height:1.1;">
-          <strong>CUFE/CUDE:</strong><br>(Pendiente de emisión DIAN)
-        </div>
-      `;
-    }
+    const allowSimulatedCufe = posConfig?.special?.enable_dian_button === false;
+    const qrAndCufeHtml = buildThermalQrAndCufeHtml(einvoiceDoc, isAccepted, invoiceId, allowSimulatedCufe, true);
 
     let splitHtml = '';
     if (inv.payment_method === 'MIXTO' && inv.payment_split) {
@@ -4434,7 +4877,7 @@ window.printThermalReceipt = async function(invoiceId: string, receivedCash: num
         ${resolutionDesc ? `<div class="center">${resolutionDesc}</div>` : ''}
         ${resolutionInfoHtml}
         <div class="center" style="margin-top:6px">
-          Software: GRAVY POS | Fabricante: JULIAN ESPINOSA ARRUBLA, NIT. 1130636393-2
+          Software: GRAVY POS | Fabricante: ${(window as any).esc(compName)} (NIT ${(window as any).esc(compNit)})
         </div>
         ${qrAndCufeHtml}
         <script>

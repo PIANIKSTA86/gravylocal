@@ -57,7 +57,7 @@ async function renderFacturacionDIAN(c: HTMLElement) {
     const [resolutions, docs, txs, invoices, purchases, inmoInvoices] = await Promise.all([
       pb.listAll('dian_resolutions', { filter: 'active=true && document_type != "DS" && document_type != "NDS"' }).catch((err: any) => { loadErrors.push(`resoluciones: ${err.message}`); return []; }),
       pb.listAll('einvoice_docs', { 
-        fields: 'id,tx_id,status,cufe,dian_response,sent_at,ftech_transaction_id',
+        fields: 'id,tx_id,status,cufe,dian_response,sent_at,ftech_transaction_id,email_status,email_last_error',
         sort: '-id' 
       }).catch((err: any) => { loadErrors.push(`documentos: ${err.message}`); return []; }),
       pb.listAll('transactions', { 
@@ -127,6 +127,8 @@ async function renderFacturacionDIAN(c: HTMLElement) {
         dianResponse: doc?.dian_response || '',
         xmlContent: doc?.xml_content || '',
         sentAt: doc?.sent_at || '',
+        emailStatus: doc?.email_status || '',
+        emailLastError: doc?.email_last_error || '',
         ftechTransactionId: doc?.ftech_transaction_id || '',
         prefix: prefix,
         docType: String(t.expand?.tx_type_id?.code || '').toUpperCase()
@@ -149,9 +151,15 @@ async function renderFacturacionDIAN(c: HTMLElement) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:var(--text-strong)">Validación de documentos DIAN</h3>
-          <p class="text-sm" style="color:#6B7280">Panel interactivo de consulta, firma y trazabilidad documental.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Validación DIAN (FE / NC / ND)',
+            normative: 'Res. DIAN 000165/2023 · Anexo Técnico 1.9',
+            whatIs: 'Panel de consulta, firma electrónica, CUFE/CUDE y trazabilidad ante la DIAN.',
+            purpose: 'Monitorear estados de aceptación, reintentar envíos fallidos y reenviar XML/PDF al cliente.',
+            howItWorks: 'Filtra por período o prefijo y usa las acciones de cada fila para consultar estado o descargar soportes.',
+          })}
         </div>
         ${can('canWrite') ? '<button class="btn btn-primary" id="btn-new-dian"><i class="fas fa-plus"></i> Cargar Manual</button>' : ''}
       </div>
@@ -305,7 +313,11 @@ async function renderFacturacionDIAN(c: HTMLElement) {
                 <td class="text-sm font-medium text-gray-700">${esc(item.thirdPartyName)}</td>
                 <td class="text-sm text-right font-semibold text-gray-900">${formatCurrency(item.total)}</td>
                 <td class="font-mono text-xs max-w-xs truncate" title="${esc(item.cufe)}">${esc(truncatedCufe)}</td>
-                <td><span class="badge ${info.cls}"><i class="fas ${info.icon} mr-1"></i>${info.label}</span></td>
+                <td>
+                  <span class="badge ${info.cls}"><i class="fas ${info.icon} mr-1"></i>${info.label}</span>
+                  ${item.status === 'aceptada' && item.emailStatus === 'failed' ? `<span class="badge badge-red ml-1 text-[10px]" title="${esc(item.emailLastError || 'Error al enviar correo al cliente')}"><i class="fas fa-envelope-circle-check mr-1"></i>Correo fallido</span>` : ''}
+                  ${item.status === 'aceptada' && item.emailStatus === 'sent' ? `<span class="badge badge-green ml-1 text-[10px]" title="Correo enviado al cliente"><i class="fas fa-envelope mr-1"></i>Correo ✓</span>` : ''}
+                </td>
                 <td class="text-sm max-w-xs truncate text-gray-500" title="${esc(item.dianResponse)}">${esc(item.dianResponse || '—')}</td>
                 <td>
                   <div class="flex items-center justify-center gap-1">
@@ -317,7 +329,7 @@ async function renderFacturacionDIAN(c: HTMLElement) {
                     
                     ${canDownload ? `<button class="btn btn-outline btn-sm p-1.5 border-emerald-500 hover:bg-emerald-50" title="Descargar ZIP XML" onclick="window.downloadDianZip('${esc(item.tx.id)}','${esc(item.number)}')"><i class="fas fa-file-zipper text-emerald-600"></i></button>` : ''}
                     
-                    ${canResend ? `<button class="btn btn-outline btn-sm p-1.5 border-sky-500 hover:bg-sky-50" title="Reenviar Correo Cliente" onclick="window.resendDianEmail('${esc(item.tx.id)}','${esc(item.number)}')"><i class="fas fa-envelope text-sky-600"></i></button>` : ''}
+                    ${canResend ? `<button class="btn btn-outline btn-sm p-1.5 ${item.emailStatus === 'failed' ? 'border-amber-500 bg-amber-50 hover:bg-amber-100' : 'border-sky-500 hover:bg-sky-50'}" title="${item.emailStatus === 'failed' ? `Reintentar correo (${esc(item.emailLastError || 'falló al firmar')})` : 'Reenviar Correo Cliente'}" onclick="window.resendDianEmail('${esc(item.tx.id)}','${esc(item.number)}')"><i class="fas fa-envelope ${item.emailStatus === 'failed' ? 'text-amber-600' : 'text-sky-600'}"></i></button>` : ''}
                     
                     ${canCreditNote ? `<button class="btn btn-outline btn-sm p-1.5 border-purple-500 hover:bg-purple-50" title="Crear Nota de Ajuste / Devolución" onclick="window.openSalesNotePreModal('${esc(mappedInvId)}','${esc(item.number)}')"><i class="fas fa-rotate-left text-purple-600"></i></button>` : ''}
                   </div>
@@ -417,11 +429,16 @@ async function viewDianDetail(txId: string) {
   }
 }
 
+const inFlightDianRequests = new Set<string>();
+
 window.checkFtechStatus = async function(id: string, txId: string, docNumber?: string) {
   if (!txId && !id && !docNumber) {
     showToast('No hay una transacción vinculada a este documento.', 'warning');
     return;
   }
+  const reqKey = `status:${txId || id || docNumber}`;
+  if (inFlightDianRequests.has(reqKey)) return;
+  inFlightDianRequests.add(reqKey);
   try {
     showToast('Consultando estado en la DIAN...', 'info');
     const res = await pb.send('/api/dian/check-status', {
@@ -470,6 +487,8 @@ window.checkFtechStatus = async function(id: string, txId: string, docNumber?: s
         renderFacturacionDIAN(container);
       }
     }
+  } finally {
+    inFlightDianRequests.delete(reqKey);
   }
 };
 
@@ -478,7 +497,11 @@ window.emitDianDocFromList = async function(id: string, txId: string, docNumber:
     showToast('No hay una transacción vinculada a este documento.', 'warning');
     return;
   }
+  const emitKey = `emit:${txId}`;
+  if (inFlightDianRequests.has(emitKey)) return;
   confirmDialog('Emitir Documento a DIAN', `¿Confirmas el firmado digital y envío del documento <strong>${esc(docNumber)}</strong> ante la DIAN?`, async () => {
+    if (inFlightDianRequests.has(emitKey)) return;
+    inFlightDianRequests.add(emitKey);
     try {
       showToast('Transmitiendo a la DIAN...', 'info');
       const res = await pb.send('/api/dian/emit', {
@@ -503,6 +526,8 @@ window.emitDianDocFromList = async function(id: string, txId: string, docNumber:
       showToast(`DIAN: ${errMsg}`, 'error', 9500);
       const container = $('#page-content');
       if (container) renderFacturacionDIAN(container);
+    } finally {
+      inFlightDianRequests.delete(emitKey);
     }
   });
 };
@@ -1067,8 +1092,8 @@ function openDianForm(transactions: any[], row: any = null) {
         </select>
       </div>
       <div class="form-group"><label class="form-label font-bold text-gray-500">Estado</label>
-        <select id="df-status" class="form-input w-full" ${row?.status === 'aceptada' || row?.status === 'rechazada' ? 'disabled' : ''}>
-          ${['pendiente','enviada','aceptada','rechazada'].map(s => `<option value="${s}" ${(row?.status || 'pendiente') === s ? 'selected' : ''}>${s.charAt(0).toUpperCase()+s.slice(1)}</option>`).join('')}
+        <select id="df-status" class="form-input w-full" ${!row || row?.status === 'aceptada' || row?.status === 'rechazada' ? 'disabled' : ''}>
+          ${(row ? ['pendiente','enviada','aceptada','rechazada'] : ['pendiente']).map(s => `<option value="${s}" ${(row?.status || 'pendiente') === s ? 'selected' : ''}>${s.charAt(0).toUpperCase()+s.slice(1)}</option>`).join('')}
         </select>
       </div>
       <div class="form-group"><label class="form-label font-bold text-gray-500">Fecha Envío</label><input id="df-sent" type="date" class="form-input w-full" value="${esc((row?.sent_at || '').slice(0, 10))}"></div>
@@ -1095,7 +1120,8 @@ function openDianForm(transactions: any[], row: any = null) {
 
       // Check duplicates
       if (!row?.id) {
-        const existing = await pb.list('einvoice_docs', { filter: `tx_id="${payload.tx_id}"`, perPage: 1 });
+        payload.status = 'pendiente';
+        const existing = await pb.list('einvoice_docs', { filter: `tx_id="${pb.escapeFilterValue(payload.tx_id)}"`, perPage: 1 });
         if (existing.items?.length) {
           return showToast('Esta transacción ya tiene documento DIAN asociado. Usa editar.', 'warning');
         }

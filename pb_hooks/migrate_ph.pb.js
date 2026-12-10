@@ -111,6 +111,14 @@ onBootstrap((e) => {
       phProperties.fields.add(new NumberField({ name: 'admin_fee', required: false, min: 0 }));
       changed = true;
     }
+    if (!existing.has('matricula_inmobiliaria')) {
+      phProperties.fields.add(new TextField({ name: 'matricula_inmobiliaria', required: false }));
+      changed = true;
+    }
+    if (!existing.has('assigned_parking')) {
+      phProperties.fields.add(new TextField({ name: 'assigned_parking', required: false }));
+      changed = true;
+    }
 
     if (changed) {
       $app.save(phProperties);

@@ -603,12 +603,13 @@ async function renderVendedorDashboard(c: HTMLElement): Promise<void> {
                 <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                 <span>Vendedor Comercial Autorizado</span>
               </div>
-              <h1 class="text-2xl sm:text-3xl font-black tracking-tight">
-                ${greeting}, <span class="text-teal-200">${esc(userName)}</span> 👋
+              <h1 class="text-2xl sm:text-3xl font-black tracking-tight flex items-center gap-2">
+                <span>${greeting}, <span class="text-teal-200">${esc(userName)}</span> 👋</span>
+                ${((window as any).gravyInfoTip || (() => ''))({
+                  title: 'Panel Comercial en Ruta',
+                  whatIs: 'Resumen diario de ventas de stock físico, preventas en tránsito, metas y agenda de visitas.',
+                })}
               </h1>
-              <p class="text-xs sm:text-sm text-teal-100/80 mt-1 max-w-xl">
-                Impulsa tus ventas de stock físico y preventas de importación en ruta. Consulta tus metas y agenda del día.
-              </p>
             </div>
 
             <!-- Progreso de Meta del Mes -->

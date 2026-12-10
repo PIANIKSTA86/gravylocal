@@ -457,9 +457,14 @@ async function _loadComprasPage(c: HTMLElement) {
   c.innerHTML = `
     <!-- KPIs -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Compras de Bienes y Servicios</h3>
-        <p class="text-sm" style="color:#6B7280">Gestión de compras a proveedores, facturas de proveedor, kardex e inventarios sin firma electrónica.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Compras a Proveedores',
+          whatIs: 'Registro de facturas de compra, gastos, ingreso a Kardex e inventario sin firma electrónica.',
+          purpose: 'Causar cuentas por pagar, IVA descontable, retenciones y actualizar costo promedio ponderado.',
+          howItWorks: 'Registra la factura del proveedor; si es a un no obligado a facturar, usa el botón de Documento Soporte.',
+        })}
       </div>
       ${(window as any).can('canWrite') ? `
         <div class="flex gap-2">

@@ -7,6 +7,12 @@
  * dentro de una única transacción SQLite para optimizar rendimiento y consistencia.
  */
 
+// Límite ampliado a 512 MB para soportar respaldos JSON grandes (el límite por defecto de PocketBase es 32 MB)
+const RESTORE_MAX_BODY_BYTES = 512 * 1024 * 1024;
+const restoreMiddlewares = (typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function")
+  ? [$apis.bodyLimit(RESTORE_MAX_BODY_BYTES)]
+  : [];
+
 routerAdd("POST", "/api/gravy/restore", (e) => {
   // 1. Verificar autenticación
   const authRecord = e.auth || (typeof $apis !== "undefined" ? $apis.requestInfo(e).authRecord : null);
@@ -164,9 +170,15 @@ routerAdd("POST", "/api/gravy/restore", (e) => {
     $app.runInTransaction((txApp) => {
       
       // FASE 1: Limpieza en orden inverso de dependencias
-      const REVERSE_ORDER = [...ORDER].reverse();
+      // Nota: Se protege 'users' para no destruir contraseñas/tokens ni la sesión activa del usuario que restaura.
+      const PROTECTED_FROM_WIPE = new Set(["users"]);
+      const dynamicCols = Object.keys(collections).filter(c => ORDER.indexOf(c) === -1);
+      const REVERSE_ORDER = [...ORDER, ...dynamicCols].reverse();
       for (let cIdx = 0; cIdx < REVERSE_ORDER.length; cIdx++) {
         const colName = REVERSE_ORDER[cIdx];
+        if (PROTECTED_FROM_WIPE.has(colName)) {
+          continue;
+        }
         
         // Solo limpiar si la colección está presente en el backup recibido
         if (!collections[colName] || !Array.isArray(collections[colName])) {
@@ -223,13 +235,27 @@ routerAdd("POST", "/api/gravy/restore", (e) => {
             delete cleanRow.expand;
 
             let r;
+            let isExisting = false;
             try {
-              // Buscar por ID para ver si existe (por si no se eliminó en limpieza)
+              // Buscar por ID para ver si existe (por si no se eliminó en limpieza, ej. 'users')
               r = txApp.findRecordById(colName, row.id);
+              isExisting = true;
             } catch (_) {
               // Si no existe, crear un nuevo Record de la colección e inyectar el ID
               r = new Record(col);
               r.id = row.id;
+            }
+
+            // En colección auth 'users', proteger campos sensibles si ya existe y asignar password temporal si es nuevo
+            if (colName === "users") {
+              delete cleanRow.password;
+              delete cleanRow.passwordConfirm;
+              delete cleanRow.tokenKey;
+              if (!isExisting) {
+                const tempPwd = "GravyTemp#" + String(row.id || Date.now()).slice(0, 8);
+                r.set("password", tempPwd);
+                r.set("passwordConfirm", tempPwd);
+              }
             }
 
             // Mapear campos
@@ -329,6 +355,14 @@ routerAdd("POST", "/api/gravy/restore", (e) => {
               errors.push(colName + "/" + row.id + ": " + rowErr.message);
             }
             console.warn("[Restore Server Row Error] " + colName + "/" + row.id + ": " + rowErr.message);
+            // En colecciones contables críticas, abortar la transacción para evitar descuadres (rollback completo)
+            const CRITICAL_ACCOUNTING_COLS = new Set([
+              "accounts", "transactions", "tx_lines", "invoices", "invoice_lines",
+              "purchase_invoices", "purchase_invoice_lines", "payments", "bank_movements"
+            ]);
+            if (CRITICAL_ACCOUNTING_COLS.has(colName)) {
+              throw new Error("Error crítico restaurando " + colName + " (ID " + row.id + "): " + rowErr.message);
+            }
           }
         }
       }
@@ -419,4 +453,4 @@ routerAdd("POST", "/api/gravy/restore", (e) => {
       message: "Fallo durante la restauración masiva: " + err.message
     });
   }
-});
+}, ...restoreMiddlewares);

@@ -124,6 +124,13 @@ async function _loadLicenciasData(container: HTMLElement): Promise<void> {
       description: 'Gestión inmobiliaria: alquileres, inmuebles, contratos y comisiones.',
       pages:       ['Inmuebles', 'Contratos', 'Liquidación'],
     },
+    construccion: {
+      label:       'Construcción',
+      icon:        'fa-helmet-safety',
+      color:       '#D97706',
+      description: 'Gestión de obras civiles y contratación: presupuesto APU, requisiciones y actas AIU.',
+      pages:       ['Obras', 'Presupuesto APU', 'Requisiciones', 'Actas y AIU'],
+    },
     importaciones: {
       label:       'Importaciones',
       icon:        'fa-ship',
@@ -231,7 +238,7 @@ async function _loadLicenciasData(container: HTMLElement): Promise<void> {
     if (grid)    grid.style.display    = 'grid';
     if (info)    info.style.display    = 'block';
 
-    const ORDER = ['core', 'contabilidad', 'niif', 'activos_fijos', 'comercial', 'crm', 'nomina', 'copropiedades', 'inmobiliarias', 'importaciones', 'logistica', 'inventarios', 'tesoreria', 'tienda-virtual', 'spa', 'spa-belleza', 'conciliacion'];
+    const ORDER = ['core', 'contabilidad', 'niif', 'activos_fijos', 'comercial', 'crm', 'nomina', 'copropiedades', 'inmobiliarias', 'construccion', 'importaciones', 'logistica', 'inventarios', 'tesoreria', 'tienda-virtual', 'spa', 'spa-belleza', 'conciliacion'];
     grid.innerHTML = ORDER.map(key => {
       const meta    = MODULE_META[key];
       if (!meta) return '';

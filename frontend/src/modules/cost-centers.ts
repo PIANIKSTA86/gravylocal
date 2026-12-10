@@ -37,9 +37,13 @@ async function renderCostCenters(c: HTMLElement) {
 
     c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Centros de Costo</h3>
-        <p class="text-sm" style="color:#6B7280">Áreas de actividad, departamentos o proyectos para distribución de ingresos y gastos.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Centros de Costo',
+          whatIs: 'Unidades de negocio, proyectos, obras o departamentos contables.',
+          purpose: 'Analizar ingresos, costos y gastos segmentados por área de actividad.',
+        })}
       </div>
       <div class="flex items-center gap-2">
         ${can('canWrite') ? '<button class="btn btn-primary" id="btn-new-cc"><i class="fas fa-plus mr-1.5"></i>Nuevo Centro de Costo</button>' : ''}

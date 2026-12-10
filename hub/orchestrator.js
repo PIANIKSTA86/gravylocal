@@ -129,6 +129,51 @@ if (!fs.existsSync(EMPRESAS_DIR)) {
 // Store active processes
 const activeProcesses = {};
 
+/**
+ * Resolves the PocketBase binary path for the current OS (Windows vs Linux/macOS).
+ */
+function getPocketBaseExe() {
+  if (process.env.POCKETBASE_BIN) {
+    return path.resolve(process.env.POCKETBASE_BIN);
+  }
+  const binaryName = process.platform === 'win32' ? 'pocketbase.exe' : 'pocketbase';
+  return path.join(BASE_DIR, binaryName);
+}
+
+/**
+ * Stops any process listening on the given port across Windows, Linux, and macOS.
+ */
+async function killProcessOnPort(port) {
+  const procInfo = activeProcesses[port];
+  if (procInfo) {
+    try {
+      if (procInfo.process && typeof procInfo.process.kill === 'function') {
+        procInfo.process.kill('SIGKILL');
+      } else if (procInfo.pid) {
+        process.kill(procInfo.pid, 'SIGKILL');
+      }
+    } catch (_) {}
+    delete activeProcesses[port];
+  }
+
+  await new Promise((resolve) => {
+    let killCmd;
+    if (process.platform === 'win32') {
+      killCmd = `powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; if ($p) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue; write-host 'Proceso detenido.' } else { write-host 'No hay procesos en ese puerto.' }"`;
+    } else if (process.platform === 'darwin') {
+      killCmd = `lsof -ti :${port} | xargs kill -9 2>/dev/null || true`;
+    } else {
+      killCmd = `fuser -k ${port}/tcp 2>/dev/null || lsof -ti :${port} | xargs -r kill -9 2>/dev/null || true`;
+    }
+
+    exec(killCmd, (err, stdout) => {
+      const outMsg = (stdout || '').trim();
+      console.log(`[ORCHESTRATOR] Detener proceso ${port}: ${outMsg || 'Completado'}`);
+      resolve();
+    });
+  });
+}
+
 app.post('/api/orchestrate/create', async (req, res) => {
   try {
     const { name, nit, color, modules, email, password } = req.body;
@@ -365,7 +410,7 @@ onBootstrap((e) => {
     }
 
     // Spawn PocketBase
-    const pbExe = path.join(BASE_DIR, 'pocketbase.exe');
+    const pbExe = getPocketBaseExe();
     console.log(`Starting PocketBase for ${name} on port ${port}...`);
     
     const bindIp = process.env.GRAVY_BIND_IP || '127.0.0.1';
@@ -387,9 +432,9 @@ onBootstrap((e) => {
     // Register active process
     activeProcesses[port] = { port, pid: pbProcess.pid };
     
-    // Add to start.bat if it exists (so it survives reboots in manual dev modes)
+    // Add to start.bat if it exists on Windows (so it survives reboots in manual dev modes)
     const startBatPath = path.join(BASE_DIR, 'start.bat');
-    if (fs.existsSync(startBatPath)) {
+    if (process.platform === 'win32' && fs.existsSync(startBatPath)) {
       try {
         let startBat = fs.readFileSync(startBatPath, 'utf8');
         const startCmd = `echo  Iniciando Empresa: ${name} (localhost:${port})...\r\nstart "Gravy Empresa ${port}" cmd /k "cd /d "%ROOT%" && pocketbase.exe serve --http=127.0.0.1:${port} --dir="%ROOT%empresas\\empresa_${port}\\pb_data" --publicDir="%ROOT%pb_public" --hooksDir="%ROOT%empresas\\empresa_${port}\\pb_hooks" --migrationsDir="%ROOT%pb_migrations""`;
@@ -448,25 +493,8 @@ app.post('/api/orchestrate/delete', async (req, res) => {
 
     console.log(`[ORCHESTRATOR] Solicitando eliminación completa de la empresa en el puerto ${port}...`);
 
-    // 0. Si el proceso está registrado en la memoria de Node, matarlo directamente
-    if (activeProcesses[port]) {
-      try {
-        if (activeProcesses[port].process && typeof activeProcesses[port].process.kill === 'function') {
-          activeProcesses[port].process.kill('SIGKILL');
-        }
-      } catch (_) {}
-      delete activeProcesses[port];
-    }
-
-    // 1. Detener el proceso que escucha en ese puerto en Windows (PowerShell con safe stdout)
-    await new Promise((resolve) => {
-      const killCmd = `powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; if ($p) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue; write-host 'Proceso detenido.' } else { write-host 'No hay procesos en ese puerto.' }"`;
-      exec(killCmd, (err, stdout) => {
-        const outMsg = (stdout || '').trim();
-        console.log(`[ORCHESTRATOR] Detener proceso resultado: ${outMsg || 'Completado'}`);
-        resolve();
-      });
-    });
+    // 0 & 1. Detener el proceso en memoria o escuchando en ese puerto (Windows / Linux / macOS)
+    await killProcessOnPort(port);
 
     // 2. Esperar a que se liberen los archivos de base de datos
     await new Promise(r => setTimeout(r, 2000));
@@ -3473,8 +3501,8 @@ function generateNominaPdf(xmlContent, filename, payrollData) {
             // Compensaciones
             if (Array.isArray(earn.compensations)) {
               earn.compensations.forEach(comp => {
-                const ord = parseFloat(comp.ordinary_compensation || 0);
-                const ext = parseFloat(comp.extraordinary_compensation || 0);
+                const ord = parseFloat(comp.ordinary_compensation || comp.compensationO || 0);
+                const ext = parseFloat(comp.extraordinary_compensation || comp.compensationE || 0);
                 if (ord > 0) devengos.push({ code: '160', name: 'Compensación Ordinaria', qty: '—', value: ord });
                 if (ext > 0) devengos.push({ code: '161', name: 'Compensación Extraordinaria', qty: '—', value: ext });
               });
@@ -3885,10 +3913,6 @@ function generateNominaPdf(xmlContent, filename, payrollData) {
       const centroCostos = pData.costCenter || 'General / Colaboradores';
       const sueldoBase = parseFloat(getAttr(/<Trabajador\s+([^>]+)\/>/i, 'Sueldo') || jsonObj?.employee?.salary || pData.basicSalary || 0);
 
-      const banco = getAttr(/<Pago\s+([^>]+)\/>/i, 'Banco') || jsonObj?.payment?.bank || jsonObj?.payment?.bank_name || pData.bankName || 'Banco';
-      const tipoCta = getAttr(/<Pago\s+([^>]+)\/>/i, 'TipoCuenta') || jsonObj?.payment?.account_type || pData.bankAccountType || 'Ahorros';
-      const numCta = getAttr(/<Pago\s+([^>]+)\/>/i, 'NumeroCuenta') || jsonObj?.payment?.account_number || pData.bankAccount || '';
-      const ctaLabel = numCta ? `${banco} · ${tipoCta}: ${numCta}` : 'Efectivo / Sin cuenta';
       function formatPaymentMethod(m) {
         const str = String(m || '').trim();
         const code = (str.match(/\d+/) || [str])[0];
@@ -3906,7 +3930,16 @@ function generateNominaPdf(xmlContent, filename, payrollData) {
         if (str.length > 3) return str;
         return str ? `${str} - Transferencia Bancaria` : '42 - Consignación Bancaria';
       }
-      const metodoPago = formatPaymentMethod(pData.paymentMethod || getAttr(/<Pago\s+([^>]+)\/>/i, 'Metodo') || jsonObj?.payment?.means_payment_id || '42');
+      const rawPayMethod = pData.paymentMethod || getAttr(/<Pago\s+([^>]+)\/>/i, 'Metodo') || jsonObj?.payment?.means_payment_id || '42';
+      const metodoPago = formatPaymentMethod(rawPayMethod);
+      const payMethodCode = (String(rawPayMethod).match(/\d+/) || [''])[0];
+      const isNonBankPay = payMethodCode === '10' || payMethodCode === '20';
+
+      const banco = getAttr(/<Pago\s+([^>]+)\/>/i, 'Banco') || jsonObj?.payment?.bank || jsonObj?.payment?.bank_name || pData.bankName || 'Banco';
+      const tipoCta = getAttr(/<Pago\s+([^>]+)\/>/i, 'TipoCuenta') || jsonObj?.payment?.account_type || pData.bankAccountType || 'Ahorros';
+      const rawNumCta = String(getAttr(/<Pago\s+([^>]+)\/>/i, 'NumeroCuenta') || jsonObj?.payment?.account_number || pData.bankAccount || '').trim();
+      const numCta = (isNonBankPay || rawNumCta === '0000000000') ? '' : rawNumCta;
+      const ctaLabel = numCta ? `${banco} · ${tipoCta}: ${numCta}` : (payMethodCode === '10' ? 'Efectivo / Sin cuenta' : 'Sin cuenta bancaria');
 
       const epsLabel = pData.healthEntity || 'No asignada';
       const afpLabel = pData.pensionEntity || 'No asignada';
@@ -3915,7 +3948,37 @@ function generateNominaPdf(xmlContent, filename, payrollData) {
       const fechasPago = (xml.match(/<FechaPago>([^<]+)<\/FechaPago>/i) || [])[1] || (jsonObj?.payment_dates && jsonObj.payment_dates[0]) || fLiqFin;
 
       const cune = getAttr(/<InformacionGeneral\s+([^>]+)\/>/i, 'CUNE') || jsonObj?.cune || (xml.match(/documentkey=([a-f0-9]{64,})/i) || [])[1] || pData.cune || '—';
-      const firmaDigital = pData.digitalSignature || (cune && cune.length > 32 ? `${cune.slice(0, 32)}...` : 'SMbWtszsoY4c35SftX23XLEjWd0w9oDxB/jkn9H3H0eb4kz3kccNtRuWUqia4Ygm...');
+
+      const xmlSigningTime = (xml.match(/<(?:xades:)?SigningTime>([^<]+)<\/(?:xades:)?SigningTime>/i) || [])[1] || '';
+      const formatColTimestamp = (rawTs) => {
+        if (!rawTs) return '';
+        const s = String(rawTs).trim();
+        // Si ya viene con offset -05:00, extraer YYYY-MM-DD HH:mm:ss directo
+        const mOffset = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:-05:00)?$/);
+        if (mOffset && (s.includes('-05:00') || (!s.endsWith('Z') && !s.includes('+')))) {
+          return `${mOffset[1]} ${mOffset[2]}`;
+        }
+        const parsedDate = new Date(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
+        if (!isNaN(parsedDate.getTime())) {
+          const col = new Date(parsedDate.getTime() - 5 * 3600 * 1000);
+          return `${col.toISOString().slice(0, 10)} ${col.toISOString().slice(11, 19)}`;
+        }
+        return s;
+      };
+      const fFirmado = formatColTimestamp(xmlSigningTime) || formatColTimestamp(pData.issueDate) || fEmision;
+
+      const xmlSigVal = ((xml.match(/<(?:ds:)?SignatureValue[^>]*>([^<]+)<\/(?:ds:)?SignatureValue>/i) || [])[1] || '').replace(/\s+/g, '');
+      const firmaDigital = pData.digitalSignature || (xmlSigVal ? `${xmlSigVal.slice(0, 48)}...` : (cune && cune.length > 32 ? `${cune.slice(0, 32)}...` : 'SMbWtszsoY4c35SftX23XLEjWd0w9oDxB/jkn9H3H0eb4kz3kccNtRuWUqia4Ygm...'));
+
+      const isWorkerPensioner = Boolean(
+        getAttr(/<Trabajador\s+([^>]+)\/>/i, 'SubTipoTrabajador') === '01' ||
+        jsonObj?.employee?.worker_subtype_id === 2 ||
+        String(jsonObj?.employee?.worker_subtype_id || '') === '01' ||
+        jsonObj?.employee?.worker_subtype?.code === '01' ||
+        jsonObj?.employee?.is_pensioner ||
+        pData.isPensioner ||
+        pData.is_pensioner
+      );
 
       // Totales oficiales
       let devTotal = 0;
@@ -3928,11 +3991,24 @@ function generateNominaPdf(xmlContent, filename, payrollData) {
       }
       const valorEnLetras = isDelete
         ? 'CERO PESOS M/CTE (DOCUMENTO DE ANULACIÓN TRIBUTARIA DIAN TIPO 2)'
-        : (pData.valorEnLetras || formatNumeroALetras(netoTotal));
+        : (pData.valorEnLetras || formatNumeroALetras(Math.round(netoTotal)));
 
       const parsed = parseNominaXmlConcepts(xml);
+      let isPensionerExento = false;
 
       if (!isDelete) {
+        // Filtrar deducción de pensión ficticia (workaround Matías API) para pensionados Subtipo 01
+        const sumDedBeforeFilter = parsed.deducciones.reduce((acc, x) => acc + x.value, 0);
+        const pensionIdx = parsed.deducciones.findIndex(x => x.code === '202');
+        if (pensionIdx !== -1) {
+          const pensionVal = parsed.deducciones[pensionIdx].value;
+          const matchesWithoutPension = Math.abs((sumDedBeforeFilter - pensionVal) - dedTotal) < 0.5 && Math.abs(sumDedBeforeFilter - dedTotal) >= 0.5;
+          if (isWorkerPensioner || matchesWithoutPension) {
+            parsed.deducciones.splice(pensionIdx, 1);
+            isPensionerExento = true;
+          }
+        }
+
         // Verificación y balance de consistencia
         const sumDev = parsed.devengos.reduce((acc, x) => acc + x.value, 0);
         const diffDev = Math.round((devTotal - sumDev) * 100) / 100;
@@ -4163,9 +4239,12 @@ function generateNominaPdf(xmlContent, filename, payrollData) {
       y += 20;
 
       // ── 5. NOTAS ──
+      const notaTexto = isPensionerExento
+        ? 'Comprobante de nómina procesado electrónicamente. Trabajador pensionado (Subtipo 01): exento de aporte a pensión (Art. 4 Ley 797 de 2003).'
+        : 'Comprobante de nómina procesado electrónicamente. Documento válido ante las autoridades tributarias y laborales.';
       doc.rect(margin, y, W, 14).fillAndStroke('#FFFFFF', '#E5E7EB');
       doc.fillColor('#000000').font('Helvetica-Bold').fontSize(6.5).text('Notas: ', margin + 6, y + 3.5, { continued: true });
-      doc.font('Helvetica').text('Comprobante de nómina procesado electrónicamente. Documento válido ante las autoridades tributarias y laborales.');
+      doc.font('Helvetica').text(notaTexto);
       y += 19;
 
       // ── 6. BLOQUE DIAN LEGAL ──
@@ -4174,7 +4253,7 @@ function generateNominaPdf(xmlContent, filename, payrollData) {
       doc.font('Courier').fontSize(6.5).text(` ${cune || '—'}`);
 
       doc.fillColor('#000000').font('Helvetica-Bold').fontSize(6.5).text('Fecha Firmado:', margin + 6, y + 16, { continued: true });
-      doc.font('Helvetica').fontSize(6.5).text(` ${fEmision}`);
+      doc.font('Helvetica').fontSize(6.5).text(` ${fFirmado}`);
 
       doc.fillColor('#000000').font('Helvetica-Bold').fontSize(6.5).text('Firma Digital:', margin + 6, y + 27, { continued: true });
       doc.font('Courier').fontSize(5.5).text(` ${firmaDigital}`);
@@ -4997,7 +5076,7 @@ app.post('/api/ph/generate-bulk-pdf', async (req, res) => {
 
 
 
-const ORCHESTRATOR_PORT = 8088;
+const ORCHESTRATOR_PORT = Number(process.env.GRAVY_ORCHESTRATOR_PORT) || 8088;
 
 function startExistingCompanies() {
   try {
@@ -5008,10 +5087,10 @@ function startExistingCompanies() {
     
     const bindIp = process.env.GRAVY_BIND_IP || '127.0.0.1';
     const files = fs.readdirSync(EMPRESAS_DIR);
-    const pbExe = path.join(BASE_DIR, 'pocketbase.exe');
+    const pbExe = getPocketBaseExe();
     
     if (!fs.existsSync(pbExe)) {
-      console.error(`[GRAVY ORCHESTRATOR] pocketbase.exe no encontrado en ${pbExe}`);
+      console.error(`[GRAVY ORCHESTRATOR] Binario de PocketBase no encontrado en ${pbExe}`);
       return;
     }
     
@@ -5056,7 +5135,7 @@ function startCompanyProcess(port) {
   if (!fs.existsSync(dirPath)) return;
   const companyPbData = path.join(dirPath, 'pb_data');
   const companyPbHooks = path.join(dirPath, 'pb_hooks');
-  const pbExe = path.join(BASE_DIR, 'pocketbase.exe');
+  const pbExe = getPocketBaseExe();
   const bindIp = process.env.GRAVY_BIND_IP || '0.0.0.0';
 
   console.log(`[GRAVY ORCHESTRATOR] Auto-arrancando empresa en puerto ${port} (bind: ${bindIp})...`);
@@ -5132,18 +5211,8 @@ app.all('/api/orchestrate/restart/:port', async (req, res) => {
 
   console.log(`[ORCHESTRATOR] Solicitando reinicio forzado de la empresa en el puerto ${port}...`);
 
-  // 1. Detener el proceso que escucha en ese puerto
-  await new Promise((resolve) => {
-    const killCmd = `powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; if ($p) { Stop-Process -Id $p -Force; write-host 'Proceso detenido.' } else { write-host 'No hay procesos en ese puerto.' }"`;
-    exec(killCmd, (err, stdout) => {
-      console.log(`[ORCHESTRATOR] Detener proceso ${port}: ${stdout ? stdout.trim() : ''}`);
-      resolve();
-    });
-  });
-
-  if (activeProcesses[port]) {
-    delete activeProcesses[port];
-  }
+  // 1. Detener el proceso que escucha en ese puerto (Windows / Linux / macOS)
+  await killProcessOnPort(port);
 
   // 2. Sincronizar hooks desde pb_hooks a la empresa
   const dirPath = path.join(EMPRESAS_DIR, `empresa_${port}`);
@@ -5411,6 +5480,188 @@ backupService.setupScheduler(2); // Ejecutar respaldo automático diario a las 2
 
 // Registrar rutas de sincronización e ingesta IMAP (RADIAN)
 imapService.registerRoutes(app);
+
+// --- GESTIÓN DE MODO SERVIDOR WINDOWS Y CLOUDFLARE TUNNEL ---
+const net = require('net');
+const CONFIG_DIR = path.join(BASE_DIR, 'config');
+const CF_ENV_FILE = path.join(CONFIG_DIR, 'cloudflare.env');
+const SERVER_CFG_FILE = path.join(CONFIG_DIR, 'server.json');
+const PORTS_ENV_FILE = path.join(CONFIG_DIR, 'ports.env');
+
+function readServerConfigState() {
+  const ports = { main: 8090, hub: 8089, orchestrator: ORCHESTRATOR_PORT };
+  if (fs.existsSync(PORTS_ENV_FILE)) {
+    const lines = fs.readFileSync(PORTS_ENV_FILE, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const m = line.match(/^\s*(GRAVY_MAIN_PORT|GRAVY_HUB_PORT|GRAVY_ORCHESTRATOR_PORT)\s*=\s*(\d+)/i);
+      if (m) {
+        if (m[1].toUpperCase() === 'GRAVY_MAIN_PORT') ports.main = Number(m[2]);
+        if (m[1].toUpperCase() === 'GRAVY_HUB_PORT') ports.hub = Number(m[2]);
+        if (m[1].toUpperCase() === 'GRAVY_ORCHESTRATOR_PORT') ports.orchestrator = Number(m[2]);
+      }
+    }
+  }
+
+  let serverJson = { mode: process.env.GRAVY_SERVER_MODE || 'desktop', autostart: false, updatedAt: null };
+  if (fs.existsSync(SERVER_CFG_FILE)) {
+    try {
+      serverJson = Object.assign(serverJson, JSON.parse(fs.readFileSync(SERVER_CFG_FILE, 'utf8')));
+    } catch (_) {}
+  }
+
+  let hasToken = false;
+  let tokenPreview = '';
+  if (fs.existsSync(CF_ENV_FILE)) {
+    const raw = fs.readFileSync(CF_ENV_FILE, 'utf8');
+    const m = raw.match(/^CLOUDFLARE_TUNNEL_TOKEN=(.+)$/m);
+    if (m && m[1] && m[1].trim()) {
+      const t = m[1].trim();
+      hasToken = true;
+      tokenPreview = t.length > 14 ? `${t.slice(0, 8)}...${t.slice(-6)}` : '********';
+    }
+  }
+
+  return { ports, serverJson, hasToken, tokenPreview };
+}
+
+function checkTcpPort(port) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(600);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+    socket.connect(port, '127.0.0.1');
+  });
+}
+
+function getWindowsServicesStatus() {
+  if (process.platform !== 'win32') {
+    return Promise.resolve({ supported: false, pm2: null, cloudflared: null });
+  }
+  return new Promise((resolve) => {
+    const psCmd = 'Get-Service -Name PM2,cloudflared -ErrorAction SilentlyContinue | Select-Object Name,@{N="Status";E={$_.Status.ToString()}},@{N="StartType";E={$_.StartType.ToString()}} | ConvertTo-Json -Compress';
+    exec(`powershell -NoProfile -Command "${psCmd.replace(/"/g, '\\"')}"`, { timeout: 5000 }, (err, stdout) => {
+      const result = { supported: true, pm2: { status: 'NotInstalled', startType: 'None' }, cloudflared: { status: 'NotInstalled', startType: 'None' } };
+      if (!err && stdout && stdout.trim()) {
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          const list = Array.isArray(parsed) ? parsed : [parsed];
+          for (const svc of list) {
+            if (!svc || !svc.Name) continue;
+            const key = svc.Name.toLowerCase();
+            if (key === 'pm2') result.pm2 = { status: svc.Status, startType: svc.StartType };
+            if (key === 'cloudflared') result.cloudflared = { status: svc.Status, startType: svc.StartType };
+          }
+        } catch (_) {}
+      }
+      resolve(result);
+    });
+  });
+}
+
+app.get('/api/system/server-status', async (req, res) => {
+  try {
+    const state = readServerConfigState();
+    const [mainOk, hubOk, orchOk, services] = await Promise.all([
+      checkTcpPort(state.ports.main),
+      checkTcpPort(state.ports.hub),
+      checkTcpPort(state.ports.orchestrator),
+      getWindowsServicesStatus()
+    ]);
+
+    const cfBinExists = fs.existsSync(path.join(BASE_DIR, 'bin', 'cloudflared.exe'));
+    const subCompaniesCount = Object.keys(activeProcesses).length;
+
+    res.json({
+      success: true,
+      platform: process.platform,
+      serverMode: state.serverJson.mode,
+      autostart: Boolean(state.serverJson.autostart) || (services.pm2?.status === 'Running' && services.cloudflared?.status === 'Running'),
+      updatedAt: state.serverJson.updatedAt,
+      cloudflare: {
+        binaryPresent: cfBinExists,
+        hasToken: state.hasToken,
+        tokenPreview: state.tokenPreview
+      },
+      ports: {
+        main: { port: state.ports.main, listening: mainOk },
+        hub: { port: state.ports.hub, listening: hubOk },
+        orchestrator: { port: state.ports.orchestrator, listening: orchOk }
+      },
+      services,
+      subCompaniesCount,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/system/server-config', async (req, res) => {
+  try {
+    const { cloudflareToken, action } = req.body || {};
+    if (!fs.existsSync(CONFIG_DIR)) {
+      fs.mkdirSync(CONFIG_DIR, { recursive: true });
+    }
+
+    if (typeof cloudflareToken === 'string' && cloudflareToken.trim()) {
+      const cleanToken = cloudflareToken.trim();
+      fs.writeFileSync(CF_ENV_FILE, `# GRAVY Cloudflare Tunnel Configuration\nCLOUDFLARE_TUNNEL_TOKEN=${cleanToken}\n`, 'utf8');
+    }
+
+    if (action === 'save-token') {
+      return res.json({
+        success: true,
+        message: 'Tunnel Token guardado en config/cloudflare.env.'
+      });
+    }
+
+    if (action === 'activate-server-mode' || action === 'deactivate-server-mode') {
+      if (process.platform !== 'win32') {
+        return res.status(400).json({ success: false, error: 'El registro de servicios nativos solo aplica en Windows Server.' });
+      }
+      const scriptPath = path.join(BASE_DIR, 'scripts', 'install-server-service.ps1');
+      if (!fs.existsSync(scriptPath)) {
+        return res.status(404).json({ success: false, error: 'No se encontró scripts/install-server-service.ps1' });
+      }
+      const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${scriptPath}"`, '-Silent'];
+      if (action === 'deactivate-server-mode') args.push('-Uninstall');
+
+      exec(`powershell ${args.join(' ')}`, { cwd: BASE_DIR, timeout: 60000 }, (err, stdout, stderr) => {
+        if (err) {
+          const detail = (stderr || stdout || err.message || '').trim();
+          const needsAdmin = /Administrador|Administrator|Access is denied|Acceso denegado/i.test(detail);
+          return res.status(needsAdmin ? 403 : 500).json({
+            success: false,
+            requiresAdmin: needsAdmin,
+            error: needsAdmin
+              ? 'El servicio actual no tiene privilegios de Administrador para registrar servicios de Windows. Ejecuta "activar-modo-servidor.bat" como Administrador en el Windows Server.'
+              : `Error configurando servicios: ${detail}`
+          });
+        }
+        return res.json({
+          success: true,
+          message: action === 'activate-server-mode'
+            ? 'Modo Servidor Desatendido activado correctamente (PM2 + Cloudflare Tunnel).'
+            : 'Modo Servidor Desatendido desactivado.'
+        });
+      });
+      return;
+    }
+
+    return res.json({ success: true, message: 'Configuración procesada.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 // Iniciar inquilinos registrados antes de escuchar
 startExistingCompanies();

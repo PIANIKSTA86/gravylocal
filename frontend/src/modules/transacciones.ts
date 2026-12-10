@@ -170,8 +170,8 @@ function buildImportHeaderHtml(activeImports: any[] = [], currentData: any = {},
           <input id="${prefix}-import-invoice-ref" class="form-input text-xs py-1.5 font-mono w-full" placeholder="Ej: INV-98765 / BL / Factura Soporte" value="${esc(invRef)}" oninput="window.onTxImportRefChanged(this.value, '${prefix}')">
         </div>
         <div>
-          <label class="block font-semibold text-xs text-slate-700 mb-1">TRM de la Transacción (COP)</label>
-          <input id="${prefix}-import-trm" type="number" step="0.01" class="form-input text-xs py-1.5 text-right font-mono w-full" placeholder="Ej: 4250.00" value="${trmVal || ''}" oninput="window.onTxImportTrmChanged(this.value, '${prefix}')">
+          <label class="block font-semibold text-xs text-slate-700 mb-1">TRM de la Transacción (COP) <span class="text-[10px] font-normal text-slate-400">(Opcional)</span></label>
+          <input id="${prefix}-import-trm" type="number" step="0.01" class="form-input text-xs py-1.5 text-right font-mono w-full" placeholder="Opcional (Ej: 4250.00)" value="${trmVal || ''}" oninput="window.onTxImportTrmChanged(this.value, '${prefix}')">
         </div>
       </div>
     </div>
@@ -1036,9 +1036,16 @@ async function renderNuevaTx(c) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Nueva Transacción</h3>
-          <p class="text-sm" style="color:#6B7280">Registro contable por partida doble.</p>
+          <span class="badge badge-blue text-[11px] font-semibold">Partida Doble</span>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Registro Contable por Partida Doble',
+            normative: 'Decreto 2649/93 · NIIF',
+            whatIs: 'Comprobante manual o asistido con líneas débito y crédito balanceadas.',
+            purpose: 'Registrar asientos contables, ajustes, causaciones o cruces de cartera con trazabilidad por tercero y centro de costo.',
+            howItWorks: 'Selecciona tipo/serie, tercero y agrega líneas PUC hasta que la diferencia (Débito - Crédito) sea cero.',
+          })}
         </div>
       </div>
 
@@ -2370,7 +2377,8 @@ async function saveTransaction(approve = false) {
       return showToast(`La transacción no está cuadrada. Diferencia: ${fmt(diff)}`, 'error');
     }
 
-    const isImportMode = !!(TX_STATE.isImport || ($('#tx-is-import') as HTMLInputElement)?.checked);
+    const importCheckEl = $('#tx-is-import') as HTMLInputElement | null;
+    const isImportMode = importCheckEl ? !!importCheckEl.checked : !!TX_STATE.isImport;
     const impId = isImportMode ? (($('#tx-import-id') as HTMLSelectElement)?.value || '') : '';
     const invRef = isImportMode ? (($('#tx-import-invoice-ref') as HTMLInputElement)?.value.trim() || '') : '';
     const trmVal = isImportMode ? (parseFloat(($('#tx-import-trm') as HTMLInputElement)?.value || '0') || 0) : 0;
@@ -2556,9 +2564,14 @@ async function renderConsultaTx(c) {
     CTXQ_STATE = { page: 1, perPage: 50, total: 0, txTypes, periods, typeIdsByPeriod: {} };
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Consulta de Transacciones</h3>
-          <p class="text-sm" style="color:#6B7280">Consulta por período y tipo para mantener rendimiento con alto volumen.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Consulta de Comprobantes',
+            whatIs: 'Buscador histórico de comprobantes contables y documentos.',
+            purpose: 'Inspeccionar, imprimir, clonar, anular o revertir movimientos contables.',
+            howItWorks: 'Filtra por período y tipo de comprobante para mantener alto rendimiento con grandes volúmenes.',
+          })}
         </div>
         <div class="flex gap-2">
           ${can('canWrite') ? '<button class="btn btn-primary" id="btn-nueva-tx" onclick="openNuevaTxModal()"><i class="fas fa-file-circle-plus"></i> Nueva Transacci\u00f3n</button>' : ''}
@@ -3590,8 +3603,17 @@ function approveTx(id, number) {
   );
 }
 
-function revertTxToDraft(id, number) {
+async function revertTxToDraft(id, number) {
   if (!requireRole('superadmin', 'administrador', 'admin', 'contador')) return showToast('Solo un usuario Contador, Administrador o Superadministrador puede revertir transacciones a Borrador', 'error');
+  try {
+    const tx = await pb.get('transactions', id);
+    if (tx?.date && typeof isPeriodClosed === 'function') {
+      const closed = await isPeriodClosed(tx.date);
+      if (closed) {
+        return showToast(`El período ${String(tx.date).slice(0, 7)} está cerrado. No se puede revertir a Borrador.`, 'error');
+      }
+    }
+  } catch (_) {}
   confirmDialog(
     'Revertir a Borrador',
     `¿Confirmas revertir la transacción <strong>${esc(number)}</strong> a estado <strong>Borrador</strong>? Dejará de reflejarse en los reportes hasta ser aprobada nuevamente.`,
@@ -3771,7 +3793,7 @@ async function editTx(id) {
     if (tx.status !== 'draft') {
       (window as any).__txModalOpen = false;
       return openModal('No permitido',
-        `<p class="text-sm mb-2" style="color:#374151">No se puede modificar directamente una transacción en estado <strong>${esc(tx.status)}</strong>.</p>
+        `<p class="text-sm mb-2" style="color:#374151">No se puede modificar directamente una transacción en estado <strong>${esc((window as any).translateStatus ? (window as any).translateStatus(tx.status) : tx.status)}</strong>.</p>
          <p class="text-sm" style="color:#6B7280">Para modificarla, primero un usuario <strong>Contador, Administrador o Superadministrador</strong> debe revertirla a <strong>Borrador</strong>.</p>`,
         '<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>', true, tabKey);
     }
@@ -4300,7 +4322,8 @@ async function saveEditTx(txId) {
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
 
   try {
-    const isImportMode = !!(TX_EDIT_STATE.isImport || ($('#edit-tx-is-import') as HTMLInputElement)?.checked);
+    const editImportCheckEl = $('#edit-tx-is-import') as HTMLInputElement | null;
+    const isImportMode = editImportCheckEl ? !!editImportCheckEl.checked : !!TX_EDIT_STATE.isImport;
     const impId = isImportMode ? (($('#edit-tx-import-id') as HTMLSelectElement)?.value || '') : '';
     const invRef = isImportMode ? (($('#edit-tx-import-invoice-ref') as HTMLInputElement)?.value.trim() || '') : '';
     const trmVal = isImportMode ? (parseFloat(($('#edit-tx-import-trm') as HTMLInputElement)?.value || '0') || 0) : 0;
@@ -4944,7 +4967,7 @@ async function printTxNotaContable(id) {
     </div>
     <div class="meta-item">
       <span class="meta-label">Estado:</span>
-      <span class="meta-value" style="text-transform:capitalize">${esc(tx.status || 'Activa')}</span>
+      <span class="meta-value" style="text-transform:capitalize">${esc((window as any).translateStatus ? (window as any).translateStatus(tx.status, 'Activa') : (tx.status || 'Activa'))}</span>
     </div>
 
     <div class="meta-item span-4">

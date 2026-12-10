@@ -6,7 +6,7 @@ onBootstrap((e) => {
     if (modField) {
       const allNeeded = [
         "core", "contabilidad", "comercial", "crm", "nomina",
-        "copropiedades", "inmobiliarias", "importaciones", "logistica", "inventarios",
+        "copropiedades", "inmobiliarias", "construccion", "importaciones", "logistica", "inventarios",
         "tesoreria", "tienda-virtual", "spa", "spa-belleza",
         "conciliacion", "niif", "activos_fijos", "full"
       ];

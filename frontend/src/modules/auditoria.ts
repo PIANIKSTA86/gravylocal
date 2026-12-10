@@ -149,9 +149,15 @@ async function renderAuditoria(c) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Auditoría del Sistema</h3>
-          <p class="text-sm" style="color:#6B7280">Trazabilidad completa de acciones, inicios de sesión y movimientos contables.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Bitácora de Auditoría',
+            normative: 'Art. 774 ET · Trazabilidad Contable',
+            whatIs: 'Registro inmutable de acciones de usuarios, sesiones y cambios contables.',
+            purpose: 'Garantizar control interno, detectar anulaciones o ediciones y respaldar revisiones fiscales.',
+            howItWorks: 'Filtra por usuario, acción o entidad y haz clic en cualquier fila para inspeccionar el detalle antes/después.',
+          })}
         </div>
         ${can('canExport') ? '<button class="btn btn-outline" id="btn-export-audit"><i class="fas fa-file-excel"></i> Exportar</button>' : ''}
       </div>
@@ -197,8 +203,8 @@ async function renderAuditoria(c) {
     $('#btn-audit-search')?.addEventListener('click', doSearch);
     $('#audit-q')?.addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
     $('#btn-audit-clear')?.addEventListener('click', () => {
-      ['audit-q','audit-from','audit-to'].forEach(id => setInputVal(id, ''));
-      ['audit-action','audit-entity','audit-user-filter'].forEach(id => { const el = $(`#${id}`); if (el) el.value = ''; });
+      ['audit-q', 'audit-from', 'audit-to'].forEach(id => setInputVal(id, ''));
+      ['audit-action', 'audit-entity', 'audit-user-filter'].forEach(id => { const el = $(`#${id}`); if (el) el.value = ''; });
       $('#audit-results').innerHTML = '<div class="p-8 text-center" style="color:#9CA3AF"><i class="fas fa-search mr-2"></i>Aplica filtros y pulsa Buscar</div>';
       $('#audit-pagination').style.display = 'none';
     });
@@ -301,10 +307,10 @@ async function loadAuditPage() {
                 <td><span class="badge ${actionBadgeColor(l.action)}">${esc(translateAuditAction(l.action))}</span></td>
                 <td class="text-sm">${esc(translateAuditEntity(l.entity))}</td>
                 <td>
-                  ${l.doc_number 
-                    ? `<span class="inline-flex items-center font-mono text-xs font-semibold text-blue-900 bg-blue-50 px-2 py-0.5 rounded border border-blue-200" title="ID: ${esc(l.entity_id || '')}"><i class="fas fa-file-lines mr-1 text-blue-500 text-[10px]"></i>${esc(l.doc_number)}</span>`
-                    : `<span class="font-mono text-xs text-slate-500 max-w-xs truncate block" title="${esc(l.entity_id || '')}">${esc((l.entity_id || '—').slice(0,12))}${l.entity_id?.length > 12 ? '…' : ''}</span>`
-                  }
+                  ${l.doc_number
+        ? `<span class="inline-flex items-center font-mono text-xs font-semibold text-blue-900 bg-blue-50 px-2 py-0.5 rounded border border-blue-200" title="ID: ${esc(l.entity_id || '')}"><i class="fas fa-file-lines mr-1 text-blue-500 text-[10px]"></i>${esc(l.doc_number)}</span>`
+        : `<span class="font-mono text-xs text-slate-500 max-w-xs truncate block" title="${esc(l.entity_id || '')}">${esc((l.entity_id || '—').slice(0, 12))}${l.entity_id?.length > 12 ? '…' : ''}</span>`
+      }
                 </td>
                 <td class="text-sm max-w-xs truncate" title="${esc(translateAuditDetails(l.details))}">${esc(translateAuditDetails(l.details))}</td>
                 <td><button class="btn btn-outline btn-sm" title="Ver detalle" onclick="viewAuditDetail(${idx})"><i class="fas fa-eye"></i></button></td>
@@ -414,16 +420,16 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
               </thead>
               <tbody class="divide-y divide-slate-100 font-mono">
                 ${keys.map(k => {
-                  const item = l.diff[k];
-                  const oldVal = item && typeof item === 'object' && 'old' in item ? item.old : '—';
-                  const newVal = item && typeof item === 'object' && 'new' in item ? item.new : '—';
-                  return `
+        const item = l.diff[k];
+        const oldVal = item && typeof item === 'object' && 'old' in item ? item.old : '—';
+        const newVal = item && typeof item === 'object' && 'new' in item ? item.new : '—';
+        return `
                     <tr>
                       <td class="p-2.5 font-sans font-medium text-slate-700">${esc(k)}</td>
                       <td class="p-2.5 text-rose-700 bg-rose-50/50 line-through">${esc(String(oldVal))}</td>
                       <td class="p-2.5 text-emerald-800 bg-emerald-50/50 font-bold">${esc(String(newVal))}</td>
                     </tr>`;
-                }).join('')}
+      }).join('')}
               </tbody>
             </table>
           </div>
@@ -454,7 +460,7 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
         try {
           const lineRec = await pb.getOne('tx_lines', entityId);
           if (lineRec?.tx_id) targetTxId = lineRec.tx_id;
-        } catch (_) {}
+        } catch (_) { }
       }
 
       const [tx, lines] = await Promise.all([
@@ -529,12 +535,12 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                   ${lines.map((ln: any, idx: number) => {
-                    const accCode = ln.expand?.account_id?.code || ln.account_code || '—';
-                    const accName = ln.expand?.account_id?.name || ln.account_name || '—';
-                    const lnThird = ln.expand?.third_party_id ? (ln.expand.third_party_id.legal_name || ln.expand.third_party_id.name || ln.expand.third_party_id.nit) : '—';
-                    const deb = Number(ln.debit || 0);
-                    const cred = Number(ln.credit || 0);
-                    return `
+        const accCode = ln.expand?.account_id?.code || ln.account_code || '—';
+        const accName = ln.expand?.account_id?.name || ln.account_name || '—';
+        const lnThird = ln.expand?.third_party_id ? (ln.expand.third_party_id.legal_name || ln.expand.third_party_id.name || ln.expand.third_party_id.nit) : '—';
+        const deb = Number(ln.debit || 0);
+        const cred = Number(ln.credit || 0);
+        return `
                       <tr class="hover:bg-slate-50/70 transition-colors">
                         <td class="p-2.5 text-center text-slate-400">${idx + 1}</td>
                         <td class="p-2.5 font-mono font-bold text-blue-900">${esc(accCode)}</td>
@@ -544,7 +550,7 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
                         <td class="p-2.5 text-right font-mono font-semibold ${deb > 0 ? 'text-slate-800' : 'text-slate-300'}">${deb > 0 ? formatCOP(deb) : '$ 0'}</td>
                         <td class="p-2.5 text-right font-mono font-semibold ${cred > 0 ? 'text-slate-800' : 'text-slate-300'}">${cred > 0 ? formatCOP(cred) : '$ 0'}</td>
                       </tr>`;
-                  }).join('')}
+      }).join('')}
                 </tbody>
                 <tfoot class="bg-slate-50/90 border-t-2 border-slate-200 font-bold font-mono text-xs">
                   <tr>
@@ -580,7 +586,7 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
               <div class="flex items-center gap-2">
                 <span class="text-xs font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">Factura de Venta</span>
                 <h3 class="text-base font-extrabold text-slate-800 font-mono">N° ${esc(inv.number || entityId)}</h3>
-                <span class="badge ${inv.status === 'voided' ? 'badge-red' : (inv.status === 'draft' ? 'badge-orange' : 'badge-green')}">${esc(inv.status || 'Activa')}</span>
+                <span class="badge ${inv.status === 'voided' ? 'badge-red' : (inv.status === 'draft' ? 'badge-orange' : 'badge-green')}">${esc((window as any).translateStatus ? (window as any).translateStatus(inv.status, 'Activa') : (inv.status || 'Activa'))}</span>
               </div>
               <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-1">
                 <span><i class="far fa-user mr-1 text-slate-400"></i>Cliente: <strong>${esc(clientName)} ${clientNit ? `(NIT: ${clientNit})` : ''}</strong></span>
@@ -628,7 +634,7 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
               <div class="flex items-center gap-2">
                 <span class="text-xs font-bold uppercase tracking-wider text-purple-800 bg-purple-50 px-2.5 py-0.5 rounded-full border border-purple-200">Factura de Compra / Gasto</span>
                 <h3 class="text-base font-extrabold text-slate-800 font-mono">N° ${esc(pinv.number || entityId)}</h3>
-                <span class="badge ${pinv.status === 'voided' ? 'badge-red' : (pinv.status === 'draft' ? 'badge-orange' : 'badge-green')}">${esc(pinv.status || 'Activa')}</span>
+                <span class="badge ${pinv.status === 'voided' ? 'badge-red' : (pinv.status === 'draft' ? 'badge-orange' : 'badge-green')}">${esc((window as any).translateStatus ? (window as any).translateStatus(pinv.status, 'Activa') : (pinv.status || 'Activa'))}</span>
               </div>
               <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-1">
                 <span><i class="far fa-truck mr-1 text-slate-400"></i>Proveedor: <strong>${esc(suppName)} ${suppNit ? `(NIT: ${suppNit})` : ''}</strong></span>

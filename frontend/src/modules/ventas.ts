@@ -6,6 +6,8 @@
 
 'use strict';
 
+import { filterEmployeesByRole } from '../utils/employee-roles';
+
 import { SupplyChainOrchestrator } from '../services/supply-chain-orchestrator';
 
 interface InvoiceStatusDetail {
@@ -18,6 +20,264 @@ const INV_STATUS: Record<string, InvoiceStatusDetail> = {
   posted: { label: 'Contabilizada',  badge: 'badge-green'  },
   voided: { label: 'Anulada',        badge: 'badge-red'    },
 };
+
+function isCreditNoteInvoice(inv: any): boolean {
+  if (inv?.is_credit_note) return true;
+  const num = String(inv?.number || '').trim().toUpperCase();
+  const prefix = num.includes('-') ? num.split('-')[0] : '';
+  if (prefix === 'NC' || prefix === 'NCFE') return true;
+  const txCode = String(inv?.expand?.tx_type_id?.code || '').toUpperCase();
+  const txPrefix = String(inv?.expand?.tx_type_id?.prefix || '').toUpperCase();
+  const txName = String(inv?.expand?.tx_type_id?.name || '').toUpperCase();
+  return txCode === 'NC' || txPrefix === 'NC' || txPrefix === 'NCFE' || txName.includes('CRÉDITO') || txName.includes('CREDITO');
+}
+
+async function enrichSalesInvoicesMeta(invoices: any[]) {
+  const signedTxIds = new Set<string>();
+  const emailInfoByTxId = new Map<string, any>();
+  const notesByInvoiceId = new Map<string, string[]>();
+  const pbClient = (window as any).pb;
+  if (!pbClient || !invoices.length) {
+    (window as any).__soSignedTxIds = signedTxIds;
+    (window as any).__soEmailInfoByTxId = emailInfoByTxId;
+    (window as any).__soNotesByInvoiceId = notesByInvoiceId;
+    return { signedTxIds, emailInfoByTxId, notesByInvoiceId };
+  }
+
+  const chunk = <T,>(arr: T[], size: number): T[][] => {
+    const out: T[][] = [];
+    for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+    return out;
+  };
+
+  const txIds = Array.from(new Set(invoices.map((i: any) => i.tx_id).filter(Boolean)));
+  const invIds = Array.from(new Set(invoices.map((i: any) => i.id).filter(Boolean)));
+
+  const txChunks = chunk(txIds, 25);
+  const invChunks = chunk(invIds, 25);
+
+  const [einvResults, childInvResults, retResults] = await Promise.all([
+    Promise.all(txChunks.map(ids => {
+      const orFilter = ids.map(id => `tx_id="${pbClient.escapeFilterValue(id)}"`).join(' || ');
+      return pbClient.listAll('einvoice_docs', {
+        filter: `(${orFilter}) && (status="aceptada" || status="enviada")`,
+        fields: 'id,tx_id,status,email_sent,email_sent_to,email_status,email_last_error'
+      }).catch(() => []);
+    })),
+    Promise.all(invChunks.map(ids => {
+      const orFilter = ids.map(id => `parent_invoice_id="${pbClient.escapeFilterValue(id)}"`).join(' || ');
+      return pbClient.listAll('invoices', {
+        filter: `(${orFilter}) && status!="voided"`,
+        fields: 'id,number,parent_invoice_id,status'
+      }).catch(() => []);
+    })),
+    Promise.all(invChunks.map(ids => {
+      const orFilter = ids.map(id => `invoice_id="${pbClient.escapeFilterValue(id)}"`).join(' || ');
+      return pbClient.listAll('merchandise_returns', {
+        filter: `(${orFilter}) && status!="voided" && status!="cancelled"`,
+        fields: 'id,number,invoice_id,status'
+      }).catch(() => []);
+    })),
+  ]);
+
+  einvResults.flat().forEach((d: any) => {
+    if (d?.tx_id) {
+      signedTxIds.add(d.tx_id);
+      emailInfoByTxId.set(d.tx_id, d);
+    }
+  });
+
+  const addNoteRef = (invId: string, label: string) => {
+    if (!invId || !label) return;
+    const list = notesByInvoiceId.get(invId) || [];
+    if (!list.includes(label)) list.push(label);
+    notesByInvoiceId.set(invId, list);
+  };
+
+  childInvResults.flat().forEach((n: any) => {
+    addNoteRef(n.parent_invoice_id, n.number || 'Nota');
+  });
+  retResults.flat().forEach((r: any) => {
+    addNoteRef(r.invoice_id, r.number || 'Devolución');
+  });
+
+  (window as any).__soSignedTxIds = signedTxIds;
+  (window as any).__soEmailInfoByTxId = emailInfoByTxId;
+  (window as any).__soNotesByInvoiceId = notesByInvoiceId;
+  return { signedTxIds, emailInfoByTxId, notesByInvoiceId };
+}
+
+type SigningStepState = 'pending' | 'active' | 'done' | 'warning' | 'error';
+
+function createSigningProgressOverlay(docLabel: string, includePostingStep: boolean = true) {
+  document.getElementById('so-signing-progress-overlay')?.remove();
+  const escFn = (window as any).esc || ((s: any) => String(s ?? ''));
+
+  const overlay = document.createElement('div');
+  overlay.id = 'so-signing-progress-overlay';
+  overlay.className = 'fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-4';
+
+  const stepIcon = (state: SigningStepState) => {
+    if (state === 'active') return '<i class="fas fa-spinner fa-spin text-purple-600"></i>';
+    if (state === 'done') return '<i class="fas fa-circle-check text-emerald-600"></i>';
+    if (state === 'warning') return '<i class="fas fa-triangle-exclamation text-amber-500"></i>';
+    if (state === 'error') return '<i class="fas fa-circle-xmark text-rose-600"></i>';
+    return '<i class="far fa-circle text-gray-300"></i>';
+  };
+
+  overlay.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 w-full max-w-md overflow-hidden">
+      <div class="px-5 py-4 border-b border-gray-100 flex items-center gap-3 bg-gradient-to-r from-purple-50 to-indigo-50">
+        <div id="so-sp-header-icon" class="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center shadow-sm">
+          <i class="fas fa-file-signature"></i>
+        </div>
+        <div class="min-w-0 flex-1">
+          <h4 class="font-bold text-gray-900 text-sm truncate" id="so-sp-title">Procesando ${escFn(docLabel)}</h4>
+          <p class="text-xs text-gray-500" id="so-sp-subtitle">Por favor espera, no cierres ni recargues esta ventana...</p>
+        </div>
+      </div>
+
+      <div class="p-5 space-y-3 text-sm">
+        ${includePostingStep ? `
+        <div class="flex items-start gap-3" id="so-sp-step-post">
+          <span class="mt-0.5 w-5 text-center" data-sp-icon>${stepIcon('active')}</span>
+          <div class="flex-1 min-w-0">
+            <div class="font-semibold text-gray-800">Contabilización y Kardex</div>
+            <div class="text-xs text-gray-500" data-sp-desc>Validando y registrando asiento contable...</div>
+          </div>
+        </div>` : ''}
+
+        <div class="flex items-start gap-3" id="so-sp-step-dian">
+          <span class="mt-0.5 w-5 text-center" data-sp-icon>${stepIcon(includePostingStep ? 'pending' : 'active')}</span>
+          <div class="flex-1 min-w-0">
+            <div class="font-semibold text-gray-800">Firma Digital y Emisión DIAN</div>
+            <div class="text-xs text-gray-500" data-sp-desc>${includePostingStep ? 'En espera...' : 'Generando y firmando XML UBL 2.1...'}</div>
+          </div>
+        </div>
+
+        <div class="flex items-start gap-3" id="so-sp-step-email">
+          <span class="mt-0.5 w-5 text-center" data-sp-icon>${stepIcon('pending')}</span>
+          <div class="flex-1 min-w-0">
+            <div class="font-semibold text-gray-800">Envío de Correo al Cliente</div>
+            <div class="text-xs text-gray-500" data-sp-desc>En espera de confirmación DIAN...</div>
+          </div>
+        </div>
+
+        <div id="so-sp-summary" class="hidden mt-3 rounded-xl border p-3 text-xs space-y-2"></div>
+      </div>
+
+      <div id="so-sp-footer" class="hidden px-5 py-3 border-t border-gray-100 bg-gray-50 flex items-center justify-end gap-2">
+        <button type="button" id="so-sp-resend-btn" class="hidden btn btn-outline btn-sm text-purple-700 border-purple-300 hover:bg-purple-50">
+          <i class="fas fa-paper-plane mr-1"></i> Reenviar correo
+        </button>
+        <button type="button" id="so-sp-close-btn" class="btn btn-primary btn-sm">Cerrar</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const setStep = (step: 'post' | 'dian' | 'email', state: SigningStepState, desc: string) => {
+    const el = document.getElementById(`so-sp-step-${step}`);
+    if (!el) return;
+    const iconEl = el.querySelector('[data-sp-icon]');
+    const descEl = el.querySelector('[data-sp-desc]');
+    if (iconEl) iconEl.innerHTML = stepIcon(state);
+    if (descEl) descEl.textContent = desc;
+  };
+
+  const finish = (opts: {
+    ok: boolean;
+    title: string;
+    subtitle: string;
+    dianStatus?: string;
+    cufe?: string;
+    emailSent?: boolean;
+    emailTo?: string;
+    emailError?: string;
+    txId?: string;
+    errorMessage?: string;
+    onClose?: () => void;
+  }) => {
+    const titleEl = document.getElementById('so-sp-title');
+    const subEl = document.getElementById('so-sp-subtitle');
+    const hdrIcon = document.getElementById('so-sp-header-icon');
+    const summaryEl = document.getElementById('so-sp-summary');
+    const footerEl = document.getElementById('so-sp-footer');
+    const closeBtn = document.getElementById('so-sp-close-btn') as HTMLButtonElement | null;
+    const resendBtn = document.getElementById('so-sp-resend-btn') as HTMLButtonElement | null;
+
+    if (titleEl) titleEl.textContent = opts.title;
+    if (subEl) subEl.textContent = opts.subtitle;
+    if (hdrIcon) {
+      hdrIcon.className = `w-9 h-9 rounded-xl text-white flex items-center justify-center shadow-sm ${
+        opts.ok ? (opts.emailError ? 'bg-amber-500' : 'bg-emerald-600') : 'bg-rose-600'
+      }`;
+      hdrIcon.innerHTML = opts.ok
+        ? (opts.emailError ? '<i class="fas fa-triangle-exclamation"></i>' : '<i class="fas fa-check"></i>')
+        : '<i class="fas fa-xmark"></i>';
+    }
+
+    if (summaryEl) {
+      summaryEl.classList.remove('hidden');
+      if (opts.ok) {
+        summaryEl.className = `mt-3 rounded-xl border p-3 text-xs space-y-1.5 ${
+          opts.emailSent ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' : 'bg-amber-50/70 border-amber-200 text-amber-900'
+        }`;
+        const emailLine = opts.emailSent
+          ? `<div><strong>Correo:</strong> Enviado satisfactoriamente a <span class="font-semibold underline">${escFn(opts.emailTo || 'correo registrado del cliente')}</span></div>`
+          : `<div><strong>Correo:</strong> ${escFn(opts.emailError || 'No fue posible confirmar el envío automático.')}</div>`;
+        summaryEl.innerHTML = `
+          <div><strong>Estado DIAN:</strong> ${escFn(opts.dianStatus || 'Aceptada')}</div>
+          ${opts.cufe ? `<div class="truncate" title="${escFn(opts.cufe)}"><strong>CUFE:</strong> <span class="font-mono">${escFn(opts.cufe)}</span></div>` : ''}
+          <div id="so-sp-email-summary-line">${emailLine}</div>
+        `;
+      } else {
+        summaryEl.className = 'mt-3 rounded-xl border p-3 text-xs bg-rose-50 border-rose-200 text-rose-900';
+        summaryEl.innerHTML = `<div><strong>Detalle:</strong> ${escFn(opts.errorMessage || 'No se pudo completar el proceso.')}</div>`;
+      }
+    }
+
+    if (footerEl) footerEl.classList.remove('hidden');
+    if (resendBtn && opts.ok && !opts.emailSent && opts.txId) {
+      resendBtn.classList.remove('hidden');
+      resendBtn.onclick = async () => {
+        resendBtn.disabled = true;
+        resendBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Reenviando...';
+        try {
+          const r: any = await (window as any).pb.send('/api/dian/resend-email', {
+            method: 'POST',
+            body: JSON.stringify({ txId: opts.txId }),
+            headers: { 'Content-Type': 'application/json' }
+          });
+          setStep('email', 'done', r?.emailTo ? `Enviado a ${r.emailTo}` : 'Correo reenviado exitosamente');
+          const lineEl = document.getElementById('so-sp-email-summary-line');
+          if (lineEl) {
+            lineEl.innerHTML = `<strong>Correo:</strong> Enviado satisfactoriamente a <span class="font-semibold underline">${escFn(r?.emailTo || 'correo registrado del cliente')}</span>`;
+          }
+          if (summaryEl) {
+            summaryEl.className = 'mt-3 rounded-xl border p-3 text-xs space-y-1.5 bg-emerald-50/70 border-emerald-200 text-emerald-900';
+          }
+          resendBtn.classList.add('hidden');
+          (window as any).showToast?.(r?.message || 'Correo reenviado exitosamente.', 'success');
+        } catch (err: any) {
+          resendBtn.disabled = false;
+          resendBtn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Reenviar correo';
+          (window as any).showToast?.(err?.message || 'No se pudo reenviar el correo.', 'error');
+        }
+      };
+    }
+
+    if (closeBtn) {
+      closeBtn.onclick = () => {
+        overlay.remove();
+        if (typeof opts.onClose === 'function') opts.onClose();
+      };
+    }
+  };
+
+  return { setStep, finish, close: () => overlay.remove() };
+}
 
 const SALES_CONFIG_KEY = 'sales_settings_v2';
 const SO_IVA_RATES = [0, 5, 19];
@@ -91,6 +351,13 @@ function defaultSalesConfig() {
       enable_multi_unit_conversions: false,
       dian_dependent_posting: false,
       enable_multi_warehouse_billing: false,
+      enable_special_ops: true,
+      auto_send_dian_email: true,
+      require_parent_cufe_for_notes: true,
+      default_pending_delivery: false,
+      uvt_value: 49799,
+      default_fv_resolution_id: '',
+      default_nd_resolution_id: '',
     },
     accounting: {
       accounts: {
@@ -101,9 +368,9 @@ function defaultSalesConfig() {
         special_third_party_id: '',
         special_account_code: '',
         iva_by_rate: {
-          '0': '233501',
-          '5': '233501',
-          '19': '233501',
+          '0': '240805',
+          '5': '240805',
+          '19': '240805',
         },
         discount_code: '',
         freight_code: '',
@@ -175,6 +442,13 @@ function normalizeSalesConfig(cfg: any) {
       enable_multi_unit_conversions: op.enable_multi_unit_conversions === true,
       dian_dependent_posting: op.dian_dependent_posting === true,
       enable_multi_warehouse_billing: op.enable_multi_warehouse_billing === true,
+      enable_special_ops: op.enable_special_ops !== false,
+      auto_send_dian_email: op.auto_send_dian_email !== false,
+      require_parent_cufe_for_notes: op.require_parent_cufe_for_notes !== false,
+      default_pending_delivery: op.default_pending_delivery === true,
+      uvt_value: Math.max(1, Number(op.uvt_value || base.operational.uvt_value) || 49799),
+      default_fv_resolution_id: String(op.default_fv_resolution_id || '').trim(),
+      default_nd_resolution_id: String(op.default_nd_resolution_id || '').trim(),
     },
     accounting: {
       accounts: {
@@ -290,6 +564,29 @@ async function openSalesSettingsModal(onSaved: any = null) {
             <label class="inline-flex items-center gap-2 md:col-span-2"><input id="so-cfg-multi-warehouse-billing" type="checkbox" ${cfg.operational.enable_multi_warehouse_billing ? 'checked' : ''}><strong>Habilitar facturación multi-bodega (despacho por ítem / línea de factura)</strong></label>
             <label class="inline-flex items-center gap-2 md:col-span-2"><input id="so-cfg-immediate-posting" type="checkbox" ${cfg.operational.immediate_posting ? 'checked' : ''}><strong>Contabilización inmediata al guardar (Evitar Borrador)</strong></label>
             <label class="inline-flex items-center gap-2 md:col-span-2"><input id="so-cfg-dian-dependent" type="checkbox" ${cfg.operational.dian_dependent_posting ? 'checked' : ''}><strong>Vincular Contabilización a Firma DIAN (Firmar y Contabilizar)</strong></label>
+            <label class="inline-flex items-center gap-2"><input id="so-cfg-special-ops" type="checkbox" ${cfg.operational.enable_special_ops !== false ? 'checked' : ''}>Habilitar Operaciones Especiales DIAN (AIU / Mandato / Salud / Exp.)</label>
+            <label class="inline-flex items-center gap-2"><input id="so-cfg-auto-email" type="checkbox" ${cfg.operational.auto_send_dian_email !== false ? 'checked' : ''}>Enviar correo automático tras aceptación DIAN</label>
+            <label class="inline-flex items-center gap-2"><input id="so-cfg-require-cufe" type="checkbox" ${cfg.operational.require_parent_cufe_for_notes !== false ? 'checked' : ''}>Exigir CUFE de factura origen en Notas Crédito/Débito</label>
+            <label class="inline-flex items-center gap-2"><input id="so-cfg-pending-delivery" type="checkbox" ${cfg.operational.default_pending_delivery ? 'checked' : ''}>Marcar pedidos facturados como entrega pendiente por defecto</label>
+            
+            <div class="form-group mb-0">
+              <label class="form-label">Valor UVT Vigente (COP)</label>
+              <input id="so-cfg-uvt-value" class="form-input" type="number" min="1" step="1" value="${(window as any).esc(String(cfg.operational.uvt_value || 49799))}">
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label">Resolución DIAN por Defecto (FV)</label>
+              <select id="so-cfg-fv-resolution" class="form-input">
+                <option value="">— Selección Automática —</option>
+                ${(dianResolutions || []).filter((r: any) => r.document_type === 'FV').map((r: any) => `<option value="${(window as any).esc(r.id)}"${r.id === cfg.operational.default_fv_resolution_id ? ' selected' : ''}>${(window as any).esc(r.prefix || '')} — Res. ${(window as any).esc(r.resolution_number || '')}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label">Resolución DIAN por Defecto (ND)</label>
+              <select id="so-cfg-nd-resolution" class="form-input">
+                <option value="">— Selección Automática —</option>
+                ${(dianResolutions || []).filter((r: any) => r.document_type === 'ND').map((r: any) => `<option value="${(window as any).esc(r.id)}"${r.id === cfg.operational.default_nd_resolution_id ? ' selected' : ''}>${(window as any).esc(r.prefix || '')} — Res. ${(window as any).esc(r.resolution_number || '')}</option>`).join('')}
+              </select>
+            </div>
             
             <div class="form-group mb-0">
               <label class="form-label">Bodega por Defecto</label>
@@ -354,15 +651,18 @@ async function openSalesSettingsModal(onSaved: any = null) {
               <label class="form-label">Cuenta Fletes Cobrados</label>
               <select id="so-cfg-freight-acct" class="form-input">${accountOptions(cfg.accounting.accounts.freight_code)}</select>
             </div>
-            <div class="form-group mb-0">
-              <label class="form-label">Cuenta Devolución Ventas (NC)</label>
-              <select id="so-cfg-refund-acct" class="form-input">${accountOptions(cfg.accounting.accounts.refund_code)}</select>
-            </div>
           </div>
 
           <div class="mt-4 rounded-xl border p-4" style="border-color:#E5E7EB;background:#F9FAFB">
-            <h4 class="font-bold mb-1" style="color:#0D2137"><i class="fas fa-user-tag mr-2"></i>Contabilización Especial por Tercero</h4>
-            <p class="text-xs mb-3" style="color:#6B7280">Para las ventas emitidas a este tercero, la contabilización omitirá la forma y método de pago (Efectivo, Transferencia, Crédito, etc.) y debitará directamente a la cuenta contable preestablecida. No afecta los datos enviados a la DIAN.</p>
+            <div class="flex items-center gap-1.5 mb-3">
+              <h4 class="font-bold" style="color:#0D2137"><i class="fas fa-user-tag mr-2"></i>Contabilización Especial por Tercero</h4>
+              ${((window as any).gravyInfoTip || (() => ''))({
+                title: 'Contabilización Especial por Tercero',
+                whatIs: 'Regla de excepción contable para un tercero específico.',
+                purpose: 'Omitir la forma/método de pago estándar y debitar directamente la cuenta PUC preestablecida.',
+                howItWorks: 'Solo afecta la contabilización interna; no modifica los datos enviados en el XML a la DIAN.',
+              })}
+            </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div class="form-group mb-0">
                 <label class="form-label">Tercero Parametrizado</label>
@@ -506,6 +806,7 @@ async function openSalesSettingsModal(onSaved: any = null) {
       if (!retWrap) return;
       const row = document.createElement('div');
       row.className = 'grid grid-cols-12 gap-2 items-center';
+      if (rule.id) row.setAttribute('data-rule-id', String(rule.id));
       row.innerHTML = `
         <div class="col-span-2"><select class="form-input so-cfg-ret-concept">${conceptOpts.map(o => `<option value="${o}"${String(rule.concept || '') === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>
         <div class="col-span-2"><select class="form-input so-cfg-ret-base-type">${baseTypeOpts.map(o => `<option value="${o}"${String(rule.base_type || 'SUBTOTAL') === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>
@@ -543,8 +844,9 @@ async function openSalesSettingsModal(onSaved: any = null) {
           const rate = Math.max(0, Number((row.querySelector('.so-cfg-ret-rate') as HTMLInputElement)?.value || 0) || 0);
           const accountCode = String((row.querySelector('.so-cfg-ret-account') as HTMLSelectElement)?.value || '').trim();
           if (!concept || rate <= 0) return;
+          const existingId = String(row.getAttribute('data-rule-id') || '').trim();
           withholdingRules.push({
-            id: `wr-sales-${Date.now()}-${idx}`,
+            id: existingId || `wr-sales-${Date.now()}-${idx}`,
             concept,
             base_type: baseType,
             min_base: minBase,
@@ -590,6 +892,13 @@ async function openSalesSettingsModal(onSaved: any = null) {
             default_warehouse_id: getSelectVal('so-cfg-default-warehouse') || '',
             enable_multi_unit_conversions: getCheckVal('so-cfg-multi-unit'),
             enable_multi_warehouse_billing: getCheckVal('so-cfg-multi-warehouse-billing'),
+            enable_special_ops: getCheckVal('so-cfg-special-ops'),
+            auto_send_dian_email: getCheckVal('so-cfg-auto-email'),
+            require_parent_cufe_for_notes: getCheckVal('so-cfg-require-cufe'),
+            default_pending_delivery: getCheckVal('so-cfg-pending-delivery'),
+            uvt_value: Math.max(1, parseInt(getInputVal('so-cfg-uvt-value') || '49799', 10) || 49799),
+            default_fv_resolution_id: getSelectVal('so-cfg-fv-resolution') || '',
+            default_nd_resolution_id: getSelectVal('so-cfg-nd-resolution') || '',
           },
           accounting: {
             accounts: {
@@ -653,11 +962,15 @@ async function _loadVentasPage(c: HTMLElement) {
   ]);
   (window as any).__soConfig = soConfig;
   const invoices = result.items || [];
+  await enrichSalesInvoicesMeta(invoices);
 
   const total = invoices.length;
   const draft = invoices.filter((i: any) => i.status === 'draft').length;
   const posted = invoices.filter((i: any) => i.status === 'posted').length;
-  const totalVal = invoices.filter((i: any) => i.status !== 'voided').reduce((s: number, i: any) => s + (Number(i.payable_total ?? i.total ?? 0)), 0);
+  const totalVal = invoices.filter((i: any) => i.status !== 'voided').reduce((s: number, i: any) => {
+    const amt = Number(i.payable_total ?? i.total ?? 0);
+    return s + (isCreditNoteInvoice(i) ? -amt : amt);
+  }, 0);
 
   const prefixes = [...new Set(invoices.map((i: any) => {
     const num = String(i.number || '').trim();
@@ -667,9 +980,15 @@ async function _loadVentasPage(c: HTMLElement) {
   c.innerHTML = `
     <!-- KPIs -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Ventas y Facturación Comercial</h3>
-        <p class="text-sm" style="color:#6B7280">Facturas de venta con contabilización automática, cálculo de costo de ventas (COGS) e integración de Kardex.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Ventas y Facturación Comercial',
+          normative: 'Art. 616-1 ET · NIIF Sec. 23',
+          whatIs: 'Emisión de facturas de venta con contabilización automática, costo de ventas (COGS) e inventario.',
+          purpose: 'Registrar ingresos comerciales, calcular impuestos/retenciones y actualizar Kardex en tiempo real.',
+          howItWorks: 'Crea una factura (FV), selecciona tercero e ítems, y contabiliza o firma electrónicamente ante la DIAN.',
+        })}
       </div>
       <div class="flex gap-2">
         <button class="btn btn-outline border-purple-300 text-purple-700 bg-purple-50/50 hover:bg-purple-100" onclick="window.navigate('devoluciones')" title="Módulo Centralizado de Devoluciones"><i class="fas fa-arrow-right-arrow-left mr-1.5"></i> Devoluciones</button>
@@ -692,6 +1011,7 @@ async function _loadVentasPage(c: HTMLElement) {
         <option value="">Todos los estados</option>
         <option value="draft">Borrador</option>
         <option value="posted">Contabilizada</option>
+        <option value="signed">Firmada</option>
         <option value="voided">Anulada</option>
       </select>
       <select id="so-prefix-f" class="form-input" style="max-width:180px">
@@ -763,6 +1083,7 @@ async function _loadVentasPage(c: HTMLElement) {
         sort: '-date,-number'
       });
       const newInvoices = res.items || [];
+      await enrichSalesInvoicesMeta(newInvoices);
       if (tbody) {
         tbody.innerHTML = newInvoices.length
           ? newInvoices.map(renderSoRow).join('')
@@ -801,7 +1122,23 @@ async function _loadVentasPage(c: HTMLElement) {
 }
 
 function renderSoRow(inv: any) {
-  const meta = INV_STATUS[inv.status] || { label: inv.status, badge: 'badge-gray' };
+  const signedTxIds: Set<string> = (window as any).__soSignedTxIds || new Set();
+  const emailInfoByTxId: Map<string, any> = (window as any).__soEmailInfoByTxId || new Map();
+  const notesByInvoiceId: Map<string, string[]> = (window as any).__soNotesByInvoiceId || new Map();
+  const isSigned = inv.status === 'posted' && (!!inv.cufe || (!!inv.tx_id && signedTxIds.has(inv.tx_id)));
+  const emailInfo = inv.tx_id ? emailInfoByTxId.get(inv.tx_id) : null;
+  const emailBadge = isSigned && emailInfo
+    ? ((emailInfo.email_sent || emailInfo.email_status === 'sent')
+        ? `<span class="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 max-w-[160px] truncate" title="Correo enviado a: ${(window as any).esc(emailInfo.email_sent_to || 'Cliente')}"><i class="fas fa-envelope-circle-check"></i><span class="truncate">${(window as any).esc(emailInfo.email_sent_to || 'Correo enviado')}</span></span>`
+        : (emailInfo.email_status === 'failed'
+            ? `<span class="inline-flex items-center gap-1 text-[10px] font-medium text-amber-700" title="Error correo: ${(window as any).esc(emailInfo.email_last_error || 'Error al enviar')}"><i class="fas fa-triangle-exclamation"></i>Correo pendiente</span>`
+            : ''))
+    : '';
+  const meta = isSigned
+    ? { label: '<i class="fas fa-signature mr-1"></i>Firmada', badge: 'badge-teal' }
+    : (INV_STATUS[inv.status] || { label: inv.status, badge: 'badge-gray' });
+  const appliedNotes = notesByInvoiceId.get(inv.id) || [];
+  const isNC = isCreditNoteInvoice(inv);
   const client = inv.expand?.customer_id;
   const wh = inv.expand?.warehouse_id;
   const num = String(inv.number || '').trim();
@@ -818,8 +1155,11 @@ function renderSoRow(inv: any) {
   const isFirmar = isDianDep && isElec;
 
   return `
-    <tr data-soid="${(window as any).esc(inv.id)}" data-sostatus="${(window as any).esc(inv.status)}" data-sodate="${(window as any).esc(inv.date)}" data-soprefix="${(window as any).esc(prefix)}" data-sototal="${Number(inv.payable_total ?? inv.total ?? 0)}">
-      <td><span class="font-mono font-semibold text-sm" style="color:#7C3AED">${(window as any).esc(inv.number)}</span></td>
+    <tr data-soid="${(window as any).esc(inv.id)}" data-sostatus="${(window as any).esc(inv.status)}" data-sosigned="${isSigned ? '1' : '0'}" data-soisnc="${isNC ? '1' : '0'}" data-sodate="${(window as any).esc(inv.date)}" data-soprefix="${(window as any).esc(prefix)}" data-sototal="${Number(inv.payable_total ?? inv.total ?? 0)}">
+      <td>
+        <span class="font-mono font-semibold text-sm" style="color:#7C3AED">${(window as any).esc(inv.number)}</span>
+        ${appliedNotes.length > 0 ? `<div class="mt-0.5"><span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200" title="Notas / Ajustes aplicados: ${(window as any).esc(appliedNotes.join(', '))}"><i class="fas fa-file-pen"></i> Con nota/ajuste (${appliedNotes.length})</span></div>` : ''}
+      </td>
       <td>${(window as any).esc(inv.date)}</td>
       <td class="font-medium">${client ? (window as any).esc(client.name) : '—'}</td>
       <td class="text-sm" style="color:#6B7280">${(window as any).esc(inv.payment_method)}</td>
@@ -830,6 +1170,7 @@ function renderSoRow(inv: any) {
       <td>
         <div class="flex flex-col gap-1">
           <span class="badge ${meta.badge}">${meta.label}</span>
+          ${emailBadge}
           ${deliveryBadge}
           ${inv.cost_corrected ? `<span class="badge badge-blue text-[10px]" title="Costo de ventas corregido el ${(window as any).esc(inv.cost_corrected_at || '')} mediante Recálculo y Revalorización de Costos"><i class="fas fa-rotate mr-1"></i>Costo corregido</span>` : ''}
         </div>
@@ -852,7 +1193,7 @@ function renderSoRow(inv: any) {
           <button type="button" class="btn btn-outline btn-sm px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 border-emerald-300 shadow-2xs transition-colors" title="Enviar PDF por WhatsApp" onclick="window.sendInvoicePdfViaWhatsApp('${(window as any).esc(inv.id)}')">
             <i class="fab fa-whatsapp text-xs text-emerald-600"></i>
           </button>
-          <button type="button" class="btn btn-outline btn-sm px-2 text-gray-500 hover:text-gray-900 border-gray-200 hover:border-gray-300 shadow-2xs transition-colors" title="Más opciones" onclick="window.openSoActionMenu(event, { id: '${(window as any).esc(inv.id)}', number: '${(window as any).esc(inv.number)}', status: '${(window as any).esc(inv.status)}', tx_id: '${(window as any).esc(inv.tx_id || '')}', isNC: ${prefix === 'NCFE' || prefix === 'NC'} })">
+          <button type="button" class="btn btn-outline btn-sm px-2 text-gray-500 hover:text-gray-900 border-gray-200 hover:border-gray-300 shadow-2xs transition-colors" title="Más opciones" onclick="window.openSoActionMenu(event, { id: '${(window as any).esc(inv.id)}', number: '${(window as any).esc(inv.number)}', status: '${(window as any).esc(inv.status)}', tx_id: '${(window as any).esc(inv.tx_id || '')}', isNC: ${prefix === 'NCFE' || prefix === 'NC'}, isSigned: ${isSigned} })">
             <i class="fas fa-ellipsis-vertical text-xs"></i>
           </button>
         </div>
@@ -877,12 +1218,14 @@ function filterSoTable() {
   rows.forEach((row: any) => {
     const text = row.textContent.toLowerCase();
     const status = row.getAttribute('data-sostatus') || '';
+    const isSigned = row.getAttribute('data-sosigned') === '1';
+    const isNC = row.getAttribute('data-soisnc') === '1';
     const date = (row.getAttribute('data-sodate') || '').slice(0, 10);
     const prefix = row.getAttribute('data-soprefix') || '';
     const total = parseFloat(row.getAttribute('data-sototal') || '0');
 
     const matchesQ = !q || text.includes(q);
-    const matchesStatus = !st || status === st;
+    const matchesStatus = !st || (st === 'signed' ? isSigned : (st === 'posted' ? (status === 'posted' && !isSigned) : status === st));
     const matchesPrefix = !prefixF || prefix === prefixF;
     const matchesFrom = !from || date >= from;
     const matchesTo = !to || date <= to;
@@ -894,7 +1237,7 @@ function filterSoTable() {
       visibleCount++;
       if (status === 'draft') draftCount++;
       if (status === 'posted') postedCount++;
-      if (status !== 'voided') totalAmount += total;
+      if (status !== 'voided') totalAmount += (isNC ? -total : total);
     }
   });
 
@@ -1219,8 +1562,9 @@ window.soMixedCalc = function() {
 
   const totalNetEl = document.getElementById('so-total-net');
   if (!totalNetEl) return;
+  const dataVal = totalNetEl.getAttribute('data-val');
   const rawText = totalNetEl.textContent || '$ 0';
-  const numericVal = parseFloat(rawText.replace(/[^0-9,-]/g, '').replace(',', '.')) || 0;
+  const numericVal = dataVal !== null ? (parseFloat(dataVal) || 0) : (parseFloat(rawText.replace(/\./g, '').replace(/[^0-9,-]/g, '').replace(',', '.')) || 0);
   
   const labelTotal = document.getElementById('so-mixed-total-lbl');
   if (labelTotal) labelTotal.textContent = (window as any).fmt(numericVal);
@@ -1289,11 +1633,13 @@ window.soOnSpecialOpChange = function() {
   const secExport = document.getElementById('so-sec-export');
   const secMandate = document.getElementById('so-sec-mandate');
   const secContingency = document.getElementById('so-sec-contingency');
+  const secAiu = document.getElementById('so-sec-aiu');
 
   if (secHealth) secHealth.style.display = opType === 'health' ? 'block' : 'none';
   if (secExport) secExport.style.display = opType === 'export' ? 'block' : 'none';
   if (secMandate) secMandate.style.display = opType === 'mandate' ? 'block' : 'none';
   if (secContingency) secContingency.style.display = opType === 'contingency' ? 'block' : 'none';
+  if (secAiu) secAiu.style.display = opType === 'aiu' ? 'block' : 'none';
 
   if (container && container.style.display === 'none') {
     container.style.display = 'block';
@@ -1308,7 +1654,8 @@ window.soOnSpecialOpChange = function() {
     health: 'Sector Salud',
     export: 'Exportación',
     mandate: 'Mandato',
-    contingency: 'Contingencia'
+    contingency: 'Contingencia',
+    aiu: 'Servicios AIU'
   };
 
   const hints: Record<string, string> = {
@@ -1316,7 +1663,8 @@ window.soOnSpecialOpChange = function() {
     health: 'Facturación electrónica de salud con campos RIPS (Res. 000948/Circular 008).',
     export: 'Emisión en divisa extranjera con TRM e Incoterms (Tipo 8).',
     mandate: 'Facturación a nombre de un tercero mandante (Operación 3).',
-    contingency: 'Legalización de talonario de contingencia por fallas técnicas (Tipo 9).'
+    contingency: 'Legalización de talonario de contingencia por fallas técnicas (Tipo 9).',
+    aiu: 'Servicios AIU (Operación 2): Administración, Imprevistos y Utilidad (IVA solo sobre base gravable).'
   };
 
   if (badge) {
@@ -1394,6 +1742,7 @@ window.soGetSpecialOpPayload = function(validate: boolean = false): string {
     const mandanteNit = (document.getElementById('so-mandate-nit') as HTMLInputElement)?.value?.trim() || '';
     const mandanteDv = (document.getElementById('so-mandate-dv') as HTMLInputElement)?.value?.trim() || '';
     const mandanteName = (document.getElementById('so-mandate-name') as HTMLInputElement)?.value?.trim() || '';
+    const incomeCode = (document.getElementById('so-mandate-income-code') as HTMLSelectElement)?.value || '1';
 
     if (validate && !mandanteNit) {
       throw new Error('Para Facturación por Mandato debes ingresar el NIT del mandante.');
@@ -1403,7 +1752,17 @@ window.soGetSpecialOpPayload = function(validate: boolean = false): string {
       type: 'mandate',
       mandanteNit,
       mandanteDv,
-      mandanteName
+      mandanteName,
+      incomeCode
+    };
+  } else if (opType === 'aiu') {
+    const contractObject = (document.getElementById('so-aiu-contract') as HTMLInputElement)?.value?.trim() || '';
+    if (validate && !contractObject) {
+      throw new Error('Para Factura AIU debes ingresar el objeto del contrato de servicios AIU.');
+    }
+    specialData = {
+      type: 'aiu',
+      contractObject
     };
   } else if (opType === 'contingency') {
     const contingencyDate = (document.getElementById('so-contingency-date') as HTMLInputElement)?.value || '';
@@ -1540,8 +1899,12 @@ window.soRecalcLine = function(rowIdx: number) {
       const retId = (document.getElementById(`sol-ret-rule-${idx}`) as HTMLSelectElement)?.value;
       if (retId && (window as any).__soRetRulesCache) {
         const rule = (window as any).__soRetRulesCache.find((r: any) => r.id === retId);
-        if (rule && (isDocCreditNote || lineSub >= rule.min_base)) {
-          lineRet = roundDec(lineSub * (rule.rate / 100));
+        if (rule) {
+          const baseType = String(rule.base_type || 'SUBTOTAL').toUpperCase();
+          const targetBase = baseType === 'IVA' ? lineIva : (baseType === 'TOTAL' ? roundDec(lineSub + lineIva) : lineSub);
+          if (isDocCreditNote || targetBase >= rule.min_base) {
+            lineRet = roundDec(targetBase * (rule.rate / 100));
+          }
         }
       }
       const retFld = document.getElementById(`sol-ret-val-${idx}`);
@@ -1608,7 +1971,11 @@ window.soRecalcLine = function(rowIdx: number) {
   if (document.getElementById('so-total-ret-ica'))  (document.getElementById('so-total-ret-ica') as any).textContent = (window as any).fmt(valIca);
   if (document.getElementById('so-total-ret-iva'))  (document.getElementById('so-total-ret-iva') as any).textContent = (window as any).fmt(valIva);
   if (document.getElementById('so-total-ret'))      (document.getElementById('so-total-ret') as any).textContent = (window as any).fmt(retSum);
-  if (document.getElementById('so-total-net'))      (document.getElementById('so-total-net') as any).textContent = (window as any).fmt(netTotal);
+  const totalNetEl = document.getElementById('so-total-net');
+  if (totalNetEl) {
+    totalNetEl.textContent = (window as any).fmt(netTotal);
+    totalNetEl.setAttribute('data-val', String(netTotal));
+  }
 
   const itemsCounterEl = document.getElementById('so-items-counter');
   if (itemsCounterEl) {
@@ -1702,7 +2069,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
   (window as any).__soWarehousesCache = warehouses;
   let isMultiWhEnabled = soConfig.operational?.enable_multi_warehouse_billing === true;
 
-  const sellers = customers.filter((c: any) => c.type === 'EMPLEADO');
+  const sellers = filterEmployeesByRole(customers, 'VENDEDOR');
 
   let restoredFromLocal = false;
   const preserved = (window as any).__soPreservedState;
@@ -2207,6 +2574,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
           </span>
         </div>` : ''}
       </div>` : ''}
+      <div id="so-lagging-consecutivo-banner" class="hidden rounded-xl p-3 border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"></div>
       <div class="rounded-xl p-3" style="background:#F9FAFB;border:1px solid #E5E7EB">
         <!-- Fila 1: Cliente + Fecha + Plazo + Vence + Comprobante + Consecutivo -->
         <div class="grid gap-2 mb-2" style="grid-template-columns:2fr 125px 95px 125px 160px 140px">
@@ -2391,6 +2759,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
                   <option value="export" ${initialSpecialOp.type === 'export' ? 'selected' : ''}>3. Factura de Exportación (Venta al Exterior / Divisas)</option>
                   <option value="mandate" ${initialSpecialOp.type === 'mandate' ? 'selected' : ''}>4. Facturación por Mandato / Intermediación</option>
                   <option value="contingency" ${initialSpecialOp.type === 'contingency' ? 'selected' : ''}>5. Factura de Contingencia DIAN (Tipo 03)</option>
+                  <option value="aiu" ${initialSpecialOp.type === 'aiu' ? 'selected' : ''}>6. Servicios AIU (Administración, Imprevistos, Utilidad)</option>
                 </select>
               </div>
               <div class="flex items-center text-xs text-slate-600 bg-white p-2 rounded-lg border border-slate-200">
@@ -2540,7 +2909,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
                 <i class="fas fa-handshake text-purple-600"></i>
                 <span>Facturación por Mandato / Intermediación Comercial</span>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
                 <div>
                   <label class="so-hdr-label">NIT del Mandante (Dueño mercancía)</label>
                   <input id="so-mandate-nit" class="form-input so-compact-inp text-xs font-mono" placeholder="NIT sin guión ni DV" value="${(window as any).esc(initialSpecialOp.mandanteNit || '')}">
@@ -2553,8 +2922,28 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
                   <label class="so-hdr-label">Razón Social del Mandante</label>
                   <input id="so-mandate-name" class="form-input so-compact-inp text-xs" placeholder="Nombre o Razón Social completa" value="${(window as any).esc(initialSpecialOp.mandanteName || '')}">
                 </div>
+                <div>
+                  <label class="so-hdr-label">Tipo Ingreso Mandato (MATIAS)</label>
+                  <select id="so-mandate-income-code" class="form-input so-compact-inp text-xs">
+                    <option value="1" ${(initialSpecialOp.incomeCode || '1') === '1' ? 'selected' : ''}>1 — Ingresos recibidos para terceros</option>
+                    <option value="0" ${initialSpecialOp.incomeCode === '0' ? 'selected' : ''}>0 — Ingreso propio (Mandatario)</option>
+                  </select>
+                </div>
               </div>
-              <p class="text-3xs text-purple-700 italic">Se asignará operación tipo 3 ante la DIAN, declarando que la empresa factura a nombre de un tercero mandante.</p>
+              <p class="text-3xs text-purple-700 italic">Se asignará operación tipo 3 ante la DIAN, declarando dni, dv y código de ingreso del mandato.</p>
+            </div>
+
+            <!-- 5. CAMPOS AIU -->
+            <div id="so-sec-aiu" class="p-3 bg-white rounded-lg border border-indigo-200 space-y-2.5" style="display:${initialSpecialOp.type === 'aiu' ? 'block' : 'none'};">
+              <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-800">
+                <i class="fas fa-percent text-indigo-600"></i>
+                <span>Factura de Servicios AIU (Operación DIAN 09 / MATIAS ID 2)</span>
+              </div>
+              <div class="text-xs">
+                <label class="so-hdr-label">Objeto del Contrato AIU</label>
+                <input id="so-aiu-contract" class="form-input so-compact-inp text-xs" placeholder="Ej: Contrato de servicios integrales de aseo y mantenimiento / obra" value="${(window as any).esc(initialSpecialOp.contractObject || '')}">
+              </div>
+              <p class="text-3xs text-indigo-700 italic">Agregue las líneas de Administración, Imprevistos (IVA 0%) y Utilidad (IVA 19%). MATIAS calculará la base gravable únicamente sobre las líneas gravadas.</p>
             </div>
 
             <!-- 4. CAMPOS CONTINGENCIA -->
@@ -3136,11 +3525,12 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
       }
     }
 
+    const todayLocalStr = (window as any).todayStr ? (window as any).todayStr() : new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10);
     // 2. Coincidencia exacta de prefijo
     let candidates = resolutions.filter((r: any) => {
       if (String(r.prefix || '').toUpperCase() !== prefix) return false;
       if (Number(r.current_number || 0) >= Number(r.number_to || 0)) return false;
-      if (r.expiration_date && new Date(r.expiration_date.slice(0, 10)) < today) return false;
+      if (r.expiration_date && r.expiration_date.slice(0, 10) < todayLocalStr) return false;
       return true;
     }).sort((a: any, b: any) => new Date(a.expiration_date || 0).getTime() - new Date(b.expiration_date || 0).getTime());
 
@@ -3156,7 +3546,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
       const fallbackCandidates = resolutions.filter((r: any) => {
         if (r.document_type !== matchDocType) return false;
         if (Number(r.current_number || 0) >= Number(r.number_to || 0)) return false;
-        if (r.expiration_date && new Date(r.expiration_date.slice(0, 10)) < today) return false;
+        if (r.expiration_date && r.expiration_date.slice(0, 10) < todayLocalStr) return false;
         return true;
       });
       if (fallbackCandidates.length) {
@@ -3646,9 +4036,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
       <td><input type="number" id="sol-price-${idx}" class="form-input text-right w-full" style="font-size:13px" min="0" step="0.01" value="${displayPrice || ''}" oninput="window.soRecalcLine(${idx})" ${soConfig.operational.allow_price_edit === false ? 'readonly style="background-color:#F3F4F6"' : ''}></td>
       <td>
         <select id="sol-iva-${idx}" class="form-input text-right w-full" style="font-size:12px" onchange="window.soRecalcLine(${idx})">
-          <option value="0"  ${initIva == 0  ? 'selected' : ''}>0 %</option>
-          <option value="5"  ${initIva == 5  ? 'selected' : ''}>5 %</option>
-          <option value="19" ${initIva == 19 ? 'selected' : ''}>19 %</option>
+          ${Array.from(new Set([...SO_IVA_RATES.map(Number), ...Object.keys(soConfig?.accounting?.accounts?.iva_by_rate || {}).map(Number).filter(n => !isNaN(n)), Number(initIva || 0)])).sort((a, b) => a - b).map(r => `<option value="${r}" ${Number(initIva) === r ? 'selected' : ''}>${r} %</option>`).join('')}
         </select>
       </td>
       <td><input type="number" id="sol-disc-${idx}" class="form-input text-right w-full" style="font-size:12px" min="0" max="100" step="0.01" value="${initDisc}" placeholder="0" oninput="window.soRecalcLine(${idx})"></td>
@@ -4082,7 +4470,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
   }
 
   // Configurar eventos del modal
-  document.getElementById('btn-save-so')?.addEventListener('click', () => saveInvoiceDraftWrapper(invoiceId, onDone, inv));
+  document.getElementById('btn-save-so')?.addEventListener('click', () => saveInvoiceDraftWrapper(invoiceId, onDone, inv, existingLines));
 
   const handleResetDraft = () => {
     (window as any).confirmDialog(
@@ -4104,6 +4492,76 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
   window.soSuggestDueDate();
   window.soUpdateConsecutivoPreview();
   window.soSetRetMode((window as any).__soRetMode === 'line');
+
+  // Detectar si una factura borrador existente tiene consecutivo rezagado frente a la resolución DIAN vigente
+  const checkLaggingConsecutive = () => {
+    const banner = document.getElementById('so-lagging-consecutivo-banner');
+    if (!banner || !invoiceId || !inv?.number || inv?.status !== 'draft') return;
+
+    const invNumMatch = String(inv.number || '').match(/(\d+)$/);
+    const invPrefixMatch = String(inv.number || '').match(/^([A-Za-z]+)-/);
+    const invNumVal = invNumMatch ? parseInt(invNumMatch[1], 10) : 0;
+    const invPrefix = invPrefixMatch ? invPrefixMatch[1].toUpperCase() : '';
+    if (!invNumVal) return;
+
+    const resolutions: any[] = (window as any).__soResolutionsCache || [];
+    const activeRes = resolutions.find((r: any) => r.active && (!invPrefix || String(r.prefix || '').toUpperCase() === invPrefix));
+    if (!activeRes) return;
+
+    const resCurrent = Number(activeRes.current_number || 0);
+    if (invNumVal < resCurrent) {
+      const nextAvailable = resCurrent + 1;
+      const pfx = activeRes.prefix ? `${String(activeRes.prefix).toUpperCase()}-` : '';
+      const nextFormatted = `${pfx}${String(nextAvailable).padStart(8, '0')}`;
+      banner.classList.remove('hidden');
+      banner.innerHTML = `
+        <div class="flex items-start gap-2">
+          <i class="fas fa-triangle-exclamation text-amber-600 text-sm mt-0.5"></i>
+          <div>
+            <strong>Consecutivo rezagado (${(window as any).esc(inv.number)}):</strong>
+            La resolución DIAN actual va en <strong>${resCurrent}</strong>. Por normativa DIAN (secuencialidad y regla FAD09e), para firmarla hoy debes actualizarla al consecutivo vigente (<strong>${(window as any).esc(nextFormatted)}</strong>).
+          </div>
+        </div>
+        <button type="button" id="btn-so-reassign-consecutivo" class="btn btn-sm bg-amber-600 hover:bg-amber-700 text-white border-0 whitespace-nowrap self-start sm:self-center">
+          <i class="fas fa-arrow-up-right-from-square mr-1"></i> Reasignar a ${(window as any).esc(nextFormatted)}
+        </button>
+      `;
+
+      document.getElementById('btn-so-reassign-consecutivo')?.addEventListener('click', async () => {
+        const btnReassign = document.getElementById('btn-so-reassign-consecutivo') as HTMLButtonElement;
+        if (btnReassign) {
+          btnReassign.disabled = true;
+          btnReassign.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Reasignando...';
+        }
+        try {
+          const res = await (window as any).pb.send('/api/dian/reassign-consecutive', {
+            method: 'POST',
+            body: JSON.stringify({ invoiceId: inv.id }),
+            headers: { 'Content-Type': 'application/json' }
+          });
+          if (res?.success && res?.newNumber) {
+            inv.number = res.newNumber;
+            const dispEl = document.getElementById('so-consecutivo-display') as HTMLInputElement;
+            const hidEl = document.getElementById('so-invoice-number') as HTMLInputElement;
+            if (dispEl) dispEl.value = res.newNumber;
+            if (hidEl) hidEl.value = res.newNumber;
+            await (window as any).API.logAudit('UPDATE', 'Invoice', inv.id, `Reasignado consecutivo rezagado ${res.oldNumber} -> ${res.newNumber}`);
+            banner.classList.add('hidden');
+            (window as any).showToast(`Consecutivo actualizado de ${res.oldNumber} a ${res.newNumber}. Ya puedes editar y firmar.`, 'success', 6000);
+          } else {
+            throw new Error(res?.message || 'No se pudo reasignar el consecutivo.');
+          }
+        } catch (err: any) {
+          (window as any).showToast(err?.message || 'Error al reasignar consecutivo.', 'error');
+          if (btnReassign) {
+            btnReassign.disabled = false;
+            btnReassign.innerHTML = `<i class="fas fa-arrow-up-right-from-square mr-1"></i> Reasignar a ${(window as any).esc(nextFormatted)}`;
+          }
+        }
+      });
+    }
+  };
+  checkLaggingConsecutive();
   if (typeof (window as any).soUpdateSaveButton === 'function') {
     (window as any).soUpdateSaveButton();
   }
@@ -4118,20 +4576,25 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
 
 // window.soSuggestDueDate está definido globalmente arriba.
 
+let _isSavingSalesInvoice = false;
 // --- Persistencia Borrador Factura ---
-async function saveInvoiceDraftWrapper(invoiceId: string | null, onDone: any = null, inv: any = null) {
-  const soConfig = await getSalesConfig();
-  const isMultiWhEnabled = soConfig.operational?.enable_multi_warehouse_billing === true;
-  const warehouses: any[] = (window as any).__soWarehousesCache || (await (window as any).API.getWarehouses(true).catch(() => []));
+async function saveInvoiceDraftWrapper(invoiceId: string | null, onDone: any = null, inv: any = null, existingLines: any[] = []) {
+  if (_isSavingSalesInvoice) return;
+  _isSavingSalesInvoice = true;
   const btn = document.getElementById('btn-save-so') as HTMLButtonElement;
   if (btn) {
     btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Procesando...';
+  }
+  try {
+  const soConfig = await getSalesConfig();
+  const isMultiWhEnabled = soConfig.operational?.enable_multi_warehouse_billing === true;
+  const warehouses: any[] = (window as any).__soWarehousesCache || (await (window as any).API.getWarehouses(true).catch(() => []));
+  if (btn) {
     btn.innerHTML = soConfig.operational.immediate_posting
       ? '<i class="fas fa-spinner fa-spin"></i> Contabilizando...'
       : '<i class="fas fa-spinner fa-spin"></i> Guardando...';
   }
-
-  try {
     const customerId = (document.getElementById('so-supplier') as HTMLInputElement)?.value;
     const date = (document.getElementById('so-date') as HTMLInputElement)?.value;
     const due = (document.getElementById('so-due-date') as HTMLInputElement)?.value;
@@ -4421,14 +4884,22 @@ async function saveInvoiceDraftWrapper(invoiceId: string | null, onDone: any = n
         const commSettingsRaw = await (window as any).API.getSetting('commission_settings_v1');
         const commSettings = commSettingsRaw ? JSON.parse(commSettingsRaw) : { method: 'dinamico' };
         if (commSettings.method === 'historico') {
-          const rules = await (window as any).pb.listAll('commission_rules', { filter: 'active=true' });
-          for (const line of lines) {
-            const matchedRule = rules.find((r: any) => r.seller_id === sellerId && r.product_id === line.product_id) ||
-                                rules.find((r: any) => !r.seller_id && r.product_id === line.product_id) ||
-                                rules.find((r: any) => r.seller_id === sellerId && r.type === 'total_sale') ||
-                                rules.find((r: any) => !r.seller_id && r.type === 'total_sale');
-            if (matchedRule) {
-              commissionAmount += (matchedRule.rate / 100) * (line.subtotal || 0);
+          const rules = await (window as any).pb.listAll('commission_rules', { filter: 'active=true', sort: 'priority,name' });
+          if (lines.length > 0) {
+            for (const line of lines) {
+              const matchedRule = rules.find((r: any) => r.seller_id === sellerId && r.product_id === line.product_id) ||
+                                  rules.find((r: any) => !r.seller_id && r.product_id === line.product_id) ||
+                                  rules.find((r: any) => r.seller_id === sellerId && r.type === 'total_sale') ||
+                                  rules.find((r: any) => !r.seller_id && r.type === 'total_sale');
+              if (matchedRule) {
+                commissionAmount += (Number(matchedRule.rate || 0) / 100) * Number(line.subtotal || 0);
+              }
+            }
+          } else {
+            const totalRule = rules.find((r: any) => r.seller_id === sellerId && r.type === 'total_sale') ||
+                              rules.find((r: any) => !r.seller_id && r.type === 'total_sale');
+            if (totalRule) {
+              commissionAmount = (Number(totalRule.rate || 0) / 100) * Number(subtotal || 0);
             }
           }
           commissionAmount = roundDec(commissionAmount);
@@ -4521,8 +4992,10 @@ async function saveInvoiceDraftWrapper(invoiceId: string | null, onDone: any = n
               headers: { 'Content-Type': 'application/json' }
             });
             if (res && res.success) {
-              const emailMsg = res.emailSent ? ' y correo enviado al cliente' : (res.emailError ? `. Aviso correo: ${res.emailError}` : '');
-              (window as any).showToast(`Factura ${number} firmada en DIAN, aprobada${emailMsg}`, res.emailError ? 'warning' : 'success', 6000);
+              const emailMsg = res.emailSent
+                ? ` y correo enviado a ${res.emailTo || 'cliente'}`
+                : (res.emailError ? `. Aviso correo: ${res.emailError}` : '');
+              (window as any).showToast(`Factura ${number} firmada en DIAN, aprobada${emailMsg}`, res.emailError ? 'warning' : 'success', 7000);
             } else {
               // Revertir contabilización y movimiento de inventario si falla la firma DIAN bajo el parámetro dian_dependent_posting
               await (window as any).API.rollbackInvoicePosting(effectiveInvoiceId, 'revertir_borrador', `Rechazo DIAN: ${res?.dianResponse || 'Error de emisión'}`).catch(() => {});
@@ -4563,7 +5036,10 @@ async function saveInvoiceDraftWrapper(invoiceId: string | null, onDone: any = n
               headers: { 'Content-Type': 'application/json' }
             });
             if (res && res.success) {
-              (window as any).showToast(`Nueva factura ${number} firmada en DIAN, aprobada y contabilizada correctamente`, 'success');
+              const emailMsg = res.emailSent
+                ? ` y correo enviado a ${res.emailTo || 'cliente'}`
+                : (res.emailError ? `. Aviso correo: ${res.emailError}` : '');
+              (window as any).showToast(`Nueva factura ${number} firmada en DIAN, aprobada y contabilizada${emailMsg}`, res.emailError ? 'warning' : 'success', 7000);
             } else {
               await (window as any).API.rollbackInvoicePosting(newInv.id, 'revertir_borrador', `Rechazo DIAN: ${res?.dianResponse || 'Error de emisión'}`).catch(() => {});
               await (window as any).pb.update('invoices', newInv.id, { status: 'draft', tx_id: '', inv_movement_id: '' });
@@ -4615,11 +5091,10 @@ async function saveInvoiceDraftWrapper(invoiceId: string | null, onDone: any = n
   } catch (err: any) {
     (window as any).showToast(err.message || 'Error al guardar factura', 'error');
   } finally {
+    _isSavingSalesInvoice = false;
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = soConfig.operational.immediate_posting
-        ? '<i class="fas fa-check-double mr-1"></i> Guardar y Contabilizar'
-        : '<i class="fas fa-floppy-disk mr-1"></i> Guardar Borrador';
+      btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Guardar';
     }
   }
 }
@@ -6046,7 +6521,7 @@ window.viewSalesInvoiceDetail = async function(id: string) {
                   <span>Eliminar Borrador</span>
                 </button>
               ` : ''}
-              ${(inv.status === 'posted' && !isNC) ? `
+              ${(inv.status === 'posted' && !isNC && !isDianSent) ? `
                 <div class="my-1 border-t border-gray-100"></div>
                 <button type="button" class="w-full text-left px-3.5 py-2 text-xs text-rose-700 hover:bg-rose-50 flex items-center gap-2.5 transition-colors font-medium" onclick="closeModal(); window.voidSalesInvoiceDirect('${inv.id}', '${inv.number}')">
                   <i class="fas fa-ban text-rose-600 w-4"></i>
@@ -6075,8 +6550,18 @@ window.emitInvoiceToDian = async function(txId: string, docNumber: string) {
     'Emitir a la DIAN',
     `¿Deseas firmar digitalmente y emitir la factura <strong>${docNumber}</strong> a la DIAN?<br><br>Esta acción enviará la información de la transacción y generará el XML UBL 2.1 firmado.`,
     async () => {
+      const progress = createSigningProgressOverlay(`Factura ${docNumber}`, false);
+      const refreshList = () => {
+        (window as any).closeModal();
+        if (typeof (window as any).reloadTab === 'function') {
+          (window as any).reloadTab('ventas');
+        } else {
+          (window as any).renderVentas();
+        }
+      };
       try {
-        (window as any).showToast('Generando y firmando XML UBL 2.1...', 'info');
+        progress.setStep('dian', 'active', 'Firmando XML UBL 2.1 y enviando ante la DIAN...');
+        progress.setStep('email', 'pending', 'Esperando respuesta de la DIAN...');
         const res = await (window as any).pb.send('/api/dian/emit', {
           method: 'POST',
           body: JSON.stringify({ txId: txId }),
@@ -6084,20 +6569,45 @@ window.emitInvoiceToDian = async function(txId: string, docNumber: string) {
         });
         
         if (res && res.success) {
-          const emailMsg = res.emailSent ? ' y enviada por correo al cliente' : (res.emailError ? `. Aviso correo: ${res.emailError}` : '');
-          (window as any).showToast(`Factura ${docNumber} emitida correctamente. Estado: ${res.status}${emailMsg}. ${res.simulated ? '(MODO SIMULADO)' : ''}`, res.emailError ? 'warning' : 'success', 6000);
-          (window as any).closeModal();
-          if (typeof (window as any).reloadTab === 'function') {
-            (window as any).reloadTab('ventas');
-          } else {
-            (window as any).renderVentas();
-          }
+          progress.setStep('dian', 'done', `Estado DIAN: ${res.status || 'aceptada'}${res.simulated ? ' (Simulado)' : ''}`);
+          progress.setStep(
+            'email',
+            res.emailSent ? 'done' : 'warning',
+            res.emailSent ? `Enviado a ${res.emailTo || 'cliente'}` : (res.emailError || 'No se pudo enviar automáticamente')
+          );
+          progress.finish({
+            ok: true,
+            title: `Factura ${docNumber} firmada`,
+            subtitle: 'Proceso de emisión electrónica completado.',
+            dianStatus: res.status || 'aceptada',
+            cufe: res.cufe || '',
+            emailSent: !!res.emailSent,
+            emailTo: res.emailTo || '',
+            emailError: res.emailError || '',
+            txId,
+            onClose: refreshList
+          });
         } else {
-          (window as any).showToast(`Error al emitir factura: ${res.dianResponse || 'Respuesta desconocida'}`, 'error');
+          const errMsg = res?.dianResponse || 'Respuesta desconocida';
+          progress.setStep('dian', 'error', errMsg);
+          progress.setStep('email', 'error', 'Cancelado por fallo en firma DIAN');
+          progress.finish({
+            ok: false,
+            title: `Error al firmar ${docNumber}`,
+            subtitle: 'La DIAN no aceptó el documento.',
+            errorMessage: errMsg
+          });
         }
       } catch (err: any) {
         const errMsg = err.response?.message || err.message || 'Error al emitir a la DIAN';
-        (window as any).showToast(errMsg, 'error');
+        progress.setStep('dian', 'error', errMsg);
+        progress.setStep('email', 'error', 'No se ejecutó el envío de correo');
+        progress.finish({
+          ok: false,
+          title: `Error al firmar ${docNumber}`,
+          subtitle: 'Ocurrió un inconveniente durante la emisión.',
+          errorMessage: errMsg
+        });
       }
     }
   );
@@ -6235,20 +6745,20 @@ window.duplicateSalesInvoice = async function(id: string) {
       ? activeBranchId
       : (currentUser?.default_branch_id || null);
 
-    // 6. Crear cabecera limpia para el duplicado en borrador
+    // 6. Preparar cabecera limpia para el duplicado (sin guardar en BD hasta que el usuario confirme)
     const header = {
       number: newNumber,
       customer_id: originalInv.customer_id,
       warehouse_id: originalInv.warehouse_id || null,
       seller_id: originalInv.seller_id || null,
-      commission_rate: originalInv.commission_rate || 0,
-      commission_amount: originalInv.commission_amount || 0,
+      commission_rate: 0,
+      commission_amount: 0,
       date: today,
       due_date: newDueDate,
       notes: `Duplicado de factura ${originalInv.number}. ${originalInv.notes || ''}`.trim(),
       payment_method: originalInv.payment_method || 'EFECTIVO',
-      payment_form: originalInv.payment_form || 'CONTADO',
-      payment_dian_code: originalInv.payment_dian_code || '1',
+      payment_form: (originalInv.payment_form === '2' || originalInv.payment_method === 'CREDITO') ? '2' : '1',
+      payment_dian_code: originalInv.payment_dian_code || '10',
       bank_account_id: originalInv.bank_account_id || null,
       po_number: originalInv.po_number || '',
       remision_number: originalInv.remision_number || '',
@@ -6259,6 +6769,7 @@ window.duplicateSalesInvoice = async function(id: string) {
       ret_total: originalInv.ret_total || 0,
       total: originalInv.total || 0,
       payable_total: originalInv.payable_total || 0,
+      ret_mode: originalInv.ret_mode || 'header',
       ret_rule_renta_id: originalInv.ret_rule_renta_id || null,
       ret_rule_ica_id: originalInv.ret_rule_ica_id || null,
       ret_rule_iva_id: originalInv.ret_rule_iva_id || null,
@@ -6267,6 +6778,7 @@ window.duplicateSalesInvoice = async function(id: string) {
       sales_order_id: null,
       cross_doc_ref: null,
       branch_id: targetBranchId || originalInv.branch_id || null,
+      third_party_branch_id: originalInv.third_party_branch_id || null,
       has_pending_delivery: originalInv.has_pending_delivery || false,
       delivery_fulfillment_status: originalInv.has_pending_delivery ? 'PENDIENTE' : 'NO_REQUIERE',
       status: 'draft',
@@ -6276,6 +6788,7 @@ window.duplicateSalesInvoice = async function(id: string) {
     // 7. Preparar las líneas de la factura
     const lines = originalLines.map((l: any) => ({
       product_id: l.product_id,
+      warehouse_id: l.warehouse_id || originalInv.warehouse_id || null,
       qty: l.qty,
       unit_price: l.unit_price,
       iva_rate: l.iva_rate,
@@ -6283,18 +6796,25 @@ window.duplicateSalesInvoice = async function(id: string) {
       subtotal: l.subtotal,
       total: l.total,
       discount_rate: l.discount_rate || 0,
+      discount_pct: l.discount_pct ?? l.discount_rate ?? 0,
       discount_amount: l.discount_amount || 0,
+      account_id: l.account_id || null,
+      ret_rule_id: l.ret_rule_id || null,
+      description: l.description || '',
+      item_notes: l.item_notes || '',
       notes: l.notes || '',
       cost_price: l.cost_price || 0,
+      lot_id: l.lot_id || null,
+      lot_number: l.lot_number || '',
+      pallet_id: l.pallet_id || null,
+      pallet_code: l.pallet_code || '',
+      boxes_qty: l.boxes_qty || 0,
     }));
 
-    // 8. Crear la nueva factura en borrador
-    const newInv = await (window as any).API.createInvoice(header, lines);
-
-    (window as any).showToast?.(`Factura duplicada con éxito bajo el consecutivo ${newNumber}`, 'success');
-
-    // 9. Abrir de inmediato el formulario de edición
-    await openSalesForm(newInv.id, () => ((window as any).reloadTab ? (window as any).reloadTab('ventas') : renderVentas()));
+    // 8. Abrir el formulario precargado como nueva factura (respeta parámetros de contabilización/firma y evita borradores huérfanos)
+    (window as any).__soPreservedState = { inv: header, lines };
+    (window as any).showToast?.(`Factura ${originalInv.number} cargada como duplicado. Revisa y guarda para confirmar.`, 'info');
+    await openSalesForm(null, () => ((window as any).reloadTab ? (window as any).reloadTab('ventas') : renderVentas()));
 
   } catch (err: any) {
     console.error("Error al duplicar factura:", err);
@@ -6323,52 +6843,101 @@ window.contabilizarVenta = function(id: string, number: string, isElectronic: bo
     async () => {
       if (_isPostingSalesInvoice) return;
       _isPostingSalesInvoice = true;
-      try {
-        const isDianDep = !!(window as any).__soConfig?.operational?.dian_dependent_posting;
-        if (isElectronic && isDianDep) {
-          await (window as any).API.validateInvoiceForDianEmit(id);
-        }
-        await (window as any).API.postInvoice(id);
-        if (isElectronic) {
-          try {
-            (window as any).showToast('Generando y firmando XML UBL 2.1...', 'info');
-            const updatedInv = await (window as any).pb.get('invoices', id);
-            const res = await (window as any).pb.send('/api/dian/emit', {
-              method: 'POST',
-              body: JSON.stringify({ txId: updatedInv.tx_id }),
-              headers: { 'Content-Type': 'application/json' }
-            });
-            if (res && res.success) {
-              const emailMsg = res.emailSent ? ' y correo enviado al cliente' : (res.emailError ? `. Aviso correo: ${res.emailError}` : '');
-              (window as any).showToast(`Factura ${number} firmada en DIAN, aprobada${emailMsg}`, res.emailError ? 'warning' : 'success', 6000);
-            } else {
-              if (isDianDep) {
-                await (window as any).API.rollbackInvoicePosting(id, 'revertir_borrador', `Emisión rechazada: ${res?.dianResponse || 'Error'}`).catch(() => {});
-                await (window as any).pb.update('invoices', id, { status: 'draft', tx_id: '', inv_movement_id: '' });
-                (window as any).showToast(`Emisión DIAN rechazada. La contabilización e inventario fueron cancelados y el documento permaneció en borrador: ${res?.dianResponse || 'Error de emisión'}`, 'error');
-              } else {
-                (window as any).showToast(`Factura contabilizada localmente, pero falló envío DIAN: ${res?.dianResponse || 'Error de emisión'}`, 'warning');
-              }
-            }
-          } catch (dianErr: any) {
-            if (isDianDep) {
-              await (window as any).API.rollbackInvoicePosting(id, 'revertir_borrador', `Error DIAN: ${dianErr.message}`).catch(() => {});
-              await (window as any).pb.update('invoices', id, { status: 'draft', tx_id: '', inv_movement_id: '' });
-              (window as any).showToast(`Error al emitir a la DIAN. La contabilización e inventario fueron cancelados y el documento permaneció en borrador: ${dianErr.message}`, 'error');
-            } else {
-              (window as any).showToast(`Factura contabilizada localmente, pero falló envío DIAN: ${dianErr.message}`, 'warning');
-            }
-          }
-        } else {
-          (window as any).showToast(`Factura ${number} contabilizada exitosamente con Kardex y COGS`, 'success');
-        }
+      const progress = isElectronic ? createSigningProgressOverlay(`Factura ${number}`, true) : null;
+      const refreshList = () => {
         if (typeof (window as any).reloadTab === 'function') {
           (window as any).reloadTab('ventas');
         } else {
           renderVentas();
         }
+      };
+      try {
+        const isDianDep = !!(window as any).__soConfig?.operational?.dian_dependent_posting;
+        if (isElectronic && isDianDep) {
+          progress?.setStep('post', 'active', 'Validando requisitos DIAN y contabilizando...');
+          await (window as any).API.validateInvoiceForDianEmit(id);
+        }
+        const postRes = await (window as any).API.postInvoice(id);
+        progress?.setStep('post', 'done', 'Asiento contable aprobado y Kardex actualizado');
+
+        if (isElectronic) {
+          try {
+            progress?.setStep('dian', 'active', 'Firmando XML UBL 2.1 y enviando ante la DIAN...');
+            const resolvedTxId = postRes?.tx?.id || postRes?.inv?.tx_id || (await (window as any).pb.get('invoices', id)).tx_id;
+            const res = await (window as any).pb.send('/api/dian/emit', {
+              method: 'POST',
+              body: JSON.stringify({ txId: resolvedTxId }),
+              headers: { 'Content-Type': 'application/json' }
+            });
+            if (res && res.success) {
+              progress?.setStep('dian', 'done', `Estado DIAN: ${res.status || 'aceptada'}`);
+              progress?.setStep(
+                'email',
+                res.emailSent ? 'done' : 'warning',
+                res.emailSent ? `Enviado a ${res.emailTo || 'cliente'}` : (res.emailError || 'No se pudo enviar automáticamente')
+              );
+              progress?.finish({
+                ok: true,
+                title: `Factura ${number} firmada y contabilizada`,
+                subtitle: 'Proceso completado exitosamente.',
+                dianStatus: res.status || 'aceptada',
+                cufe: res.cufe || '',
+                emailSent: !!res.emailSent,
+                emailTo: res.emailTo || '',
+                emailError: res.emailError || '',
+                txId: resolvedTxId,
+                onClose: refreshList
+              });
+            } else {
+              const errMsg = res?.dianResponse || 'Error de emisión';
+              if (isDianDep) {
+                await (window as any).API.rollbackInvoicePosting(id, 'revertir_borrador', `Emisión rechazada: ${errMsg}`).catch(() => {});
+                await (window as any).pb.update('invoices', id, { status: 'draft', tx_id: '', inv_movement_id: '' });
+              }
+              progress?.setStep('dian', 'error', errMsg);
+              progress?.setStep('email', 'error', 'Cancelado por rechazo DIAN');
+              progress?.finish({
+                ok: false,
+                title: `Firma DIAN rechazada (${number})`,
+                subtitle: isDianDep ? 'Contabilización e inventario revertidos a borrador.' : 'Contabilizada localmente, falló envío DIAN.',
+                errorMessage: errMsg,
+                onClose: refreshList
+              });
+            }
+          } catch (dianErr: any) {
+            const errMsg = dianErr?.message || 'Error de emisión';
+            if (isDianDep) {
+              await (window as any).API.rollbackInvoicePosting(id, 'revertir_borrador', `Error DIAN: ${errMsg}`).catch(() => {});
+              await (window as any).pb.update('invoices', id, { status: 'draft', tx_id: '', inv_movement_id: '' });
+            }
+            progress?.setStep('dian', 'error', errMsg);
+            progress?.setStep('email', 'error', 'No se ejecutó el envío de correo');
+            progress?.finish({
+              ok: false,
+              title: `Error al emitir ${number}`,
+              subtitle: isDianDep ? 'Contabilización e inventario revertidos a borrador.' : 'Contabilizada localmente, falló envío DIAN.',
+              errorMessage: errMsg,
+              onClose: refreshList
+            });
+          }
+        } else {
+          (window as any).showToast(`Factura ${number} contabilizada exitosamente con Kardex y COGS`, 'success');
+          refreshList();
+        }
       } catch (err: any) {
-        (window as any).showToast(err.message || 'Error al contabilizar', 'error');
+        if (progress) {
+          progress.setStep('post', 'error', err.message || 'Error al contabilizar');
+          progress.setStep('dian', 'error', 'Detenido');
+          progress.setStep('email', 'error', 'Detenido');
+          progress.finish({
+            ok: false,
+            title: `Error al procesar ${number}`,
+            subtitle: 'No se pudo completar la contabilización.',
+            errorMessage: err.message || 'Error al contabilizar'
+          });
+        } else {
+          (window as any).showToast(err.message || 'Error al contabilizar', 'error');
+        }
       } finally {
         _isPostingSalesInvoice = false;
       }
@@ -6548,7 +7117,7 @@ window.openSoActionMenu = function(e: MouseEvent, invData: any) {
     </button>
   `;
 
-  if (isPosted && !isNC && (window as any).can('canWrite')) {
+  if (isPosted && !isNC && !invData.isSigned && (window as any).can('canWrite')) {
     itemsHtml += `
       <button type="button" class="w-full text-left px-3.5 py-2 text-xs text-amber-800 hover:bg-amber-50 flex items-center gap-2.5 transition-colors font-medium" onclick="document.getElementById('so-row-action-floating-menu')?.remove(); window.revertSalesInvoiceToDraftDirect('${invData.id}', '${invData.number}')">
         <i class="fas fa-rotate-left text-amber-600 w-4"></i>
@@ -6565,7 +7134,7 @@ window.openSoActionMenu = function(e: MouseEvent, invData: any) {
         <span>Eliminar Borrador</span>
       </button>
     `;
-  } else if (isPosted && !isNC) {
+  } else if (isPosted && !isNC && !invData.isSigned) {
     itemsHtml += `
       <div class="my-1 border-t border-gray-100"></div>
       <button type="button" class="w-full text-left px-3.5 py-2 text-xs text-rose-700 hover:bg-rose-50 flex items-center gap-2.5 transition-colors font-medium" onclick="document.getElementById('so-row-action-floating-menu')?.remove(); window.voidSalesInvoiceDirect('${invData.id}', '${invData.number}')">

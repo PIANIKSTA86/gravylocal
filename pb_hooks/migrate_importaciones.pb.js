@@ -528,6 +528,33 @@ onBootstrap((e) => {
     console.log("[GRAVY-IMPORTACIONES] Error al extender tx_lines.import_concept: " + err);
   }
 
+  // Asegurar campos de contenedores esperados en imports
+  try {
+    const impCol = $app.findCollectionByNameOrId("imports");
+    const impFields = new Set(impCol.fields.fieldNames());
+    let needsSaveCont = false;
+    if (!impFields.has("containers_detail")) {
+      impCol.fields.add(new JSONField({ name: "containers_detail", required: false, maxSize: 2000000 }));
+      needsSaveCont = true;
+    } else {
+      const cdField = impCol.fields.getByName("containers_detail");
+      if (cdField && (!cdField.maxSize || cdField.maxSize <= 0)) {
+        cdField.maxSize = 2000000;
+        needsSaveCont = true;
+      }
+    }
+    if (!impFields.has("containers_total")) {
+      impCol.fields.add(new NumberField({ name: "containers_total", required: false, min: 0 }));
+      needsSaveCont = true;
+    }
+    if (needsSaveCont) {
+      $app.save(impCol);
+      console.log("[GRAVY-IMPORTACIONES] Campos de contenedores agregados/actualizados en imports.");
+    }
+  } catch (err) {
+    console.log("[GRAVY-IMPORTACIONES] Error al extender imports con contenedores: " + err);
+  }
+
   // Asegurar índices
   try {
     $app.nonconcurrentDB()
@@ -557,3 +584,36 @@ routerAdd("GET", "/api/gravy/migrate-bank-fees", (c) => {
     return c.json(500, { error: String(err) });
   }
 });
+
+// Generación atómica de consecutivo en backend para evitar colisiones por concurrencia
+onRecordCreate((e) => {
+  const rec = e.record;
+  const rawNum = String(rec.get("number") || "").trim();
+  if (!rawNum || rawNum.toUpperCase() === "AUTO") {
+    $app.runInTransaction((txApp) => {
+      let nextSeq = 1;
+      let settingRec = null;
+      try {
+        settingRec = txApp.findFirstRecordByFilter("settings", 'key="import_consecutive"');
+        nextSeq = (parseInt(String(settingRec.get("value") || "0"), 10) || 0) + 1;
+      } catch (_) {
+        const settingsCol = txApp.findCollectionByNameOrId("settings");
+        settingRec = new Record(settingsCol, { key: "import_consecutive", value: "0" });
+      }
+      let candidate = "IMP-" + String(nextSeq).padStart(6, "0");
+      while (true) {
+        try {
+          txApp.findFirstRecordByFilter("imports", `number="${candidate}"`);
+          nextSeq++;
+          candidate = "IMP-" + String(nextSeq).padStart(6, "0");
+        } catch (_) {
+          break;
+        }
+      }
+      settingRec.set("value", String(nextSeq));
+      txApp.save(settingRec);
+      rec.set("number", candidate);
+    });
+  }
+  e.next();
+}, "imports");

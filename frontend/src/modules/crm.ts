@@ -6,6 +6,8 @@
 
 'use strict';
 
+import { filterEmployeesByRole } from '../utils/employee-roles';
+
 import { Chart, registerables } from 'chart.js';
 Chart.register(...registerables);
 
@@ -73,9 +75,14 @@ function _repaintCrmScreen(c: HTMLElement, deals: Deal[], clients: any[]) {
   c.innerHTML = `
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Seguimiento de Ventas (CRM)</h3>
-        <p class="text-sm" style="color:#6B7280">Gestiona y rastrea el progreso del pipeline de ventas por cliente.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Pipeline de Ventas (CRM)',
+          whatIs: 'Tablero visual de oportunidades comerciales por etapa de negociación.',
+          purpose: 'Dar seguimiento a prospectos, actividades de contacto y pronóstico de cierre.',
+          howItWorks: 'Crea oportunidades, registra llamadas/reuniones en la línea de tiempo y muévelas entre etapas.',
+        })}
       </div>
       <div class="flex gap-2">
         <button class="btn btn-secondary text-blue-700" style="border-color:#3B82F6; background:#fff" id="btn-crm-reports"><i class="fas fa-chart-pie mr-1"></i> Reportes e Indicadores</button>
@@ -649,7 +656,7 @@ async function _loadCrmTimeline(dealId: string) {
 // Formulario Oportunidad (Crear / Editar)
 async function _openDealForm(deal: Deal | null = null, onDone: any = null) {
   const clients = (window as any)._crmClientsList || [];
-  const sellers = clients.filter((c: any) => c.type === 'EMPLEADO');
+  const sellers = filterEmployeesByRole(clients, 'VENDEDOR');
 
   const formHtml = `
     <div class="space-y-4 text-sm" style="color:#374151">
@@ -1056,7 +1063,7 @@ async function _openDealForm(deal: Deal | null = null, onDone: any = null) {
 async function _openCrmReportsModal() {
   const deals: Deal[] = (window as any)._crmDealsList || [];
   const clients: any[] = (window as any)._crmClientsList || [];
-  const sellers = clients.filter((c: any) => c.type === 'EMPLEADO');
+  const sellers = filterEmployeesByRole(clients, 'VENDEDOR');
 
   // Métricas Generales
   const totalValue = deals.reduce((acc, d) => acc + (d.value || 0), 0);

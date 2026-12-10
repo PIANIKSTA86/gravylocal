@@ -7,6 +7,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const puppeteer = require('puppeteer-extra');
 let QRCode = null;
 try {
@@ -15,7 +16,60 @@ try {
   console.warn('[GRAVY WHATSAPP] qrcode no disponible:', e.message);
 }
 
-const chromePath = 'C:\\Users\\JULIAN\\.cache\\puppeteer\\chrome\\win64-157.0.8103.50\\chrome-win64\\chrome.exe';
+/**
+ * Resolves Chrome/Chromium executable path across Windows, Linux (incl. ARM64), and macOS.
+ */
+function resolveChromePath() {
+  const envPath = process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH;
+  if (envPath && fs.existsSync(envPath)) {
+    return envPath;
+  }
+
+  const candidates = [];
+  if (process.platform === 'win32') {
+    const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
+    const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(
+      path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(programFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(programFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+    );
+  } else if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium'
+    );
+  } else {
+    candidates.push(
+      '/usr/bin/chromium-browser',
+      '/usr/bin/chromium',
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/snap/bin/chromium'
+    );
+  }
+
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  try {
+    if (typeof puppeteer.executablePath === 'function') {
+      const pPath = puppeteer.executablePath();
+      if (pPath && fs.existsSync(pPath)) {
+        return pPath;
+      }
+    }
+  } catch (_) {}
+
+  return null;
+}
+
 const sessionDir = path.resolve(__dirname, '..', 'DatosReferencia', 'whatsapp_session');
 const tempDir = path.resolve(__dirname, '..', 'DatosReferencia', 'temp_whatsapp');
 
@@ -155,10 +209,12 @@ async function initWhatsApp(forceRestart = false) {
   lastError = null;
 
   try {
-    console.log('[GRAVY WHATSAPP] Iniciando navegador seguro Chromium...');
-    browserInstance = await puppeteer.launch({
+    const resolvedChromePath = resolveChromePath();
+    console.log(
+      `[GRAVY WHATSAPP] Iniciando navegador seguro Chromium (${resolvedChromePath || 'default de Puppeteer'})...`
+    );
+    const launchOptions = {
       headless: true,
-      executablePath: chromePath,
       userDataDir: sessionDir,
       args: [
         '--no-sandbox',
@@ -167,7 +223,11 @@ async function initWhatsApp(forceRestart = false) {
         '--disable-gpu',
         '--no-first-run'
       ]
-    });
+    };
+    if (resolvedChromePath) {
+      launchOptions.executablePath = resolvedChromePath;
+    }
+    browserInstance = await puppeteer.launch(launchOptions);
 
     browserInstance.on('disconnected', () => {
       console.warn('[GRAVY WHATSAPP] Navegador desconectado o cerrado.');

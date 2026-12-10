@@ -422,7 +422,14 @@ var executeTransactionPdfArchiving = function(txRecord) {
     } catch (_) {}
   }
 
-  // 3. Obtener Líneas Contables de tx_lines
+  // 3. Obtener Líneas Contables de tx_lines (con caché en memoria de cuentas y terceros)
+  const nowMs = Date.now();
+  if (!globalThis.__archivePdfCache || (nowMs - globalThis.__archivePdfCache.ts) > 60000) {
+    globalThis.__archivePdfCache = { ts: nowMs, accounts: {}, settings: {} };
+  }
+  const pdfCache = globalThis.__archivePdfCache;
+  const thirdCache = {};
+
   let lines = [];
   try {
     const lineRecords = $app.findRecordsByFilter(
@@ -441,22 +448,35 @@ var executeTransactionPdfArchiving = function(txRecord) {
       const accId = lr.get("account_id");
 
       if (accId) {
-        try {
-          const accRec = $app.findRecordById("accounts", accId);
-          if (accRec) {
-            accCode = accRec.get("code") || "";
-            accName = accRec.get("name") || "";
-          }
-        } catch (_) {}
+        if (!pdfCache.accounts[accId]) {
+          try {
+            const accRec = $app.findRecordById("accounts", accId);
+            if (accRec) {
+              pdfCache.accounts[accId] = {
+                code: accRec.get("code") || "",
+                name: accRec.get("name") || ""
+              };
+            }
+          } catch (_) {}
+        }
+        if (pdfCache.accounts[accId]) {
+          accCode = pdfCache.accounts[accId].code;
+          accName = pdfCache.accounts[accId].name;
+        }
       }
 
       let lineThirdName = "";
       const lineThirdId = lr.get("third_party_id");
       if (lineThirdId) {
-        try {
-          const ltRec = $app.findRecordById("third_parties", lineThirdId);
-          if (ltRec) lineThirdName = ltRec.get("name") || "";
-        } catch (_) {}
+        if (!thirdCache.hasOwnProperty(lineThirdId)) {
+          try {
+            const ltRec = $app.findRecordById("third_parties", lineThirdId);
+            thirdCache[lineThirdId] = ltRec ? (ltRec.get("name") || "") : "";
+          } catch (_) {
+            thirdCache[lineThirdId] = "";
+          }
+        }
+        lineThirdName = thirdCache[lineThirdId];
       }
 
       lines.push({
@@ -472,13 +492,14 @@ var executeTransactionPdfArchiving = function(txRecord) {
     console.error("[ArchivePDF] Error leyendo tx_lines para tx " + txId + ":", err);
   }
 
-  // 4. Obtener Datos de la Empresa (Settings)
+  // 4. Obtener Datos de la Empresa (Settings con caché TTL 60s)
   const getSetting = function(key, fallback) {
+    if (pdfCache.settings.hasOwnProperty(key)) return pdfCache.settings[key];
     try {
       const r = $app.findFirstRecordByFilter("settings", "key = {:k}", { k: key });
-      if (r && r.get("value")) return r.get("value");
-      const r2 = $app.findFirstRecordByFilter("settings", "key = '" + key + "'");
-      return r2 && r2.get("value") ? r2.get("value") : fallback;
+      const val = (r && r.get("value")) ? r.get("value") : fallback;
+      pdfCache.settings[key] = val;
+      return val;
     } catch (_) {
       return fallback;
     }

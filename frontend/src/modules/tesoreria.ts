@@ -570,7 +570,7 @@ async function renderTesoListado(c: HTMLElement, tipo: 'RC' | 'CE') {
             <td class="p-3 font-medium text-gray-800">${_esc(i.expand?.third_party_id?.name || 'N/A')}</td>
             <td class="p-3 font-mono font-bold text-right text-gray-900">${amount > 0 ? _fmt(amount) : '—'}</td>
             <td class="p-3 text-gray-500 text-sm max-w-xs truncate" title="${_esc(i.description)}">${_esc(i.description || '—')}</td>
-            <td class="p-3 text-center"><span class="badge ${i.status==='active'?'badge-green':'badge-gray'}">${i.status === 'active' ? 'Activo' : _esc(i.status)}</span></td>
+            <td class="p-3 text-center"><span class="badge ${i.status==='active'?'badge-green':'badge-gray'}">${i.status === 'active' ? 'Activo' : _esc((window as any).translateStatus ? (window as any).translateStatus(i.status) : i.status)}</span></td>
             <td class="p-3 text-center">
               <div class="flex items-center justify-center gap-1">
                 <button title="Ver detalle" data-tx-id="${_esc(i.id)}" data-tx-tipo="${tipo}"
@@ -590,9 +590,14 @@ async function renderTesoListado(c: HTMLElement, tipo: 'RC' | 'CE') {
 
     c.innerHTML = `
       <div class="flex items-center justify-between mb-4">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold text-gray-800">${title}</h3>
-          <p class="text-sm text-gray-500">Historial de ${isRecaudo ? 'recaudos aplicados' : 'pagos emitidos'} en el período seleccionado.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: title,
+            whatIs: `Historial de ${isRecaudo ? 'recaudos aplicados a cartera' : 'pagos emitidos a proveedores'}.`,
+            purpose: 'Controlar flujo de caja, medios de pago mixtos y saldos pendientes por tercero o inmueble.',
+            howItWorks: 'Filtra por período o busca por número/tercero; crea nuevos comprobantes o carga masiva desde el botón superior.',
+          })}
         </div>
         <div class="flex gap-2">
           ${isRecaudo && _isPhModuleActive() ? `<button class="btn btn-outline" onclick="window._openMassRCModal()"><i class="fas fa-file-upload mr-2"></i>Carga Masiva (PH)</button>` : ''}

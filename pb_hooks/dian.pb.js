@@ -14,6 +14,46 @@ function getSetting(key, defaultValue) {
 }
 globalThis.getSetting = getSetting;
 
+/**
+ * Activa el comprobante contable (draft -> active) al firmar/aceptar un DSE si
+ * `doc_soporte_config_v1.operational.immediate_posting` está habilitado.
+ */
+function activateDsTransactionIfImmediate(txId) {
+  if (!txId) return;
+  try {
+    const rawCfg = getSetting("doc_soporte_config_v1", "");
+    if (!rawCfg) return;
+    const parsed = JSON.parse(rawCfg);
+    if (!parsed || !parsed.operational || !parsed.operational.immediate_posting) return;
+    const txRec = $app.findRecordById("transactions", txId);
+    if (txRec && txRec.getString("status") === "draft") {
+      txRec.set("status", "active");
+      $app.save(txRec);
+      console.log("[GRAVY HOOK] Transacción DSE activada por contabilización inmediata:", txId);
+    }
+  } catch (eAct) {
+    console.warn("[GRAVY HOOK] Error al activar transacción DSE:", eAct);
+  }
+}
+globalThis.activateDsTransactionIfImmediate = activateDsTransactionIfImmediate;
+
+/**
+ * Actualiza `dian_resolutions.current_number` si el consecutivo aceptado supera al actual.
+ */
+function updateResolutionCurrentNumber(resolution, docNum) {
+  if (!resolution || !docNum) return;
+  try {
+    const m = String(docNum).trim().match(/(\d+)$/);
+    if (!m) return;
+    const numInt = parseInt(m[1], 10);
+    if (!isNaN(numInt) && numInt > (resolution.getInt("current_number") || 0)) {
+      resolution.set("current_number", numInt);
+      $app.save(resolution);
+    }
+  } catch (_) {}
+}
+globalThis.updateResolutionCurrentNumber = updateResolutionCurrentNumber;
+
 function ensureDianLogsTable() {
   try {
     $app.db().newQuery(`
@@ -332,6 +372,22 @@ globalThis.sendInvoiceEmailHelper = sendInvoiceEmailHelper;
 
 routerAdd('POST', '/api/dian/emit', (e) => {
 
+  function invokeEmailHelper(targetTxId) {
+    let fnSend = null;
+    try {
+      const p = `${__hooks}/dian_mailer.js`;
+      if (typeof require.resolve === 'function') delete require.cache[require.resolve(p)];
+      const { sendInvoiceEmailHelper: mailerHelper } = require(`${__hooks}/dian_mailer.js`);
+      fnSend = mailerHelper;
+    } catch (_) {}
+    if (!fnSend && typeof sendInvoiceEmailHelper === 'function') fnSend = sendInvoiceEmailHelper;
+    if (!fnSend && typeof globalThis.sendInvoiceEmailHelper === 'function') fnSend = globalThis.sendInvoiceEmailHelper;
+    if (!fnSend) {
+      throw new Error("El servicio de envío de correos (sendInvoiceEmailHelper) no está disponible.");
+    }
+    return fnSend(targetTxId);
+  }
+
   function getSetting(key, defaultValue) {
     try {
       const r = $app.findFirstRecordByFilter("settings", "key = '" + key.replace(/'/g, "''") + "'");
@@ -402,7 +458,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
     const pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
     let suma = 0;
     const len = cleanNit.length;
-    for (let i = 0; i < len; i++) {
+    for (let i = 0; i < len && i < pesos.length; i++) {
       const digito = parseInt(cleanNit.charAt(len - 1 - i), 10);
       suma += digito * pesos[i];
     }
@@ -1984,19 +2040,17 @@ routerAdd('POST', '/api/dian/emit', (e) => {
     let authRecord = null;
     try { authRecord = e.auth; } catch (_) {}
     if (!authRecord) {
-      try { authRecord = $apis.requestInfo(e).authRecord; } catch (_) {}
-    }
-    if (!authRecord) {
-      try { if (e.hasSuperuserAuth && e.hasSuperuserAuth()) authRecord = true; } catch (_) {}
-    }
-    if (!authRecord) {
-      try {
-        const remoteIp = e.requestInfo()?.remoteIp || "";
-        if (remoteIp === "127.0.0.1" || remoteIp === "::1" || !remoteIp) authRecord = true;
-      } catch (_) {}
+      try { authRecord = $apis.requestInfo(e).auth; } catch (_) {}
     }
     if (!authRecord) {
       e.json(401, { message: "Autenticación requerida." });
+      return;
+    }
+    const authCol = authRecord.collection ? authRecord.collection().name : "";
+    const authRole = authCol === "_superusers" ? "superadmin" : String(authRecord.getString ? authRecord.getString("role") : "").toLowerCase();
+    const allowedEmitRoles = ["superadmin", "administrador", "admin", "contador", "auxiliar", "cajero", "vendedor"];
+    if (allowedEmitRoles.indexOf(authRole) === -1) {
+      e.json(403, { message: "Permisos insuficientes para emitir documentos electrónicos DIAN." });
       return;
     }
     
@@ -2406,7 +2460,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
       });
       return;
     } else {
-      const lines = $app.findRecordsByFilter("tx_lines", "tx_id = '" + txId + "'", "line_order");
+      const lines = $app.findRecordsByFilter("tx_lines", "tx_id = '" + realTxId.replace(/'/g, "''") + "'", "line_order");
       let lineIdx = 1;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
@@ -2416,8 +2470,8 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           if (accRec) accCode = String(accRec.getString("code") || "").trim();
         } catch (_) {}
 
-        // PROHIBICIÓN ESTRICTA: Ignorar cuentas de Cartera (13), Inventario (14), Bancos/Efectivo (11) y Costo de Ventas (61/62/7)
-        if (accCode.startsWith("13") || accCode.startsWith("14") || accCode.startsWith("11") || accCode.startsWith("6") || accCode.startsWith("7")) {
+        // PROHIBICIÓN ESTRICTA: Ignorar cuentas de Cartera (13), Inventario (14), Bancos/Efectivo (11), Impuestos/Retenciones (2408/2365/2367/2368/1355) y Costo de Ventas (61/62/7)
+        if (accCode.startsWith("13") || accCode.startsWith("14") || accCode.startsWith("11") || accCode.startsWith("2408") || accCode.startsWith("2365") || accCode.startsWith("2367") || accCode.startsWith("2368") || accCode.startsWith("6") || accCode.startsWith("7")) {
           continue;
         }
 
@@ -2499,15 +2553,28 @@ routerAdd('POST', '/api/dian/emit', (e) => {
     }
 
     let cajaName = "Caja1";
-    const posShiftId = tx.getString("pos_shift_id");
+    let terminalNumber = "POS-01";
+    let cashierName = "Cajero POS";
+    let sellerName = "";
+    const posShiftId = tx.getString("pos_shift_id") || (invoice ? invoice.getString("pos_shift_id") : "");
     if (posShiftId) {
       try {
         const shift = $app.findRecordById("pos_shifts", posShiftId);
+        const shiftUserId = shift.getString("user_id");
+        if (shiftUserId) {
+          try {
+            const shiftUser = $app.findRecordById("users", shiftUserId);
+            if (shiftUser) {
+              cashierName = sanitizeName(shiftUser.getString("name") || shiftUser.getString("email")) || "Cajero POS";
+            }
+          } catch (_) {}
+        }
         const regId = shift.getString("pos_register_id");
         if (regId) {
           const register = $app.findRecordById("pos_registers", regId);
           if (register) {
             cajaName = (register.getString("name") || "Caja1").replace(/\s+/g, "");
+            terminalNumber = register.getString("terminal_key") || register.getString("code") || cajaName || "POS-01";
           }
         }
       } catch (_) {}
@@ -2518,10 +2585,20 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           const register = $app.findRecordById("pos_registers", regId);
           if (register) {
             cajaName = (register.getString("name") || "Caja1").replace(/\s+/g, "");
+            terminalNumber = register.getString("terminal_key") || register.getString("code") || cajaName || "POS-01";
           }
         } catch (_) {}
       }
     }
+    if (invoice && invoice.getString("seller_id")) {
+      try {
+        const sellerRec = $app.findRecordById("third_parties", invoice.getString("seller_id"));
+        if (sellerRec) {
+          sellerName = sanitizeName(sellerRec.getString("name")) || "";
+        }
+      } catch (_) {}
+    }
+    if (!sellerName) sellerName = cashierName;
 
     let paymentForm = "1";
     let paymentDianCode = "10";
@@ -2807,7 +2884,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         pollAttempts++;
         console.log("[GRAVY HOOK] Consultando estado automática en Facturatech (Intento " + pollAttempts + ")...");
         
-        sleep(3000); // Wait 3 seconds
+        sleep(pollAttempts === 1 ? 1000 : 1500);
         
         try {
           const checkRes = $http.send({
@@ -2858,10 +2935,12 @@ routerAdd('POST', '/api/dian/emit', (e) => {
       // Auto-send email if accepted
       let emailSent = false;
       let emailError = null;
+      let emailTo = "";
       if (docRecord.getString("status") === "aceptada") {
         try {
-          sendInvoiceEmailHelper(realTxId || txId);
+          const emailRes = invokeEmailHelper(realTxId || txId);
           emailSent = true;
+          emailTo = (emailRes && emailRes.recipients) ? String(emailRes.recipients) : "";
         } catch (emailErr) {
           emailError = String(emailErr.message || emailErr);
           console.error("[GRAVY HOOK] Error al enviar correo automático Facturatech:", emailErr);
@@ -2874,6 +2953,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         cufe: docRecord.get("cufe"),
         dianResponse: docRecord.get("dian_response"),
         emailSent: emailSent,
+        emailTo: emailTo,
         emailError: emailError,
         simulated: !!responseData.simulated
       });
@@ -2964,6 +3044,16 @@ routerAdd('POST', '/api/dian/emit', (e) => {
     if (einvoiceMethod === "matias") {
       console.log("[GRAVY HOOK] Emitiendo documento electrónico vía MATIAS API...");
 
+      // Extraer datos de Operación DIAN Especial antes de construir líneas y totales
+      let specialOp = { type: 'standard' };
+      const rawNotesForSpecial = (invoice ? invoice.getString("notes") : "") || (tx ? tx.getString("description") : "");
+      const specialOpMatch = rawNotesForSpecial.match(/\[DIAN_SPECIAL_OP:(.*?)\]/);
+      if (specialOpMatch && specialOpMatch[1]) {
+        try {
+          specialOp = JSON.parse(specialOpMatch[1]);
+        } catch (_) {}
+      }
+
       // Determinar si es explícitamente sin referencia a factura previa
       const txDesc = tx ? tx.getString("description") : "";
       const invNotes = invoice ? (invoice.getString("notes") || "") : "";
@@ -2971,7 +3061,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
 
       // Determinar endpoint y tipo de documento MATIAS API
       let matiasEndpoint = "/invoice";
-      let matiasTypeDocId = 7; // Factura Electrónica estándar
+      let matiasTypeDocId = 7; // Factura Electrónica estándar (tabla accounting_documents de MATIAS API)
       let matiasOperationTypeId = mandanteInfo ? 3 : 1;
 
       if (isPOS) {
@@ -2993,6 +3083,12 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         matiasEndpoint = "/ds/document";
         matiasTypeDocId = 11; // Documento Soporte
         matiasOperationTypeId = 9;
+      }
+
+      if (specialOp.type === 'aiu') {
+        matiasOperationTypeId = 2; // Servicios AIU (DIAN 09)
+      } else if (specialOp.type === 'mandate') {
+        matiasOperationTypeId = 3; // Mandatos (DIAN 11)
       }
 
       // Mapeo oficial contra catálogo MATIAS API (GET /api/ubl2.1/identity-documents)
@@ -3020,15 +3116,33 @@ routerAdd('POST', '/api/dian/emit', (e) => {
 
       // Sanear teléfono para reglas estrictas de MATIAS API (numérico entre 7 y 15 dígitos)
       const rawPhone = String(custPhone || "").replace(/[^0-9]/g, "");
-      const validPhone = (rawPhone.length >= 7 && rawPhone.length <= 15) ? rawPhone : "3001234567";
+      const fallbackEmitterPhone = String(emitterPhone || "").replace(/[^0-9]/g, "");
+      const validPhone = (rawPhone.length >= 7 && rawPhone.length <= 15)
+        ? rawPhone
+        : ((fallbackEmitterPhone.length >= 7 && fallbackEmitterPhone.length <= 15) ? fallbackEmitterPhone : "3000000000");
 
-      // Líneas para MATIAS API
+      let posTaxMetaMap = {};
+      const posTaxMetaMatch = rawNotesForSpecial.match(/\[POS_TAX_META:(.*?)\]/);
+      if (posTaxMetaMatch && posTaxMetaMatch[1]) {
+        try {
+          const parsedMeta = JSON.parse(posTaxMetaMatch[1]);
+          if (parsedMeta && Array.isArray(parsedMeta.lines)) {
+            parsedMeta.lines.forEach((ml) => { posTaxMetaMap[Number(ml.idx)] = ml; });
+          }
+        } catch (_) {}
+      }
+
+      // Líneas para MATIAS API (respetando subtotal neto con descuentos de línea/promos y múltiples tributos)
       const matiasLines = items.map((it, idx) => {
+        const mTax = posTaxMetaMap[idx] || {};
         const uPrice = parseFloat(it.price != null ? it.price : (it.unitPrice || 0));
         const itemQty = parseFloat(it.qty || 1);
-        const itemLineTotal = parseFloat((itemQty * uPrice).toFixed(2));
+        const hasNetSub = it.subtotal != null && !isNaN(Number(it.subtotal)) && Number(it.subtotal) >= 0;
+        const itemLineTotal = hasNetSub ? parseFloat(Number(it.subtotal).toFixed(2)) : parseFloat((itemQty * uPrice).toFixed(2));
+        const effectiveUnitPrice = itemQty > 0 ? parseFloat((itemLineTotal / itemQty).toFixed(2)) : uPrice;
         const itemIvaRate = parseFloat(it.ivaRate || 0);
-        const itemIvaAmt = parseFloat((itemLineTotal * itemIvaRate / 100).toFixed(2));
+        const hasLineIva = it.ivaAmount != null && !isNaN(Number(it.ivaAmount)) && Number(it.ivaAmount) >= 0;
+        const itemIvaAmt = hasLineIva ? parseFloat(Number(it.ivaAmount).toFixed(2)) : parseFloat((itemLineTotal * itemIvaRate / 100).toFixed(2));
         let unitId = 70; // 94 - unidad por defecto
         const rawUnit = String(it.unit || "").trim().toUpperCase();
         if (rawUnit === "94" || rawUnit === "EA" || rawUnit === "UND" || rawUnit === "UNIDAD") unitId = 70;
@@ -3051,8 +3165,8 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           type_item_identification_id: 4, // Estándar de adopción del contribuyente
           type_item_identifications_id: 4,
           reference_price_id: 1,
-          price_amount: uPrice.toFixed(2),
-          base_quantity: String(itemQty)
+          price_amount: effectiveUnitPrice.toFixed(2),
+          base_quantity: "1"
         };
 
         if (isDS || isNDS) {
@@ -3066,13 +3180,54 @@ routerAdd('POST', '/api/dian/emit', (e) => {
             taxable_amount: itemLineTotal.toFixed(2),
             tax_amount: "0.00"
           }];
+        } else if (specialOp.type === 'aiu' && itemIvaRate === 0 && itemIvaAmt === 0) {
+          // En Factura AIU (MATIAS operation_type_id=2), conceptos excluidos (Admin/Imprevistos) no llevan tax_totals
         } else {
-          lineObj.tax_totals = [{
-            tax_id: 1, // IVA (0% o tarifa correspondiente para cumplir regla DIAN FAU04)
-            percent: itemIvaRate.toFixed(2),
-            taxable_amount: itemLineTotal.toFixed(2),
-            tax_amount: itemIvaAmt.toFixed(2)
-          }];
+          const lineTaxes = [];
+          const incRate = parseFloat(it.incRate || mTax.incRate || 0);
+          const incAmt = parseFloat(it.incAmount || mTax.incAmount || 0);
+          const bagPerUnit = parseFloat(it.bagTaxPerUnit || mTax.bagTaxPerUnit || 0);
+          const bagAmt = parseFloat(it.bagTaxAmount || mTax.bagTaxAmount || 0);
+          const otherRate = parseFloat(it.otherTaxRate || mTax.otherTaxRate || 0);
+          const otherAmt = parseFloat(it.otherTaxAmount || mTax.otherTaxAmount || 0);
+
+          if (bagAmt > 0 && bagPerUnit > 0) {
+            lineTaxes.push({
+              tax_id: "22",
+              tax_amount: Number(bagAmt.toFixed(2)),
+              taxable_amount: 0,
+              percent: 0,
+              per_unit_amount: Number(bagPerUnit.toFixed(2)),
+              base_unit_measure: itemQty,
+              quantity_units_id: 70
+            });
+          } else {
+            if (itemIvaRate > 0 || itemIvaAmt > 0 || (incAmt === 0 && otherAmt === 0)) {
+              lineTaxes.push({
+                tax_id: 1,
+                percent: itemIvaRate.toFixed(2),
+                taxable_amount: itemLineTotal.toFixed(2),
+                tax_amount: itemIvaAmt.toFixed(2)
+              });
+            }
+            if (incRate > 0 || incAmt > 0) {
+              lineTaxes.push({
+                tax_id: "4",
+                percent: incRate.toFixed(2),
+                taxable_amount: itemLineTotal.toFixed(2),
+                tax_amount: incAmt.toFixed(2)
+              });
+            }
+            if (otherRate > 0 || otherAmt > 0) {
+              lineTaxes.push({
+                tax_id: "34",
+                percent: otherRate.toFixed(2),
+                taxable_amount: itemLineTotal.toFixed(2),
+                tax_amount: otherAmt.toFixed(2)
+              });
+            }
+          }
+          lineObj.tax_totals = lineTaxes;
         }
 
         return lineObj;
@@ -3151,10 +3306,10 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           dni: String(custDocNum || "222222222222").replace(/[^0-9A-Za-z]/g, ""),
           name: custName || (isDS ? "Proveedor No Obligado" : "Consumidor Final"),
           company_name: custName || (isDS ? "Proveedor No Obligado" : "Consumidor Final"),
-          email: custEmail || (companyThird ? companyThird.getString("email") : "") || "proveedor@noobligado.com",
+          email: custEmail || emitterEmail,
           phone: validPhone,
           mobile: validPhone,
-          address: custAddress || (companyThird ? companyThird.getString("address") : "") || "CALLE 79 8N 58",
+          address: custAddress || emitterAddress || "Ciudad",
           postal_code: custPostalCode,
           merchant_registration: "0000000-00",
           identity_document_id: matiasIdDocType,
@@ -3324,33 +3479,115 @@ routerAdd('POST', '/api/dian/emit', (e) => {
             duration_measure: isCreditPayment ? durMeasure : "0"
           };
         })(),
-        legal_monetary_totals: {
-          line_extension_amount: parseFloat(subtotal).toFixed(2),
-          tax_exclusive_amount: parseFloat(subtotal).toFixed(2),
-          tax_inclusive_amount: parseFloat(total).toFixed(2),
-          payable_amount: parseFloat(total).toFixed(2)
-        },
+        legal_monetary_totals: (function() {
+          const linesNetSub = matiasLines.reduce((acc, l) => acc + parseFloat(l.line_extension_amount || 0), 0);
+          const linesTaxSum = matiasLines.reduce((acc, l) => {
+            const sumLine = Array.isArray(l.tax_totals)
+              ? l.tax_totals.reduce((s, t) => s + parseFloat(t.tax_amount || 0), 0)
+              : 0;
+            return acc + sumLine;
+          }, 0);
+          const taxedBaseSum = matiasLines.reduce((acc, l) => {
+            const tBase = (l.tax_totals && l.tax_totals[0]) ? parseFloat(l.tax_totals[0].taxable_amount || 0) : 0;
+            return acc + tBase;
+          }, 0);
+          const globalDisc = (invoice && !isDS && !isNDS) ? parseFloat(invoice.getFloat("discount_amount") || 0) : 0;
+          const globalFreight = (invoice && !isDS && !isNDS) ? parseFloat(invoice.getFloat("freight_amount") || 0) : 0;
+          const computedPayable = Math.max(0, linesNetSub + linesTaxSum + globalFreight - globalDisc);
+          const taxExcl = (specialOp.type === 'aiu') ? taxedBaseSum : linesNetSub;
+          const totalsObj = {
+            line_extension_amount: linesNetSub.toFixed(2),
+            tax_exclusive_amount: taxExcl.toFixed(2),
+            tax_inclusive_amount: (linesNetSub + linesTaxSum).toFixed(2),
+            payable_amount: computedPayable.toFixed(2)
+          };
+          if (globalFreight > 0) totalsObj.total_charges = globalFreight.toFixed(2);
+          if (globalDisc > 0) totalsObj.total_allowance = globalDisc.toFixed(2);
+          return totalsObj;
+        })(),
         lines: matiasLines
       };
 
-      const taxesByRate = {};
-      items.forEach(it => {
-        const uPrice = parseFloat(it.price != null ? it.price : (it.unitPrice || 0));
-        const itemQty = parseFloat(it.qty || 1);
-        const itemLineTotal = parseFloat((itemQty * uPrice).toFixed(2));
-        const itemIvaRate = parseFloat(it.ivaRate || 0);
-        const rateKey = itemIvaRate.toFixed(2);
-        if (!taxesByRate[rateKey]) {
-          taxesByRate[rateKey] = {
-            tax_id: 1,
-            percent: rateKey,
-            taxable_amount: 0,
-            tax_amount: 0
-          };
+      // Cargos o descuentos globales a nivel de factura (flete / descuento comercial)
+      if (invoice && !isDS && !isNDS) {
+        const globalDisc = parseFloat(invoice.getFloat("discount_amount") || 0);
+        const globalFreight = parseFloat(invoice.getFloat("freight_amount") || 0);
+        const linesNetBase = matiasLines.reduce((acc, l) => acc + parseFloat(l.line_extension_amount || 0), 0);
+        const allowanceList = [];
+        if (globalDisc > 0 && linesNetBase > 0) {
+          allowanceList.push({
+            amount: Math.min(globalDisc, linesNetBase).toFixed(2),
+            base_amount: linesNetBase.toFixed(2),
+            charge_indicator: false,
+            discount_id: 2,
+            allowance_charge_reason: "Descuento comercial en factura"
+          });
         }
-        const itemIvaAmt = parseFloat((itemLineTotal * itemIvaRate / 100).toFixed(2));
-        taxesByRate[rateKey].taxable_amount += itemLineTotal;
-        taxesByRate[rateKey].tax_amount += itemIvaAmt;
+        if (globalFreight > 0) {
+          allowanceList.push({
+            amount: globalFreight.toFixed(2),
+            base_amount: (linesNetBase > 0 ? linesNetBase : globalFreight).toFixed(2),
+            charge_indicator: true,
+            allowance_charge_reason: "Flete / Transporte"
+          });
+        }
+        if (allowanceList.length > 0) {
+          matiasPayload.allowance_charges = allowanceList;
+        }
+      }
+
+      const taxesByRate = {};
+      matiasLines.forEach((ml) => {
+        if (!Array.isArray(ml.tax_totals)) return;
+        ml.tax_totals.forEach((lt) => {
+          const tid = String(lt.tax_id || "1");
+          if (tid === "22") {
+            const bagKey = `22_${lt.per_unit_amount || 0}`;
+            if (!taxesByRate[bagKey]) {
+              taxesByRate[bagKey] = {
+                tax_id: "22",
+                taxable_amount: 0,
+                tax_amount: 0,
+                percent: 0,
+                per_unit_amount: Number(lt.per_unit_amount || 0),
+                base_unit_measure: 0,
+                quantity_units_id: 70,
+                isNominal: true
+              };
+            }
+            taxesByRate[bagKey].tax_amount += parseFloat(lt.tax_amount || 0);
+            taxesByRate[bagKey].base_unit_measure += parseFloat(lt.base_unit_measure || 0);
+          } else {
+            const pctStr = parseFloat(lt.percent || 0).toFixed(2);
+            const rKey = `${tid}_${pctStr}`;
+            if (!taxesByRate[rKey]) {
+              taxesByRate[rKey] = {
+                tax_id: tid === "1" ? 1 : tid,
+                percent: pctStr,
+                taxable_amount: 0,
+                tax_amount: 0,
+                isNominal: false
+              };
+            }
+            taxesByRate[rKey].taxable_amount += parseFloat(lt.taxable_amount || 0);
+            taxesByRate[rKey].tax_amount += parseFloat(lt.tax_amount || 0);
+          }
+        });
+      });
+
+      const formatHeaderTax = (t) => t.isNominal ? ({
+        tax_id: t.tax_id,
+        tax_amount: Number(t.tax_amount.toFixed(2)),
+        taxable_amount: 0,
+        percent: 0,
+        per_unit_amount: t.per_unit_amount,
+        base_unit_measure: t.base_unit_measure,
+        quantity_units_id: t.quantity_units_id || 70
+      }) : ({
+        tax_id: t.tax_id,
+        percent: t.percent,
+        taxable_amount: t.taxable_amount.toFixed(2),
+        tax_amount: t.tax_amount.toFixed(2)
       });
 
       if (isDS || isNDS) {
@@ -3360,13 +3597,11 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           taxable_amount: parseFloat(subtotal || 0).toFixed(2),
           tax_amount: "0.00"
         }];
+      } else if (specialOp.type === 'aiu') {
+        const taxedEntries = Object.values(taxesByRate).filter(t => parseFloat(t.percent) > 0 || t.tax_amount > 0);
+        matiasPayload.tax_totals = taxedEntries.map(formatHeaderTax);
       } else {
-        matiasPayload.tax_totals = Object.values(taxesByRate).map(t => ({
-          tax_id: t.tax_id,
-          percent: t.percent,
-          taxable_amount: t.taxable_amount.toFixed(2),
-          tax_amount: t.tax_amount.toFixed(2)
-        }));
+        matiasPayload.tax_totals = Object.values(taxesByRate).map(formatHeaderTax);
         if (!matiasPayload.tax_totals || matiasPayload.tax_totals.length === 0) {
           matiasPayload.tax_totals = [{
             tax_id: 1,
@@ -3415,6 +3650,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           let refNum = "";
           let refUuid = "";
           let refDate = issueDate;
+          let parentIsPos = false;
 
           const bodyData = e.requestInfo()?.body || {};
           if (bodyData.billing_reference) {
@@ -3425,46 +3661,71 @@ routerAdd('POST', '/api/dian/emit', (e) => {
 
           const crossDocRef = (invoice ? (invoice.getString("cross_doc_ref") || invoice.getString("parent_invoice_id")) : "") || (tx ? (tx.getString("cross_number") || tx.getString("cross_doc_ref")) : "") || "";
 
+          const detectParentIsPos = (pInvRec) => {
+            if (!pInvRec) return false;
+            try {
+              if (pInvRec.getString("pos_shift_id")) return true;
+              const pNum = String(pInvRec.getString("number") || "").toUpperCase();
+              if (pNum.startsWith("POS") || pNum.startsWith("FPOS") || pNum.startsWith("EPOS")) return true;
+              const pTxTypeId = pInvRec.getString("tx_type_id");
+              if (pTxTypeId) {
+                const pTt = $app.findRecordById("transaction_types", pTxTypeId);
+                if (pTt && String(pTt.getString("code") || "").toUpperCase() === "POS") return true;
+              }
+            } catch (_) {}
+            return false;
+          };
+
           // 1. Si el invoice tiene parent_invoice_id
-          if (!refUuid && invoice && invoice.getString("parent_invoice_id")) {
+          if (invoice && invoice.getString("parent_invoice_id")) {
             try {
               const parentColName = isNDS ? "purchase_invoices" : "invoices";
               const pInv = $app.findRecordById(parentColName, invoice.getString("parent_invoice_id"));
               if (pInv) {
+                if (!isNDS && detectParentIsPos(pInv)) parentIsPos = true;
                 if (!refNum) refNum = pInv.getString("number") || pInv.getString("tx_number") || "";
                 if (pInv.getString("date")) refDate = pInv.getString("date").slice(0, 10);
                 if (isNDS && pInv.getString("cuds")) refUuid = pInv.getString("cuds");
-                const pDoc = $app.findFirstRecordByFilter("einvoice_docs", "tx_id = '" + pInv.getString("tx_id") + "'");
-                if (pDoc && !refUuid) {
-                  refUuid = pDoc.getString("cufe") || pDoc.getString("uuid") || "";
+                if (!refUuid) {
+                  const pDoc = $app.findFirstRecordByFilter("einvoice_docs", "tx_id = '" + String(pInv.getString("tx_id") || "").replace(/'/g, "''") + "'");
+                  if (pDoc) {
+                    refUuid = pDoc.getString("cufe") || pDoc.getString("uuid") || "";
+                  }
                 }
               }
             } catch (_) {}
           }
 
           // 2. Si hay crossDocRef
-          if (!refUuid && crossDocRef) {
+          if (crossDocRef) {
             refNum = refNum || crossDocRef;
-            try {
-              const parentDoc = $app.findFirstRecordByFilter("einvoice_docs", "doc_number = '" + crossDocRef.replace(/'/g, "''") + "' || prefix || '-' || folio = '" + crossDocRef.replace(/'/g, "''") + "' || folio = '" + crossDocRef.replace(/'/g, "''") + "'");
-              if (parentDoc) {
-                refUuid = parentDoc.getString("cufe") || parentDoc.getString("uuid") || "";
-                refDate = parentDoc.getString("issue_date") || refDate;
-                refNum = parentDoc.getString("doc_number") || refNum;
-              }
-            } catch (_) {}
-
             if (!refUuid) {
               try {
+                const safeCross = crossDocRef.replace(/'/g, "''");
+                const parentDoc = $app.findFirstRecordByFilter("einvoice_docs", "doc_number = '" + safeCross + "' || document_number = '" + safeCross + "'");
+                if (parentDoc) {
+                  refUuid = parentDoc.getString("cufe") || parentDoc.getString("uuid") || "";
+                  refDate = parentDoc.getString("issue_date") || refDate;
+                  refNum = parentDoc.getString("document_number") || parentDoc.getString("doc_number") || refNum;
+                }
+              } catch (_) {}
+            }
+
+            if (!refUuid || !parentIsPos) {
+              try {
                 const parentColName = isNDS ? "purchase_invoices" : "invoices";
-                const pInv = $app.findFirstRecordByFilter(parentColName, "number = '" + crossDocRef.replace(/'/g, "''") + "' || tx_number = '" + crossDocRef.replace(/'/g, "''") + "'");
+                const safeCross = crossDocRef.replace(/'/g, "''");
+                const pInv = $app.findFirstRecordByFilter(parentColName, "number = '" + safeCross + "' || tx_number = '" + safeCross + "'");
                 if (pInv) {
+                  if (!isNDS && detectParentIsPos(pInv)) parentIsPos = true;
                   if (!refNum) refNum = pInv.getString("number") || pInv.getString("tx_number") || "";
                   if (pInv.getString("date")) refDate = pInv.getString("date").slice(0, 10);
                   if (isNDS && pInv.getString("cuds")) refUuid = pInv.getString("cuds");
-                  const pDoc = $app.findFirstRecordByFilter("einvoice_docs", "tx_id = '" + pInv.getString("tx_id") + "'");
-                  if (pDoc && !refUuid) {
-                    refUuid = pDoc.getString("cufe") || pDoc.getString("uuid") || "";
+                  if (!refUuid) {
+                    const pDoc = $app.findFirstRecordByFilter("einvoice_docs", "tx_id = '" + String(pInv.getString("tx_id") || "").replace(/'/g, "''") + "'");
+                    if (pDoc) {
+                      refUuid = pDoc.getString("cufe") || pDoc.getString("uuid") || "";
+                    }
                   }
                 }
               } catch (_) {}
@@ -3476,6 +3737,25 @@ routerAdd('POST', '/api/dian/emit', (e) => {
             const cufeMatch = invoice.getString("notes").match(/CUFE:\s*([0-9a-fA-F]{64,128})/i);
             if (cufeMatch) {
               refUuid = cufeMatch[1];
+            }
+          }
+
+          if (!refUuid) {
+            e.json(400, {
+              success: false,
+              message: "No se encontró el CUFE/CUDE del documento de referencia (" + (refNum || crossDocRef || "sin número") + "). Debe validar primero el documento padre ante la DIAN o marcar la nota como [SIN_REFERENCIA]."
+            });
+            return;
+          }
+
+          // Si el documento padre es POS Electrónico (type_document_id=20), usar Notas de Ajuste POS (94 NC / 93 ND) y CUDE-SHA384
+          if (parentIsPos && (isNC || isND)) {
+            if (isNC) {
+              matiasTypeDocId = 94;
+              matiasOperationTypeId = 11;
+            } else if (isND) {
+              matiasTypeDocId = 93;
+              matiasOperationTypeId = 14;
             }
           }
 
@@ -3491,8 +3771,8 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           matiasPayload.billing_reference = {
             number: cleanRefNum,
             date: refDate || issueDate,
-            uuid: refUuid || "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-            scheme_name: isNDS ? "CUDS-SHA384" : "CUFE-SHA384"
+            uuid: refUuid,
+            scheme_name: (isNDS || parentIsPos) ? "CUDE-SHA384" : "CUFE-SHA384"
           };
 
           const discrepancyCode = bodyData.discrepancy_code || (invoice ? invoice.getString("dian_concept") : "") || (isNC ? "2" : (isND ? "1" : "11"));
@@ -3514,30 +3794,40 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         }
       }
 
-      // Extraer datos de Operación DIAN Especial si están presentes en notas
-      let specialOp = { type: 'standard' };
-      const rawNotesForSpecial = (invoice ? invoice.getString("notes") : "") || (tx ? tx.getString("description") : "");
-      const specialOpMatch = rawNotesForSpecial.match(/\[DIAN_SPECIAL_OP:(.*?)\]/);
-      if (specialOpMatch && specialOpMatch[1]) {
-        try {
-          specialOp = JSON.parse(specialOpMatch[1]);
-        } catch (_) {}
-      }
-
+      // Aplicar tipo de operación especial (AIU, Exportación, Contingencia, Mandato)
       if (specialOp.type === 'export') {
         matiasTypeDocId = 8; // Factura de Exportación
         matiasOperationTypeId = 2; // Exportación en DIAN
       } else if (specialOp.type === 'contingency') {
         matiasTypeDocId = 9; // Factura de Contingencia
-      } else if (specialOp.type === 'mandate') {
+      } else if (specialOp.type === 'mandate' || mandanteInfo) {
         matiasOperationTypeId = 3; // Factura por Mandato
+      } else if (specialOp.type === 'aiu') {
+        matiasOperationTypeId = 2; // Servicios AIU
       }
+      matiasPayload.type_document_id = matiasTypeDocId;
+      matiasPayload.operation_type_id = matiasOperationTypeId;
 
-      // Si es POS, MATIAS API requiere point_of_sale
+      // Si es POS (type_document_id = 20), MATIAS API exige point_of_sale (6 campos) y software_manufacturer
       if (isPOS) {
+        const posSubTotal = matiasLines.reduce((acc, l) => acc + parseFloat(l.line_extension_amount || 0), 0);
+        const posGlobalDisc = invoice ? parseFloat(invoice.getFloat("discount_amount") || 0) : 0;
         matiasPayload.point_of_sale = {
-          number: cajaName || "CAJA-01",
-          type: "POS"
+          cashier_name: cashierName || "Cajero POS",
+          terminal_number: terminalNumber || cajaName || "POS-01",
+          cashier_type: "Caja principal",
+          sales_code: cleanDocNum ? (cleanPrefix + cleanDocNum) : (fullDocNum || "POS-01"),
+          address: emitterAddress || "Ciudad",
+          sub_total: Math.max(0, posSubTotal - posGlobalDisc).toFixed(2)
+        };
+        matiasPayload.software_manufacturer = {
+          owner_name: getSetting("software_manufacturer_owner", emitterName || "GRAVY ERP"),
+          company_name: getSetting("software_manufacturer_company", emitterName || "GRAVY ERP"),
+          software_name: getSetting("software_manufacturer_name", "GRAVY POS")
+        };
+        matiasPayload.document_signature = {
+          cashier: cashierName || "Cajero POS",
+          seller: sellerName || cashierName || "Vendedor POS"
         };
       }
 
@@ -3579,20 +3869,29 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           matiasPayload.customer.identity_document_id = 10; // Tax ID Extranjero
           matiasPayload.customer.type_document_identification_id = 10;
         }
-      } else if (specialOp.type === 'mandate') {
-        matiasLines.forEach(l => {
+      } else if (specialOp.type === 'mandate' || mandanteInfo) {
+        const mDni = String((mandanteInfo && mandanteInfo.docNum) || specialOp.mandanteNit || "900000000").replace(/[^0-9]/g, "");
+        const mDv = String((mandanteInfo && mandanteInfo.dv) || specialOp.mandanteDv || calcularDV(mDni));
+        const lineCodes = Array.isArray(specialOp.lineCodes) ? specialOp.lineCodes : [];
+        matiasLines.forEach((l, idx) => {
+          const codeVal = String(lineCodes[idx] != null ? lineCodes[idx] : (specialOp.incomeCode != null ? specialOp.incomeCode : "1"));
           l.mandate = {
-            identification_number: String(specialOp.mandanteNit || "900000000"),
-            name: specialOp.mandanteName || "Mandante Comercial",
-            type_document_identification_id: 6
+            dni: mDni,
+            dv: mDv,
+            code: (codeVal === "0" || codeVal === "1") ? codeVal : "1"
           };
         });
+      } else if (specialOp.type === 'aiu' && specialOp.contractObject) {
+        matiasPayload.notes = `Contrato de servicios AIU por concepto de: ${specialOp.contractObject}. ` + matiasPayload.notes;
       } else if (specialOp.type === 'contingency' && specialOp.paperNumber) {
         matiasPayload.notes = `[Contingencia Talonario: ${specialOp.paperNumber}] ` + matiasPayload.notes;
       }
 
       // Limpiar tags de metadatos internos de las notas visibles
-      matiasPayload.notes = matiasPayload.notes.replace(/\[DIAN_SPECIAL_OP:.*?\]\s*/g, '').trim() || "Generado por GRAVY ERP";
+      matiasPayload.notes = matiasPayload.notes
+        .replace(/\[DIAN_SPECIAL_OP:.*?\]\s*/g, '')
+        .replace(/\[POS_TAX_META:.*?\]\s*/g, '')
+        .trim() || "Generado por GRAVY ERP";
 
       if (body.dryRun || body.testPayload) {
         return e.json(200, {
@@ -3611,7 +3910,58 @@ routerAdd('POST', '/api/dian/emit', (e) => {
       const matiasRes = matiasCaller(matiasEndpoint, "POST", matiasPayload);
       const durationMs = Date.now() - startTime;
       let matiasData = matiasRes.data || {};
+      const matiasLogDocType = isPOS ? "POS" : (isNC ? "NC" : (isND ? "ND" : (isDS ? "DS" : (isNDS ? "NDS" : "FE"))));
       const isAlreadyValidated = !!((matiasData.message && matiasData.message.includes("ya se encuentra validado")) || (matiasData.data && (matiasData.data.is_valid === 1 || matiasData.data.status === 1) && matiasData.data.XmlDocumentKey));
+
+      // Manejo seguro de errores transitorios / idempotencia (409, 503, DOCUMENT_POSSIBLY_SENT)
+      const isTransientPending = !matiasRes.ok && (
+        matiasRes.statusCode === 409 ||
+        matiasRes.statusCode === 503 ||
+        matiasData.code === "DOCUMENT_IN_TRANSMISSION" ||
+        matiasData.code === "DOCUMENT_IN_VALIDATION" ||
+        matiasData.code === "DIAN_STATUS_UNAVAILABLE" ||
+        matiasData.code === "DOCUMENT_POSSIBLY_SENT"
+      );
+
+      if (isTransientPending) {
+        const pendingMsg = matiasData.message || "Documento en validación o transmisión ante la DIAN. Consulte el estado antes de reintentar.";
+        const pendingUuid = matiasData.data?.uuid || matiasData.uuid || "";
+        const pendingKey = matiasData.data?.document_key || matiasData.XmlDocumentKey || "";
+        docRecord.set("status", "en_validacion");
+        if (pendingKey) docRecord.set("cufe", pendingKey);
+        docRecord.set("dian_response", pendingMsg);
+        $app.save(docRecord);
+
+        try {
+          saveDianLog({
+            tx_id: realTxId,
+            document_number: cleanDocNum ? (cleanPrefix + cleanDocNum) : (fullDocNum || realTxId),
+            document_type: matiasLogDocType,
+            provider: "MATIAS",
+            endpoint: matiasEndpoint,
+            status_code: matiasRes.statusCode || 409,
+            success: false,
+            request_payload: matiasPayload,
+            response_payload: matiasData,
+            error_message: pendingMsg,
+            cufe: pendingKey,
+            duration_ms: durationMs
+          });
+        } catch (_) {}
+
+        e.json(202, {
+          success: false,
+          pendingValidation: true,
+          status: "en_validacion",
+          code: matiasData.code || "DOCUMENT_IN_VALIDATION",
+          uuid: pendingUuid,
+          cufe: pendingKey,
+          dianResponse: pendingMsg,
+          message: pendingMsg,
+          details: matiasData
+        });
+        return;
+      }
 
       if (!matiasRes.ok && !isAlreadyValidated) {
         const errMsg = matiasRes.data?.message || matiasRes.data?.error || `Error en DIAN API (${matiasRes.statusCode})`;
@@ -3625,7 +3975,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
           saveDianLog({
             tx_id: realTxId,
             document_number: cleanDocNum ? (cleanPrefix + cleanDocNum) : (fullDocNum || realTxId),
-            document_type: isNC ? "NC" : (isND ? "ND" : (isDS ? "DS" : (isNDS ? "NDS" : "FE"))),
+            document_type: matiasLogDocType,
             provider: "MATIAS",
             endpoint: matiasEndpoint,
             status_code: matiasRes.statusCode || 400,
@@ -3661,6 +4011,44 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         return;
       }
 
+      // Respuesta asíncrona de Habilitación DIAN (SendTestSetAsync con ZipKey)
+      if (matiasData.ShippingMethod === "SendTestSetAsync" && matiasData.ZipKey) {
+        const zipKey = String(matiasData.ZipKey);
+        const xmlDocKeyHab = matiasData.XmlDocumentKey || "";
+        const habMsg = "Enviado a Habilitación DIAN (ZipKey: " + zipKey + "). Consulte el estado para confirmar validación.";
+        docRecord.set("status", "en_validacion");
+        if (xmlDocKeyHab) docRecord.set("cufe", xmlDocKeyHab);
+        docRecord.set("dian_response", habMsg);
+        $app.save(docRecord);
+
+        try {
+          saveDianLog({
+            tx_id: realTxId,
+            document_number: cleanDocNum ? (cleanPrefix + cleanDocNum) : (fullDocNum || realTxId),
+            document_type: matiasLogDocType,
+            provider: "MATIAS",
+            endpoint: matiasEndpoint,
+            status_code: matiasRes.statusCode || 200,
+            success: true,
+            request_payload: matiasPayload,
+            response_payload: matiasData,
+            cufe: xmlDocKeyHab,
+            duration_ms: durationMs
+          });
+        } catch (_) {}
+
+        e.json(200, {
+          success: true,
+          pendingValidation: true,
+          status: "en_validacion",
+          zipKey: zipKey,
+          cufe: xmlDocKeyHab,
+          dianResponse: habMsg,
+          matiasData: matiasData
+        });
+        return;
+      }
+
       if (isAlreadyValidated && matiasData.data) {
         matiasData = Object.assign({}, matiasData, matiasData.data);
       }
@@ -3689,7 +4077,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         saveDianLog({
           tx_id: realTxId,
           document_number: cleanDocNum ? (cleanPrefix + cleanDocNum) : (fullDocNum || realTxId),
-          document_type: isNC ? "NC" : (isND ? "ND" : (isDS ? "DS" : (isNDS ? "NDS" : "FE"))),
+          document_type: matiasLogDocType,
           provider: "MATIAS",
           endpoint: matiasEndpoint,
           status_code: matiasRes.statusCode || 200,
@@ -3732,37 +4120,49 @@ routerAdd('POST', '/api/dian/emit', (e) => {
 
       let savedXml = "";
       if (isDianValid && xmlDocKey) {
-        // 1. Intentar obtener el AttachedDocument oficial de MATIAS API
-        try {
-          const attachedRes = matiasCaller(`/documents/attached/${encodeURIComponent(xmlDocKey)}`, "POST");
-          if (attachedRes && attachedRes.ok && attachedRes.data) {
-            const attB64 = attachedRes.data.content?.XmlBytesBase64 || attachedRes.data.XmlBytesBase64 || attachedRes.data.xml || attachedRes.data.attachedDocument?.data;
-            if (attB64) {
-              savedXml = decodeBase64Xml(attB64);
-            } else if (attachedRes.data.attachedDocument && attachedRes.data.attachedDocument.url) {
-              const fetchAd = $http.send({ url: attachedRes.data.attachedDocument.url, method: "GET", timeout: 30 });
-              if (fetchAd && fetchAd.statusCode === 200 && fetchAd.raw) {
-                savedXml = fetchAd.raw;
-              }
-            }
-          }
-        } catch (eAtt) {
-          console.warn("[GRAVY HOOK] No se pudo obtener AttachedDocument de MATIAS:", eAtt);
-        }
-
-        // 2. Si no hay AttachedDocument (ej. consumidor final o cliente no obligado), obtener el XML firmado completo del Invoice
-        if (!savedXml || !savedXml.includes("<")) {
+        const fetchAttachedOrXml = () => {
+          let xmlOut = "";
+          // 1. Intentar obtener el AttachedDocument oficial de MATIAS API
           try {
-            const xmlRes = matiasCaller(`/documents/xml/${encodeURIComponent(xmlDocKey)}`, "GET");
-            if (xmlRes && xmlRes.ok && xmlRes.data) {
-              const invB64 = xmlRes.data.content?.XmlBytesBase64 || xmlRes.data.XmlBytesBase64;
-              if (invB64) {
-                savedXml = decodeBase64Xml(invB64);
+            const attachedRes = matiasCaller(`/documents/attached/${encodeURIComponent(xmlDocKey)}`, "POST");
+            if (attachedRes && attachedRes.ok && attachedRes.data) {
+              const attB64 = attachedRes.data.content?.XmlBytesBase64 || attachedRes.data.XmlBytesBase64 || attachedRes.data.xml || attachedRes.data.attachedDocument?.data;
+              if (attB64) {
+                xmlOut = decodeBase64Xml(attB64);
+              } else if (attachedRes.data.attachedDocument && attachedRes.data.attachedDocument.url) {
+                const fetchAd = $http.send({ url: attachedRes.data.attachedDocument.url, method: "GET", timeout: 30 });
+                if (fetchAd && fetchAd.statusCode === 200 && fetchAd.raw) {
+                  xmlOut = fetchAd.raw;
+                }
               }
             }
-          } catch (eXml) {
-            console.warn("[GRAVY HOOK] No se pudo obtener XML completo de MATIAS:", eXml);
+          } catch (eAtt) {
+            console.warn("[GRAVY HOOK] No se pudo obtener AttachedDocument de MATIAS:", eAtt);
           }
+
+          // 2. Si no hay AttachedDocument (ej. consumidor final o cliente no obligado), obtener el XML firmado completo del Invoice
+          if (!xmlOut || !xmlOut.includes("<")) {
+            try {
+              const xmlRes = matiasCaller(`/documents/xml/${encodeURIComponent(xmlDocKey)}`, "GET");
+              if (xmlRes && xmlRes.ok && xmlRes.data) {
+                const invB64 = xmlRes.data.content?.XmlBytesBase64 || xmlRes.data.XmlBytesBase64;
+                if (invB64) {
+                  xmlOut = decodeBase64Xml(invB64);
+                }
+              }
+            } catch (eXml) {
+              console.warn("[GRAVY HOOK] No se pudo obtener XML completo de MATIAS:", eXml);
+            }
+          }
+          return xmlOut;
+        };
+
+        savedXml = fetchAttachedOrXml();
+        // Reintento inmediato si MATIAS aún estaba ensamblando el AttachedDocument/XML
+        if (!savedXml || !savedXml.includes("<")) {
+          console.log("[GRAVY HOOK] Reintentando descarga de XML/AttachedDocument en MATIAS para CUFE:", xmlDocKey);
+          if (typeof sleep === 'function') sleep(400);
+          savedXml = fetchAttachedOrXml();
         }
       }
 
@@ -3801,29 +4201,48 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         } catch (ePur) {
           console.warn("[GRAVY HOOK] No se pudo actualizar purchase_invoice con CUDE y estado:", ePur);
         }
+        if (isDianValid && (isDS || isNDS)) {
+          try {
+            if (typeof globalThis.activateDsTransactionIfImmediate === "function") {
+              globalThis.activateDsTransactionIfImmediate(realTxId);
+            }
+          } catch (_) {}
+        }
       }
 
-      // Envío automático de correo por SMTP de GRAVY (para facturación, notas y documento soporte)
+      // Envío automático de correo por SMTP de GRAVY (omitir para POS Consumidor Final o correos placeholder)
       let emailSent = false;
       let emailError = null;
-      if (docRecord.getString("status") === "aceptada") {
+      let emailTo = "";
+      const cleanCustDoc = String(custDocNum || "").replace(/[^0-9]/g, "");
+      const hasRealEmail = custEmail && custEmail.includes("@") && !custEmail.includes("cliente@dian.com") && !custEmail.includes("noobligado.com") && !custEmail.includes("cliente.com");
+      const shouldSendEmail = docRecord.getString("status") === "aceptada" && (!isPOS || (cleanCustDoc !== "222222222" && cleanCustDoc !== "222222222222" && hasRealEmail));
+      if (shouldSendEmail) {
         try {
-          sendInvoiceEmailHelper(realTxId || txId);
+          const emailRes = invokeEmailHelper(realTxId || txId);
           emailSent = true;
+          emailTo = (emailRes && emailRes.recipients) ? String(emailRes.recipients) : "";
         } catch (emailErr) {
           emailError = String(emailErr.message || emailErr);
           console.error("[GRAVY HOOK] Error al enviar correo automático MATIAS:", emailErr);
         }
       }
-      // Actualizar consecutivo en dian_resolutions
+      // Actualizar consecutivo en dian_resolutions (inmune a aislamiento de scope Goja)
       if (isDianValid && resolution && cleanDocNum) {
         try {
-          const numInt = parseInt(cleanDocNum, 10);
-          if (!isNaN(numInt) && numInt >= (resolution.getInt("current_number") || 0)) {
-            resolution.set("current_number", numInt);
-            $app.save(resolution);
+          if (typeof globalThis.updateResolutionCurrentNumber === "function") {
+            globalThis.updateResolutionCurrentNumber(resolution, cleanDocNum);
+          } else {
+            const mNum = String(cleanDocNum).trim().match(/(\d+)$/);
+            const numInt = mNum ? parseInt(mNum[1], 10) : NaN;
+            if (!isNaN(numInt) && numInt > (resolution.getInt("current_number") || 0)) {
+              resolution.set("current_number", numInt);
+              $app.save(resolution);
+            }
           }
-        } catch (_) {}
+        } catch (eResUpd) {
+          console.warn("[GRAVY HOOK] Error actualizando current_number en resolución:", eResUpd);
+        }
       }
 
       e.json(200, {
@@ -3832,6 +4251,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         cufe: docRecord.get("cufe"),
         dianResponse: docRecord.get("dian_response"),
         emailSent: emailSent,
+        emailTo: emailTo,
         emailError: emailError,
         matiasData: matiasData
       });
@@ -3908,10 +4328,12 @@ routerAdd('POST', '/api/dian/emit', (e) => {
     // Auto-send email if accepted
     let emailSent = false;
     let emailError = null;
+    let emailTo = "";
     if (docRecord.getString("status") === "aceptada") {
       try {
-        sendInvoiceEmailHelper(realTxId || txId);
+        const emailRes = invokeEmailHelper(realTxId || txId);
         emailSent = true;
+        emailTo = (emailRes && emailRes.recipients) ? String(emailRes.recipients) : "";
       } catch (emailErr) {
         emailError = String(emailErr.message || emailErr);
         console.error("[GRAVY HOOK] Error al enviar correo automático:", emailErr);
@@ -3924,6 +4346,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
       cufe: docRecord.get("cufe"),
       dianResponse: docRecord.get("dian_response"),
       emailSent: emailSent,
+      emailTo: emailTo,
       emailError: emailError,
       simulated: !!responseData.simulated
     });
@@ -3931,7 +4354,7 @@ routerAdd('POST', '/api/dian/emit', (e) => {
   } catch (err) {
     console.error("[GRAVY HOOK] Error al emitir a la DIAN:", err);
     const rawError = String(err.message || err);
-    if (docRecord) {
+    if (docRecord && docRecord.getString("status") !== "aceptada") {
       try {
         docRecord.set("status", "rechazada");
         docRecord.set("dian_response", rawError);
@@ -3952,6 +4375,22 @@ routerAdd('POST', '/api/dian/emit', (e) => {
 });
 
 routerAdd('POST', '/api/dian/check-status', (e) => {
+
+  function invokeEmailHelper(targetTxId) {
+    let fnSend = null;
+    try {
+      const p = `${__hooks}/dian_mailer.js`;
+      if (typeof require.resolve === 'function') delete require.cache[require.resolve(p)];
+      const { sendInvoiceEmailHelper: mailerHelper } = require(`${__hooks}/dian_mailer.js`);
+      fnSend = mailerHelper;
+    } catch (_) {}
+    if (!fnSend && typeof sendInvoiceEmailHelper === 'function') fnSend = sendInvoiceEmailHelper;
+    if (!fnSend && typeof globalThis.sendInvoiceEmailHelper === 'function') fnSend = globalThis.sendInvoiceEmailHelper;
+    if (!fnSend) {
+      throw new Error("El servicio de envío de correos (sendInvoiceEmailHelper) no está disponible.");
+    }
+    return fnSend(targetTxId);
+  }
 
   const getSetting = (typeof globalThis.getSetting === 'function')
     ? globalThis.getSetting
@@ -4362,6 +4801,35 @@ routerAdd('POST', '/api/dian/check-status', (e) => {
         } catch (ePur) {
           console.warn("[GRAVY HOOK] Error al sincronizar purchase_invoices en check-status:", ePur);
         }
+        if (currentStatus === "aceptada") {
+          try {
+            if (typeof globalThis.activateDsTransactionIfImmediate === "function") {
+              globalThis.activateDsTransactionIfImmediate(txId);
+            }
+          } catch (_) {}
+          try {
+            const docTypeCheck = isNDS ? "NDS" : "DS";
+            let resCheck = null;
+            if (prefix) {
+              try { resCheck = $app.findFirstRecordByFilter("dian_resolutions", "active = true && prefix = '" + prefix + "' && document_type = '" + docTypeCheck + "'"); } catch (_) {}
+            }
+            if (!resCheck) {
+              try { resCheck = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + docTypeCheck + "'"); } catch (_) {}
+            }
+            if (resCheck && docNumber) {
+              if (typeof globalThis.updateResolutionCurrentNumber === "function") {
+                globalThis.updateResolutionCurrentNumber(resCheck, docNumber);
+              } else {
+                const mNum = String(docNumber).trim().match(/(\d+)$/);
+                const numInt = mNum ? parseInt(mNum[1], 10) : NaN;
+                if (!isNaN(numInt) && numInt > (resCheck.getInt("current_number") || 0)) {
+                  resCheck.set("current_number", numInt);
+                  $app.save(resCheck);
+                }
+              }
+            }
+          } catch (_) {}
+        }
       } else {
         try {
           const invRec = $app.findFirstRecordByFilter("invoices", "tx_id = '" + txId + "'");
@@ -4377,11 +4845,13 @@ routerAdd('POST', '/api/dian/check-status', (e) => {
       // 8. Auto-enviar correo si fue aceptada y no se ha despachado
       let emailSent = false;
       let emailError = null;
+      let emailTo = "";
       const alreadySent = docRecord.getBool ? docRecord.getBool("email_sent") : (docRecord.getString("email_status") === "sent");
       if (currentStatus === "aceptada" && !alreadySent && txId) {
         try {
-          sendInvoiceEmailHelper(txId);
+          const emailRes = invokeEmailHelper(txId);
           emailSent = true;
+          emailTo = (emailRes && emailRes.recipients) ? String(emailRes.recipients) : "";
         } catch (emailErr) {
           emailError = String(emailErr.message || emailErr);
           console.error("[GRAVY HOOK] Error al enviar correo automático desde check-status MATIAS:", emailErr);
@@ -4395,6 +4865,7 @@ routerAdd('POST', '/api/dian/check-status', (e) => {
         cufe: cufeKey,
         dianResponse: respMsg,
         emailSent: emailSent,
+        emailTo: emailTo,
         emailError: emailError,
         hasXml: !!(savedXml && savedXml.length > 200)
       });
@@ -4471,11 +4942,13 @@ routerAdd('POST', '/api/dian/check-status', (e) => {
     // Auto-send email if accepted
     let emailSent = false;
     let emailError = null;
+    let emailTo = "";
     const alreadySentFtech = docRecord.getBool ? docRecord.getBool("email_sent") : (docRecord.getString("email_status") === "sent");
     if (docRecord.getString("status") === "aceptada" && !alreadySentFtech) {
       try {
-        sendInvoiceEmailHelper(txId);
+        const emailRes = invokeEmailHelper(txId);
         emailSent = true;
+        emailTo = (emailRes && emailRes.recipients) ? String(emailRes.recipients) : "";
       } catch (emailErr) {
         emailError = String(emailErr.message || emailErr);
         console.error("[GRAVY HOOK] Error al enviar correo automático desde check-status:", emailErr);
@@ -4488,6 +4961,7 @@ routerAdd('POST', '/api/dian/check-status', (e) => {
       cufe: docRecord.get("cufe"),
       dianResponse: docRecord.get("dian_response"),
       emailSent: emailSent,
+      emailTo: emailTo,
       emailError: emailError,
       simulated: !!responseData.simulated
     });
@@ -4555,11 +5029,156 @@ routerAdd('POST', '/api/dian/resend-email', (e) => {
       throw new Error("El servicio de envío de correos (sendInvoiceEmailHelper) no está disponible.");
     }
 
-    fnSend(txId, body.email || body.custEmail);
-    e.json(200, { success: true, message: "Correo reenviado exitosamente." });
+    const emailRes = fnSend(txId, body.email || body.custEmail);
+    const emailTo = (emailRes && emailRes.recipients) ? String(emailRes.recipients) : "";
+    e.json(200, { success: true, emailTo: emailTo, message: emailTo ? `Correo reenviado exitosamente a ${emailTo}.` : "Correo reenviado exitosamente." });
   } catch (err) {
     console.error("[GRAVY HOOK] Error al reenviar correo:", err);
     e.json(500, { message: "Error al reenviar correo: " + (err.message || String(err)) });
+  }
+});
+
+routerAdd('POST', '/api/dian/reassign-consecutive', (e) => {
+  const auth = e.requestInfo()?.auth;
+  if (!auth) {
+    e.json(401, { message: "Autenticación requerida." });
+    return;
+  }
+
+  const body = e.requestInfo()?.body || {};
+  const invoiceId = String(body.invoiceId || body.id || "").trim();
+  if (!invoiceId) {
+    e.json(400, { message: "invoiceId es requerido." });
+    return;
+  }
+
+  try {
+    const inv = $app.findRecordById("invoices", invoiceId);
+    const invStatus = String(inv.getString("status") || "").toLowerCase();
+    if (invStatus !== "draft") {
+      e.json(400, { message: "Solo se puede reasignar el consecutivo de facturas en estado borrador." });
+      return;
+    }
+
+    const oldNumber = String(inv.getString("number") || "").trim();
+    const txTypeId = String(inv.getString("tx_type_id") || "").trim();
+    let txType = null;
+    if (txTypeId) {
+      try { txType = $app.findRecordById("transaction_types", txTypeId); } catch (_) {}
+    }
+
+    let prefix = "";
+    const mPfx = oldNumber.match(/^([A-Za-z]+)-/);
+    if (mPfx) prefix = mPfx[1].toUpperCase();
+    if (!prefix && txType) prefix = String(txType.getString("prefix") || "").toUpperCase().trim();
+
+    let docType = "FV";
+    const txCode = txType ? String(txType.getString("code") || "").toUpperCase() : "";
+    if (txCode === "NC" || prefix === "NC" || prefix === "NCFE") docType = "NC";
+    else if (txCode === "ND" || prefix === "ND") docType = "ND";
+    else if (inv.getString("pos_shift_id") || txCode === "POS" || prefix === "POS") docType = "POS";
+
+    let resolution = null;
+    if (prefix) {
+      try { resolution = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + docType + "' && prefix = '" + prefix + "'"); } catch (_) {}
+      if (!resolution) {
+        try { resolution = $app.findFirstRecordByFilter("dian_resolutions", "active = true && prefix = '" + prefix + "'"); } catch (_) {}
+      }
+    }
+    if (!resolution) {
+      try { resolution = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + docType + "'"); } catch (_) {}
+    }
+
+    if (!resolution) {
+      e.json(400, { message: "No se encontró una resolución DIAN activa para reasignar el consecutivo." });
+      return;
+    }
+
+    const resPrefix = String(resolution.getString("prefix") || prefix || "").toUpperCase().trim();
+    const minNumber = resolution.getInt("number_from") || 1;
+    const maxNumber = resolution.getInt("number_to");
+    const expStr = resolution.getString("expiration_date");
+    if (expStr) {
+      const expDate = new Date(expStr.slice(0, 10) + "T23:59:59-05:00");
+      if (new Date() > expDate) {
+        e.json(400, { message: `La resolución DIAN ${resPrefix} expiró el ${expStr.slice(0, 10)}.` });
+        return;
+      }
+    }
+
+    let nextNum = 0;
+    let newNumber = "";
+
+    $app.runInTransaction((txApp) => {
+      const freshRes = txApp.findRecordById("dian_resolutions", resolution.id);
+      let realMax = Math.max(freshRes.getInt("current_number") || 0, minNumber - 1);
+      const tables = ["invoices", "transactions"];
+      for (let t = 0; t < tables.length; t++) {
+        try {
+          const sql = resPrefix
+            ? "SELECT number FROM " + tables[t] + " WHERE (number LIKE {:p1} OR number LIKE {:p2}) AND number NOT LIKE 'BORR-%' AND number NOT LIKE 'TEMP-%'"
+            : "SELECT number FROM " + tables[t] + " WHERE number != '' AND number NOT LIKE 'BORR-%' AND number NOT LIKE 'TEMP-%'";
+          const rows = arrayOf(new DynamicModel({ number: "" }));
+          const q = txApp.db().newQuery(sql);
+          if (resPrefix) q.bind({ p1: resPrefix + "-%", p2: resPrefix + "%" });
+          q.all(rows);
+          for (let i = 0; i < rows.length; i++) {
+            const s = String(rows[i].number || "").trim();
+            const m = s.match(/(\d+)$/);
+            if (m && m[1].length <= 10) {
+              const val = parseInt(m[1], 10);
+              if (!isNaN(val) && val > realMax) realMax = val;
+            }
+          }
+        } catch (_) {}
+      }
+
+      nextNum = realMax + 1;
+      if (maxNumber > 0 && nextNum > maxNumber) {
+        throw new Error(`Rango de consecutivos agotado para la resolución ${resPrefix} (Máximo autorizado: ${maxNumber}).`);
+      }
+
+      newNumber = resPrefix ? `${resPrefix}-${String(nextNum).padStart(8, '0')}` : String(nextNum).padStart(8, '0');
+
+      const freshInv = txApp.findRecordById("invoices", invoiceId);
+      freshInv.set("number", newNumber);
+      try { freshInv.set("tx_number", newNumber); } catch (_) {}
+      txApp.save(freshInv);
+
+      const linkedTxId = String(freshInv.getString("tx_id") || "").trim();
+      if (linkedTxId) {
+        try {
+          const freshTx = txApp.findRecordById("transactions", linkedTxId);
+          if (freshTx) {
+            freshTx.set("number", newNumber);
+            txApp.save(freshTx);
+          }
+        } catch (_) {}
+        try {
+          const freshEinv = txApp.findFirstRecordByFilter("einvoice_docs", "tx_id = '" + linkedTxId.replace(/'/g, "''") + "'");
+          if (freshEinv) {
+            freshEinv.set("document_number", newNumber);
+            txApp.save(freshEinv);
+          }
+        } catch (_) {}
+      }
+
+      if (nextNum > freshRes.getInt("current_number")) {
+        freshRes.set("current_number", nextNum);
+        txApp.save(freshRes);
+      }
+    });
+
+    console.log(`[GRAVY-CONSECUTIVO] Reasignado borrador ${oldNumber} -> ${newNumber} (usuario: ${auth.getString("email") || auth.id})`);
+    e.json(200, {
+      success: true,
+      oldNumber,
+      newNumber,
+      nextConsecutive: nextNum
+    });
+  } catch (err) {
+    console.error("[GRAVY HOOK] Error al reasignar consecutivo:", err);
+    e.json(500, { message: "Error al reasignar consecutivo: " + (err.message || String(err)) });
   }
 });
 
@@ -5319,6 +5938,15 @@ routerAdd('POST', '/api/dian/nomina/download-pdf', (e) => {
 
 // Sincronizar resoluciones y prefijos autorizados desde MATIAS API
 routerAdd("POST", "/api/dian/sync-matias-resolutions", (e) => {
+  const auth = e.auth || e.requestInfo()?.auth;
+  if (!auth) {
+    return e.json(401, { success: false, message: "Autenticación requerida." });
+  }
+  const colName = auth.collection ? auth.collection().name : "";
+  const role = colName === "_superusers" ? "superadmin" : String(auth.getString ? auth.getString("role") : "").toLowerCase();
+  if (["superadmin", "administrador", "admin", "contador"].indexOf(role) === -1) {
+    return e.json(403, { success: false, message: "Permisos insuficientes para sincronizar resoluciones DIAN." });
+  }
   try {
     const reqBody = e.requestInfo()?.body || {};
 
@@ -5545,7 +6173,7 @@ routerAdd("GET", "/api/dian/logs", (e) => {
   }
   const txId = e.requestInfo().query["tx_id"] || "";
   const docNum = e.requestInfo().query["document_number"] || "";
-  const limit = Math.min(parseInt(e.requestInfo().query["limit"] || "20", 10), 100);
+  const limit = Math.min(Math.max(parseInt(e.requestInfo().query["limit"] || "20", 10) || 20, 1), 100);
 
   try {
     if (typeof ensureDianLogsTable === "function") {

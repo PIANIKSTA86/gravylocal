@@ -7,6 +7,8 @@
 
 'use strict';
 
+import { pbEmployeeRoleFilter } from '../utils/employee-roles';
+
 interface AppointmentStatusDetail {
   label: string;
   badge: string;
@@ -297,13 +299,15 @@ export async function renderSpaBelleza(container: HTMLElement) {
 
   container.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold flex items-center gap-2" style="color:#0D2137">
           <i class="fas fa-[#8B5CF6] fa-spa text-purple-600"></i> Spa de Belleza y Estética Humana
         </h3>
-        <p class="text-xs text-gray-500 mt-0.5">
-          Gestión de cosmetología, tratamientos faciales y corporales, fichas clínicas estéticas y agendamiento con especialistas.
-        </p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Spa de Belleza y Estética',
+          whatIs: 'Gestión de cosmetología, tratamientos faciales/corporales y fichas clínicas estéticas.',
+          purpose: 'Coordinar agenda con especialistas, portal de citas online y facturación.',
+        })}
       </div>
 
       <div class="flex items-center gap-2">
@@ -392,7 +396,7 @@ export async function renderSpaBelleza(container: HTMLElement) {
 
 // ── VISTA 1: AGENDA DE CITAS ESTÉTICAS ────────────────────────────────────────
 async function renderBeautyAgenda(container: HTMLElement) {
-  const stylists = await (window as any).pb.listAll('third_parties', { filter: 'active=true && type="EMPLEADO"', sort: 'name' }).catch(() => []);
+  const stylists = await (window as any).pb.listAll('third_parties', { filter: pbEmployeeRoleFilter('ESTILISTA'), sort: 'name' }).catch(() => []);
   const thirdPartiesList = await (window as any).pb.listAll('third_parties', { filter: 'active=true', sort: 'name' }).catch(() => []);
   const tpMap = new Map(thirdPartiesList.map((t: any) => [t.id, t]));
 
@@ -956,7 +960,7 @@ async function openBeautyAppointmentForm(apptId: string | null = null, onDone: a
     (window as any).pb.listAll('spa_clients', { sort: '-id', expand: 'client_id' }).catch(() => []),
     (window as any).pb.listAll('third_parties', { filter: 'active=true', sort: 'name' }),
     (window as any).pb.listAll('products', { filter: 'active=true && type="SERVICIO"', sort: 'name' }),
-    (window as any).pb.listAll('third_parties', { filter: 'active=true && type="EMPLEADO"', sort: 'name' }),
+    (window as any).pb.listAll('third_parties', { filter: pbEmployeeRoleFilter('ESTILISTA'), sort: 'name' }),
     (window as any).API.getWarehouses(true),
   ]);
 
@@ -1401,7 +1405,7 @@ async function renderBeautyReports(container: HTMLElement) {
 
     try {
       const [stylists, reportData] = await Promise.all([
-        (window as any).pb.listAll('third_parties', { filter: 'active=true && type="EMPLEADO"', sort: 'name' }),
+        (window as any).pb.listAll('third_parties', { filter: pbEmployeeRoleFilter('ESTILISTA'), sort: 'name' }),
         (window as any).pb.listAll('appointments', {
           filter: `start_time >= "${start} 00:00" && start_time <= "${end} 23:59"`,
           expand: 'client_id,stylist_id,service_id'

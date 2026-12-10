@@ -242,3 +242,50 @@ routerAdd('POST', '/api/orders/generate-pdf', (c) => {
     return c.json(500, { error: 'Proxy error Order generate-pdf: ' + err.message });
   }
 });
+
+// --- ESTADO Y CONFIGURACIÓN DE MODO SERVIDOR WINDOWS / CLOUDFLARE (SOLO SUPERADMIN) ---
+function _isSuperAdminRequest(e) {
+  const reqInfo = e.requestInfo ? e.requestInfo() : null;
+  const auth = reqInfo?.auth || e.auth;
+  if (!auth) return { ok: false, code: 401, message: 'No autenticado' };
+  const userRoles = auth.get('role') || [];
+  const isSA = auth.getString('role') === 'superadmin' ||
+               (Array.isArray(userRoles) && userRoles.includes('superadmin')) ||
+               auth.getString('email') === 'admin@gravy.local' ||
+               auth.getString('email') === 'admin@contaco.com';
+  if (!isSA) return { ok: false, code: 403, message: 'Acceso exclusivo para SuperAdministrador' };
+  return { ok: true };
+}
+
+routerAdd('GET', '/api/superadmin/server-status', (c) => {
+  const check = _isSuperAdminRequest(c);
+  if (!check.ok) return c.json(check.code, { success: false, error: check.message });
+  try {
+    const res = $http.send({
+      url: 'http://127.0.0.1:8088/api/system/server-status',
+      method: 'GET',
+      timeout: 15
+    });
+    return c.json(res.statusCode || 200, JSON.parse(res.raw || '{}'));
+  } catch (err) {
+    return c.json(503, { success: false, error: 'Orquestador (8088) no disponible: ' + err.message });
+  }
+});
+
+routerAdd('POST', '/api/superadmin/server-config', (c) => {
+  const check = _isSuperAdminRequest(c);
+  if (!check.ok) return c.json(check.code, { success: false, error: check.message });
+  try {
+    const rawBody = c.requestInfo()?.body || {};
+    const res = $http.send({
+      url: 'http://127.0.0.1:8088/api/system/server-config',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rawBody),
+      timeout: 65
+    });
+    return c.json(res.statusCode || 200, JSON.parse(res.raw || '{}'));
+  } catch (err) {
+    return c.json(503, { success: false, error: 'Error comunicando con Orquestador (8088): ' + err.message });
+  }
+});

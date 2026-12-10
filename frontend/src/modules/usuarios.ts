@@ -31,11 +31,18 @@ async function renderUsuarios(c) {
     const users = await pb.listAll('users', { sort: '-created' });
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Usuarios</h3>
-          <p class="text-sm" style="color:#6B7280">Gestión de acceso, roles y estado.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Gestión de Usuarios y Roles',
+            whatIs: 'Control de acceso, permisos por módulo, estado y vinculación con la App Móvil.',
+            purpose: 'Garantizar segregación de funciones y seguridad por usuario.',
+          })}
         </div>
-        <button class="btn btn-primary" id="btn-new-user"><i class="fas fa-user-plus"></i> Nuevo Usuario</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="btn btn-outline" id="btn-users-mobile-qr"><i class="fas fa-qrcode text-violet-600"></i> Vincular App Móvil (QR)</button>
+          <button class="btn btn-primary" id="btn-new-user"><i class="fas fa-user-plus"></i> Nuevo Usuario</button>
+        </div>
       </div>
 
       <div class="bg-white rounded-2xl border p-4 mb-4" style="border-color:#F0F0F0">
@@ -73,6 +80,11 @@ async function renderUsuarios(c) {
       </div>`;
 
     $('#users-q')?.addEventListener('input', debounce(() => filterTable('users-table', getInputVal('users-q')), 150));
+    $('#btn-users-mobile-qr')?.addEventListener('click', () => {
+      if (typeof (window as any).openMobileLinkModal === 'function') {
+        (window as any).openMobileLinkModal();
+      }
+    });
     $('#btn-new-user')?.addEventListener('click', async () => await openUserForm());
   } catch (err) {
     c.innerHTML = `

@@ -505,7 +505,15 @@ async function initApp() {
   const existing = pb.currentUser;
   if (existing && pb.authToken) {
     try {
-      await pb.authRefresh();
+      const refreshed = await pb.authRefresh();
+      if (!refreshed) {
+        console.warn('[GRAVY Auth] Token de sesión expirado o rechazado — forzando login.');
+        pb.logout();
+        hideSplash();
+        showLogin();
+        startConnCheck();
+        return;
+      }
 
       // --- VALIDACIÓN DEL HUB TOKEN ---
       // Aunque el token del tenant sea válido, si el Hub cerró sesión

@@ -3,6 +3,8 @@
  */
 'use strict';
 
+import { EMPLOYEE_ROLES, parseEmployeeRoles, renderEmployeeRoleBadges, fetchNominaEmployeeGroups } from '../utils/employee-roles';
+
 const NOMINA_CONFIG_KEY = 'payroll_accounting_config_v1';
 const NOMINA_CONFIG_KEYS = {
   core: `${NOMINA_CONFIG_KEY}_core`,
@@ -1008,9 +1010,18 @@ function getNominaConceptAmountsFromLine(payLine) {
     ? { ...meta.concept_amounts }
     : {};
 
-  const out = {};
+  const out: Record<string, any> = {};
   [...NOMINA_EXTRA_EARNING_KEYS, ...NOMINA_EXTRA_DEDUCTION_KEYS].forEach((key) => {
     out[key] = round2(Number(conceptAmounts[key] || 0));
+  });
+  // Preservar cualquier otro concepto DIAN adicional (teletrabajo, bono_alimentacion, viáticos, indemnización, etc.)
+  Object.keys(conceptAmounts).forEach((key) => {
+    if (out[key] === undefined) {
+      const val = conceptAmounts[key];
+      out[key] = (typeof val === 'number' || (typeof val === 'string' && val.trim() !== '' && !isNaN(Number(val))))
+        ? round2(Number(val))
+        : val;
+    }
   });
   return out;
 }
@@ -1220,8 +1231,13 @@ async function buildNominaAccountingLines(period, payLines, config) {
 
   for (const line of payLines) {
     const effectiveRule = getEmployeePayrollRule(config, line.employee_id);
+    const dotacionEnEspecie = getNominaConceptAmount(line, 'dotaciones');
     for (const concept of NOMINA_CONCEPTS) {
-      const amount = getNominaConceptAmount(line, concept.key);
+      if (concept.key === 'dotaciones') continue; // Reclasificada directamente contra factura de proveedor en Distribución de Dotación (no afecta 2505)
+      let amount = getNominaConceptAmount(line, concept.key);
+      if (concept.key === 'net_pay' && dotacionEnEspecie > 0) {
+        amount = Math.max(0, round2(amount - dotacionEnEspecie));
+      }
       if (amount <= 0) continue;
       const mappingList = resolveAllNominaMappings(config.mappings, concept.key, line.employee_id, effectiveRule.group_id || '');
       if (!mappingList.length) {
@@ -1973,6 +1989,28 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
             </div>
           </div>
 
+          <div class="mt-3 pt-3" style="border-top:1px solid #E5E7EB">
+            <p class="text-xs font-semibold text-amber-800 mb-2"><i class="fas fa-id-badge mr-1"></i>PERFIL LABORAL Y ROLES OPERATIVOS (habilita al empleado en Comisiones, Ventas, POS, Despachos o Spa)</p>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+              <div class="form-group mb-0">
+                <label class="form-label">Cargo / Título</label>
+                <input id="nom-emp-job-title" type="text" class="form-input" placeholder="Ej: Asesor Comercial, Auxiliar Contable...">
+              </div>
+              <div class="md:col-span-2">
+                <label class="form-label mb-1.5">Roles Operativos Habilitados</label>
+                <div class="flex flex-wrap gap-2" id="nom-emp-roles-wrap">
+                  ${EMPLOYEE_ROLES.map((r) => `
+                    <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer select-none transition-all min-h-[40px]"
+                      style="border-color:#CBD5E1;background:#FFFFFF;color:#475569">
+                      <input type="checkbox" class="nom-emp-role-cb" value="${esc(r.id)}" style="accent-color:#D97706;width:15px;height:15px">
+                      <i class="fas ${r.icon}"></i>
+                      <span>${esc(r.label)}</span>
+                    </label>`).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="mt-3 flex gap-2">
             <button class="btn btn-primary" id="btn-nom-emp-rule-upsert"><i class="fas fa-floppy-disk"></i> Guardar en Lista</button>
             <button class="btn btn-outline" id="btn-nom-emp-rule-clear">Limpiar</button>
@@ -2009,6 +2047,12 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
       setInputVal('nom-emp-bank-account', '');
       setInputVal('nom-emp-bank-account-type', 'Ahorros');
       setInputVal('nom-emp-payment-method', '30');
+      setInputVal('nom-emp-job-title', '');
+      document.querySelectorAll('.nom-emp-role-cb').forEach((cb: any) => {
+        cb.checked = false;
+        const lbl = cb.closest('label') as HTMLElement | null;
+        if (lbl) { lbl.style.borderColor = '#CBD5E1'; lbl.style.background = '#FFFFFF'; lbl.style.color = '#475569'; }
+      });
       syncRuleThirdSearchInputs();
     };
 
@@ -2053,6 +2097,18 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
         setInputVal('nom-emp-bank-account', empData.bank_account || '');
         setInputVal('nom-emp-bank-account-type', empData.bank_account_type || 'Ahorros');
         setInputVal('nom-emp-payment-method', empData.payment_method || (empData.bank_account ? '30' : '10'));
+        setInputVal('nom-emp-job-title', explicit.position || empData.job_title || '');
+        const assignedRoles = parseEmployeeRoles(empData);
+        document.querySelectorAll('.nom-emp-role-cb').forEach((cb: any) => {
+          const checked = assignedRoles.includes(cb.value);
+          cb.checked = checked;
+          const lbl = cb.closest('label') as HTMLElement | null;
+          if (lbl) {
+            lbl.style.borderColor = checked ? '#D97706' : '#CBD5E1';
+            lbl.style.background = checked ? '#FFFBEB' : '#FFFFFF';
+            lbl.style.color = checked ? '#92400E' : '#475569';
+          }
+        });
       }
     };
 
@@ -2086,7 +2142,11 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
             ? `<span class="badge badge-green text-3xs font-mono"><i class="fas fa-building-columns mr-1"></i>${esc(emp.bank_name || 'Banco')} ${esc(emp.bank_account)}</span>`
             : `<span class="badge text-3xs" style="background:#F3F4F6;color:#6B7280"><i class="fas fa-money-bill-wave mr-1"></i>Efectivo (10)</span>`;
           return `<tr${rowBg}>
-            <td>${esc(emp.name || 'Empleado')}</td>
+            <td>
+              <div class="font-medium">${esc(emp.name || 'Empleado')}</div>
+              ${emp.job_title ? `<div class="text-[11px] text-slate-500">${esc(emp.job_title)}</div>` : ''}
+              ${renderEmployeeRoleBadges(emp)}
+            </td>
             <td>${esc(groupName)}</td>
             <td>${bankDisplay}</td>
             <td>${complete ? '<span class="badge badge-green">Completo</span>' : '<span class="badge" style="background:#FEE2E2;color:#991B1B">Pendiente</span>'}</td>
@@ -2115,6 +2175,16 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
     initNominaThirdSearchInput({ terceros, hiddenId: 'nom-emp-rule-tercero-caja', inputId: 'nom-emp-rule-tercero-caja-search', resultsId: 'nom-emp-rule-tercero-caja-results' });
     syncRuleThirdSearchInputs();
 
+    document.querySelectorAll('.nom-emp-role-cb').forEach((cb: any) => {
+      cb.addEventListener('change', () => {
+        const lbl = cb.closest('label') as HTMLElement | null;
+        if (!lbl) return;
+        lbl.style.borderColor = cb.checked ? '#D97706' : '#CBD5E1';
+        lbl.style.background = cb.checked ? '#FFFBEB' : '#FFFFFF';
+        lbl.style.color = cb.checked ? '#92400E' : '#475569';
+      });
+    });
+
     $('#nom-emp-rule-employee')?.addEventListener('change', () => {
       const employeeId = getSelectVal('nom-emp-rule-employee');
       if (!employeeId) return;
@@ -2142,19 +2212,27 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
         tercero_pension_id: getSelectVal('nom-emp-rule-tercero-pension') || '',
         tercero_arl_id: getSelectVal('nom-emp-rule-tercero-arl') || '',
         tercero_caja_id: getSelectVal('nom-emp-rule-tercero-caja') || '',
+        position: (getInputVal('nom-emp-job-title') || '').trim(),
       };
 
       const bankName = (getInputVal('nom-emp-bank-name') || '').trim();
       const bankAccount = (getInputVal('nom-emp-bank-account') || '').trim();
       const bankAccountType = getSelectVal('nom-emp-bank-account-type') || 'Ahorros';
       const paymentMethod = getSelectVal('nom-emp-payment-method') || (bankAccount ? '30' : '10');
+      const empRolesList: string[] = [];
+      document.querySelectorAll('.nom-emp-role-cb:checked').forEach((cb: any) => {
+        empRolesList.push(cb.value);
+      });
 
       try {
         await pb.update('third_parties', employeeId, {
           bank_name: bankName,
           bank_account: bankAccount,
           bank_account_type: bankAccountType,
-          payment_method: paymentMethod
+          payment_method: paymentMethod,
+          employee_roles: empRolesList,
+          job_title: rule.position,
+          payroll_group: rule.group_id,
         });
         const empRec = employees.find((e: any) => e.id === employeeId);
         if (empRec) {
@@ -2162,6 +2240,9 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
           empRec.bank_account = bankAccount;
           empRec.bank_account_type = bankAccountType;
           empRec.payment_method = paymentMethod;
+          empRec.employee_roles = empRolesList;
+          empRec.job_title = rule.position;
+          empRec.payroll_group = rule.group_id;
         }
       } catch (err: any) {
         console.warn('No se pudieron actualizar los datos bancarios en third_parties:', err);
@@ -2196,6 +2277,17 @@ async function openNominaEmployeeSettings(employees = [], selectedEmployeeId = n
     $('#btn-save-nom-employee-rules')?.addEventListener('click', async () => {
       try {
         await saveNominaConfig(local.config, local.rowId);
+        // Sincronizar cargo (job_title) y grupo de nómina (payroll_group) hacia third_parties
+        const rules = Array.isArray(local.config?.employee_rules) ? local.config.employee_rules : [];
+        await Promise.all(rules.map(async (r: any) => {
+          if (!r?.employee_id) return;
+          try {
+            await pb.update('third_parties', r.employee_id, {
+              job_title: String(r.position || '').trim(),
+              payroll_group: String(r.group_id || '').trim(),
+            });
+          } catch (_) { /* best-effort sync */ }
+        }));
         closeModal();
         showToast('Parámetros por empleado guardados', 'success');
       } catch (err) {
@@ -2886,7 +2978,6 @@ async function renderNominaPeriodos(c, periods, lines, periodTotals, loadErrors,
                     ${can('canWrite') && p.status === 'draft' ? `<button class="btn btn-outline btn-sm text-emerald-700 font-bold" title="Pre-liquidar período automáticamente" onclick="window.liquidarPeriodoMasivo('${esc(p.id)}')"><i class="fas fa-calculator mr-1"></i>Pre-liquidar</button>` : ''}
                     ${canApproveOrPayPayroll() && p.status === 'draft' ? `<button class="btn btn-primary btn-sm" title="Aprobar período" onclick="setPeriodStatus('${esc(p.id)}','approved')"><i class="fas fa-check mr-1"></i>Aprobar</button>` : ''}
                     ${canApproveOrPayPayroll() && p.status === 'approved' ? `<button class="btn btn-secondary btn-sm" title="Marcar pagada" onclick="setPeriodStatus('${esc(p.id)}','paid')"><i class="fas fa-money-bill-wave mr-1"></i>Pagar Salarios</button>` : ''}
-                    ${canApproveOrPayPayroll() && (p.status === 'approved' || p.status === 'paid') ? `<button class="btn btn-outline btn-sm" title="Pagar Planilla Aportes" onclick="window._openPayPlanillaModal('${esc(p.id)}','${esc(p.name)}')"><i class="fas fa-file-invoice text-emerald-600 mr-1"></i>Pagar Planilla</button>` : ''}
                     ${can('canDelete') && p.status === 'draft' ? `<button class="btn btn-outline btn-sm" title="Eliminar período" onclick="deletePayrollPeriod('${esc(p.id)}','${esc(p.name)}')"><i class="fas fa-trash"></i></button>` : ''}
                     ${(can('canDelete') || ['superadmin', 'administrador', 'admin', 'propietario', 'gerente'].includes(String(pb.currentUser?.role || '').toLowerCase())) && t.count > 0 ? `<button class="btn btn-outline btn-sm text-red-600 font-bold" title="Reversar y eliminar liquidaciones (Borrador/Aprobado/Pagado)" onclick="window.reversarLiquidacionPeriodo('${esc(p.id)}')"><i class="fas fa-undo mr-1"></i>Reversar</button>` : ''}
                   </div>
@@ -2945,9 +3036,15 @@ async function renderNominaEmpleados(c) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
            <h3 class="text-lg font-bold" style="color:#0D2137">Empleados de Nómina</h3>
-           <p class="text-sm" style="color:#6B7280">Gestión de personal y parámetros individuales de liquidación.</p>
+           ${((window as any).gravyInfoTip || (() => ''))({
+             title: 'Gestión de Empleados',
+             normative: 'CST · Nómina Electrónica DIAN (Res. 000013/2021)',
+             whatIs: 'Directorio de colaboradores con parámetros salariales, seguridad social y roles operativos.',
+             purpose: 'Centralizar contratos, IBC, ARL, EPS, fondo de pensiones y cuentas bancarias para liquidación y transmisión DIAN.',
+             howItWorks: 'Registra o edita empleados y ajusta la configuración contable de nómina desde el botón superior.',
+           })}
         </div>
         <div class="flex gap-2">
           ${can('canWrite') ? `
@@ -3463,22 +3560,24 @@ async function renderNominaPeriodosPage(c) {
   c.innerHTML = `<div class="p-8 text-center text-gray-500"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando períodos...</div>`;
   try {
     const loadErrors = [];
-    const periods = await pb.listAll('payroll_periods', { sort: '-date_from' }).catch((err) => {
-      loadErrors.push(`periodos: ${err.message}`);
-      return [];
-    });
-    const employees = await pb.listAll('third_parties', { filter: 'type="EMPLEADO" && active=true', sort: 'name' }).catch((err) => {
-      loadErrors.push(`empleados: ${err.message}`);
-      return [];
-    });
-    const lines = await pb.listAll('payroll_lines', { sort: '-id', expand: 'period_id,employee_id' }).catch(async (err) => {
-      try {
-        return await pb.listAll('payroll_lines', { expand: 'period_id,employee_id' });
-      } catch (_) {
-        loadErrors.push(`liquidaciones: ${err.message}`);
+    const [periods, employees, lines] = await Promise.all([
+      pb.listAll('payroll_periods', { sort: '-date_from' }).catch((err) => {
+        loadErrors.push(`periodos: ${err.message}`);
         return [];
-      }
-    });
+      }),
+      pb.listAll('third_parties', { filter: 'type="EMPLEADO" && active=true', sort: 'name' }).catch((err) => {
+        loadErrors.push(`empleados: ${err.message}`);
+        return [];
+      }),
+      pb.listAll('payroll_lines', { sort: '-id', expand: 'period_id,employee_id' }).catch(async (err) => {
+        try {
+          return await pb.listAll('payroll_lines', { expand: 'period_id,employee_id' });
+        } catch (_) {
+          loadErrors.push(`liquidaciones: ${err.message}`);
+          return [];
+        }
+      })
+    ]);
 
     const periodTotals = {};
     lines.forEach(l => {
@@ -3634,7 +3733,7 @@ async function renderNominaLiquidacionPage(c) {
             <table class="data-table text-xs" id="liq-page-table">
                <thead><tr><th>Empleado</th><th>Días</th><th>Salario Base</th><th>Devengado</th><th>Deducciones</th><th class="font-semibold">Neto a Pagar</th><th class="text-right">Acciones</th></tr></thead>
               <tbody>
-                ${lines.map(l => `<tr>
+                ${lines.map(l => `<tr data-emp-group="${esc(l.expand?.employee_id?.payroll_group || '')}">
                   <td class="font-semibold">${esc(l.expand?.employee_id?.name || '?')}</td>
                   <td class="text-center">${(l.days_worked !== undefined && l.days_worked !== null && !isNaN(Number(l.days_worked))) ? l.days_worked : 30}</td>
                   <td>${fmt(l.salary_base || 0)}</td>
@@ -5910,6 +6009,7 @@ async function renderNominaElectronica(c: HTMLElement | null, periods?: any[]) {
           <button class="btn btn-primary btn-sm" id="btn-generate-ne"><i class="fas fa-file-export mr-1"></i>Generar Nómina Electrónica (Individual por Empleado)</button>
           <button class="btn btn-outline btn-sm text-indigo-700 font-bold" id="btn-view-pila-report"><i class="fas fa-table mr-1"></i>Listado Planilla PILA (Revisión)</button>
           <button class="btn btn-outline btn-sm text-indigo-700 font-bold" id="btn-view-detailed-payroll-report"><i class="fas fa-list-alt mr-1"></i>Reporte Detallado Nómina</button>
+          <span id="ne-pila-pay-slot" class="inline-flex items-center"></span>
         </div>
 
         <div id="ne-result-container" class="space-y-4">
@@ -5925,6 +6025,37 @@ async function renderNominaElectronica(c: HTMLElement | null, periods?: any[]) {
 
       const year = parseInt(($('#ne-filter-year') as HTMLSelectElement)?.value || '0');
       const month = parseInt(($('#ne-filter-month') as HTMLSelectElement)?.value || '0');
+      const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
+
+      const pilaSlot = $('#ne-pila-pay-slot');
+      if (pilaSlot && canApproveOrPayPayroll()) {
+        pilaSlot.innerHTML = '<span class="text-xs text-gray-400 px-2"><i class="fas fa-spinner fa-spin mr-1"></i>PILA...</span>';
+        pb.listAll('transactions', {
+          filter: `cross_type="payroll_pila" && cross_number="${pb.escapeFilterValue(ymPrefix)}" && status="active"`,
+          limit: 1
+        }).then((pilaTxs: any[]) => {
+          const slotEl = $('#ne-pila-pay-slot');
+          if (!slotEl) return;
+          if (pilaTxs && pilaTxs.length > 0) {
+            slotEl.innerHTML = `<span class="badge badge-green font-bold px-2.5 py-1.5 text-xs"><i class="fas fa-check-circle mr-1"></i>Planilla PILA Pagada (${esc(pilaTxs[0].number || 'CE')})</span>`;
+          } else {
+            slotEl.innerHTML = `<button class="btn btn-sm font-bold text-white" style="background:#059669;border-color:#059669" id="btn-pay-pila-month"><i class="fas fa-file-invoice-dollar mr-1"></i>Pagar Planilla PILA (${esc(ymPrefix)})</button>`;
+            $('#btn-pay-pila-month')?.addEventListener('click', () => {
+              (window as any)._openPayPlanillaModal(year, month);
+            });
+          }
+        }).catch(() => {
+          const slotEl = $('#ne-pila-pay-slot');
+          if (slotEl) {
+            slotEl.innerHTML = `<button class="btn btn-sm font-bold text-white" style="background:#059669;border-color:#059669" id="btn-pay-pila-month"><i class="fas fa-file-invoice-dollar mr-1"></i>Pagar Planilla PILA (${esc(ymPrefix)})</button>`;
+            $('#btn-pay-pila-month')?.addEventListener('click', () => {
+              (window as any)._openPayPlanillaModal(year, month);
+            });
+          }
+        });
+      } else if (pilaSlot) {
+        pilaSlot.innerHTML = '';
+      }
 
       try {
         const records = await pb.listAll('electronic_payrolls', {
@@ -6378,20 +6509,32 @@ export function buildMatiasPayrollPayload(
     worker_code: String(emp.numeroDocumento || "00000000")
   };
 
-  // Información de Pago
-  let paymentMethodId = 10; // Efectivo
-  if (emp.metodoPago === 'TRANSFERENCIA' || emp.metodoPagoCode === '30' || emp.metodoPagoCode === '47' || emp.metodoPagoCode === '42') {
-    paymentMethodId = 1;
-  } else if (emp.metodoPago === 'EFECTIVO' || emp.metodoPagoCode === '10') {
-    paymentMethodId = 10;
+  // Información de Pago (DIAN: payment_method_id = 1 Contado siempre; means_payment_id = "10" Efectivo, "30"/"42"/"47" Transferencia, etc.)
+  const rawPayMethod = String(emp.metodoPagoCode || emp.metodoPago || '').toUpperCase().trim();
+  let meansPaymentId = '30';
+  if (rawPayMethod === 'EFECTIVO' || rawPayMethod === '10') {
+    meansPaymentId = '10';
+  } else if (rawPayMethod === 'CHEQUE' || rawPayMethod === '20') {
+    meansPaymentId = '20';
+  } else if (['30', '42', '47', '48', '49', '1'].includes(rawPayMethod)) {
+    meansPaymentId = rawPayMethod;
+  } else if (!emp.numeroCuenta || String(emp.numeroCuenta).trim() === '0000000000') {
+    meansPaymentId = rawPayMethod === 'TRANSFERENCIA' ? '30' : '10';
   }
-  const paymentObj = {
-    payment_method_id: paymentMethodId,
-    means_payment_id: paymentMethodId === 1 ? "30" : "10",
-    bank: (emp.banco || "Bancolombia").trim(),
-    account_type: (emp.tipoCuenta || "Ahorros").trim(),
-    account_number: (emp.numeroCuenta || "0000000000").trim()
+
+  const isBankTransfer = ['30', '42', '47'].includes(meansPaymentId);
+  const cleanAccountNum = String(emp.numeroCuenta || '').trim();
+  const hasRealBankAccount = isBankTransfer && cleanAccountNum !== '' && cleanAccountNum !== '0000000000';
+
+  const paymentObj: any = {
+    payment_method_id: 1,
+    means_payment_id: meansPaymentId
   };
+  if (hasRealBankAccount) {
+    paymentObj.bank = String(emp.banco || 'Bancolombia').trim();
+    paymentObj.account_type = String(emp.tipoCuenta || 'Ahorros').trim();
+    paymentObj.account_number = cleanAccountNum;
+  }
 
   // 1. DEVENGADOS (accrued)
   const accruedObj: any = {
@@ -6819,6 +6962,10 @@ export function buildMatiasPayrollPayload(
   const totalDeductionsStr = round2(emp.totalDeducciones || 0).toFixed(2);
   const totalVoucherStr = round2(emp.netoPagar || 0).toFixed(2);
 
+  const nowCol = new Date(Date.now() - 5 * 3600 * 1000);
+  const colDate = nowCol.toISOString().slice(0, 10);
+  const colTime = nowCol.toISOString().slice(11, 19);
+
   const payload: any = {
     document_number: String(consecutivo),
     prefix: targetPrefix,
@@ -6835,15 +6982,15 @@ export function buildMatiasPayrollPayload(
       settlement_start_date: settlementStart,
       settlement_end_date: settlementEnd,
       amount_time: `${timeWorked}.00`,
-      date_issue: settlementEnd,
+      date_issue: colDate,
       date_entry: dateEntry,
       departure_date: departureDate,
       time_worked: timeWorked,
-      generation_date: settlementEnd
+      generation_date: colDate
     },
     general_information: {
-      generation_date: settlementEnd,
-      generation_time: "10:00:00",
+      generation_date: colDate,
+      generation_time: colTime,
       period_id: 5,
       currency_id: 272,
       trm: "0",
@@ -7753,6 +7900,45 @@ async function mergeSettlementsIntoAccumulators(
   }
 }
 
+async function validatePayrollMonthAccountingApproved(year: number, month: number, specificPeriodId?: string): Promise<{ ok: boolean; message?: string; periods?: any[] }> {
+  const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
+  const periods = await pb.listAll('payroll_periods', {
+    filter: `date_from ~ "${ymPrefix}" || date_to ~ "${ymPrefix}"`,
+    sort: 'date_from'
+  }).catch(() => []);
+
+  const hasTx = (p: any) => Boolean(p?.tx_id && (Array.isArray(p.tx_id) ? p.tx_id.length > 0 : String(p.tx_id).trim() !== ''));
+  const isApproved = (p: any) => (p?.status === 'approved' || p?.status === 'paid') && hasTx(p);
+
+  if (specificPeriodId) {
+    const targetP = periods.find((p: any) => p.id === specificPeriodId) || await pb.get('payroll_periods', specificPeriodId).catch(() => null);
+    if (!targetP) {
+      return { ok: false, message: `No se encontró el período de nómina asociado (${specificPeriodId}).` };
+    }
+    if (!isApproved(targetP)) {
+      return {
+        ok: false,
+        message: `Bloqueado: El período "${targetP.name || ymPrefix}" no ha sido aprobado y contabilizado en su totalidad (estado actual: ${targetP.status || 'draft'}). Aprueba el período en Contabilidad antes de generar o firmar documentos.`
+      };
+    }
+  }
+
+  if (!periods.length) {
+    return { ok: false, message: `No se encontraron períodos de nómina para ${ymPrefix}.` };
+  }
+
+  const unapproved = periods.filter((p: any) => !isApproved(p));
+  if (unapproved.length > 0) {
+    const names = unapproved.map((p: any) => `"${p.name || p.id}" (${p.status || 'draft'}${hasTx(p) ? '' : ', sin asiento contable'})`).join(', ');
+    return {
+      ok: false,
+      message: `Bloqueado: La nómina del mes ${ymPrefix} tiene períodos sin aprobar/contabilizar en su totalidad: ${names}. Debes aprobarlos primero.`
+    };
+  }
+
+  return { ok: true, periods };
+}
+
 async function generateNominaElectronica(year: number, month: number, btn?: HTMLButtonElement) {
   if (btn) {
     btn.disabled = true;
@@ -7761,15 +7947,12 @@ async function generateNominaElectronica(year: number, month: number, btn?: HTML
 
   try {
     const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
-    const periods = await pb.listAll('payroll_periods', {
-      filter: `date_from ~ "${ymPrefix}" || date_to ~ "${ymPrefix}"`,
-      sort: 'date_from'
-    });
-    const periodIds = periods.map((p: any) => p.id);
-
-    if (!periodIds.length) {
-      return showToast(`No se encontraron períodos de nómina para ${ymPrefix}.`, 'warning');
+    const approvalCheck = await validatePayrollMonthAccountingApproved(year, month);
+    if (!approvalCheck.ok) {
+      return showToast(approvalCheck.message || 'El período no está aprobado en contabilidad.', 'error');
     }
+    const periods = approvalCheck.periods || [];
+    const periodIds = periods.map((p: any) => p.id);
 
     const periodStart = periods[0]?.date_from || `${ymPrefix}-01`;
     const periodEnd = periods[periods.length - 1]?.date_to || `${ymPrefix}-30`;
@@ -8204,9 +8387,9 @@ async function generateNominaElectronica(year: number, month: number, btn?: HTML
 
     const empleadosList = Array.from(acumuladosPorEmpleado.values());
     let newConsecutivesCount = 0;
-    const now = new Date();
-    const fechaGen = now.toISOString().slice(0, 10);
-    const horaGen = now.toTimeString().slice(0, 8) + "-05:00";
+    const nowCol = new Date(Date.now() - 5 * 3600 * 1000);
+    const fechaGen = nowCol.toISOString().slice(0, 10);
+    const horaGen = nowCol.toISOString().slice(11, 19) + "-05:00";
 
     for (let i = 0; i < empleadosList.length; i++) {
       const e = empleadosList[i];
@@ -8460,6 +8643,10 @@ async function doEmitNomina(id: string, reassignConsecutive: boolean = false) {
 (window as any).emitNominaElectronicaDian = async function (id: string) {
   try {
     const rec = await pb.get('electronic_payrolls', id);
+    const approvalCheck = await validatePayrollMonthAccountingApproved(Number(rec.ano), Number(rec.mes), rec.periodo_id || undefined);
+    if (!approvalCheck.ok) {
+      return showToast(approvalCheck.message || 'El período no ha sido aprobado en su totalidad en contabilidad.', 'error');
+    }
     const currNum = `${rec.prefijo || 'NOM'}-${rec.consecutivo || '0'}`;
 
     if (rec.estado_dian === 'RECHAZADO') {
@@ -9315,6 +9502,10 @@ async function doEmitNomina(id: string, reassignConsecutive: boolean = false) {
 };
 
 (window as any).emitAllNominaElectronicaDian = async function (year: number, month: number) {
+  const approvalCheck = await validatePayrollMonthAccountingApproved(year, month);
+  if (!approvalCheck.ok) {
+    return showToast(approvalCheck.message || 'El período no ha sido aprobado en su totalidad en contabilidad.', 'error');
+  }
   confirmDialog('Transmitir Nómina Electrónica en Lote (Segundo Plano)',
     `¿Confirmas iniciar el proceso de firmado digital y transmisión de los volantes de nómina del período ${month}/${year} ante la DIAN? El proceso se ejecutará en segundo plano en el servidor sin bloquear el sistema.`,
     async () => {
@@ -9683,14 +9874,14 @@ function parseNominaXmlConcepts(xmlStr: string) {
       // Compensaciones
       if (Array.isArray(earn.compensations)) {
         earn.compensations.forEach((comp: any) => {
-          const ord = parseFloat(comp.ordinary_compensation || '0');
-          const ext = parseFloat(comp.extraordinary_compensation || '0');
+          const ord = parseFloat(comp.ordinary_compensation || comp.compensationO || '0');
+          const ext = parseFloat(comp.extraordinary_compensation || comp.compensationE || '0');
           if (ord > 0) devengos.push({ code: '160', name: 'Compensación Ordinaria', qty: '—', value: ord });
           if (ext > 0) devengos.push({ code: '161', name: 'Compensación Extraordinaria', qty: '—', value: ext });
         });
       }
 
-      // Teletrabajo / Apoyos / Indemnizaciones / Bonos
+      // Teletrabajo / Apoyos / Indemnizaciones / Bonos / Pagos a terceros
       const teleVal = parseFloat(earn.teleworking || earn.telecommuting || '0');
       if (teleVal > 0) devengos.push({ code: '170', name: 'Apoyo Teletrabajo', qty: '—', value: teleVal });
 
@@ -9712,6 +9903,14 @@ function parseNominaXmlConcepts(xmlStr: string) {
 
       const refScalar = parseFloat(earn.refund || '0');
       if (refScalar > 0) devengos.push({ code: '195', name: 'Reintegro Devengos', qty: '—', value: refScalar });
+
+      const p3List = earn.payments_third_party || earn.third_party_payments;
+      if (Array.isArray(p3List)) {
+        p3List.forEach((p3: any) => {
+          const val = parseFloat(p3.payment_third_party || p3.third_party_payment || '0');
+          if (val > 0) devengos.push({ code: '196', name: 'Pago a Terceros (Devengo)', qty: '—', value: val });
+        });
+      }
 
       const bondList = earn.bondEPCTVs || earn.vouchers;
       if (Array.isArray(bondList)) {

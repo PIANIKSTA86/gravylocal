@@ -15,6 +15,8 @@
 
 'use strict';
 
+import { filterEmployeesByRole } from '../utils/employee-roles';
+
 interface QuotationStatusDetail {
   label: string;
   badge: string;
@@ -60,12 +62,17 @@ async function _loadCotizacionesPage(c: HTMLElement) {
   c.innerHTML = `
     <!-- Encabezado y Botón de Nueva Cotización -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
           <i class="fas fa-file-invoice-dollar text-violet-600"></i>
           <span>Cotizaciones Comerciales</span>
         </h3>
-        <p class="text-sm text-slate-500">Gestión independiente de presupuestos, ofertas y propuestas para clientes.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Cotizaciones Comerciales (COT)',
+          whatIs: 'Propuestas, presupuestos y ofertas comerciales previas a la venta.',
+          purpose: 'Presentar precios y condiciones al cliente sin afectar inventario ni contabilidad hasta su aprobación.',
+          howItWorks: 'Crea la cotización, envíala por PDF/WhatsApp y conviértela a Pedido o Factura con un clic.',
+        })}
       </div>
       <div class="flex gap-2">
         <button class="btn btn-primary" id="btn-new-quotation" style="background:#7C3AED;border-color:#6D28D9;color:#fff">
@@ -1052,7 +1059,7 @@ export async function openQuotationForm(quoteId: string | null = null, onDone?: 
 
     const clientsList = Array.isArray(thirdParties) ? thirdParties : (thirdParties?.items || []);
     const prodsList: any[] = Array.isArray(products) ? products : (products?.items || []);
-    const sellersList = clientsList.filter((c: any) => c.type === 'EMPLEADO' || c.type === 'VENDEDOR' || Boolean(c.advisor));
+    const sellersList = filterEmployeesByRole(clientsList, 'VENDEDOR');
 
     let existingQuote: any = null;
     let existingLines: any[] = [];

@@ -127,9 +127,16 @@ async function renderPlanCuentas(c) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Plan de Cuentas</h3>
-          <p class="text-sm" style="color:#6B7280">Administra cuentas PUC, naturaleza y estado.</p>
+          <span class="badge badge-indigo text-[11px] font-semibold">PUC Colombia</span>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Plan Único de Cuentas (PUC)',
+            normative: 'Decreto 2650/93 · Catálogo NIIF',
+            whatIs: 'Estructura jerárquica de cuentas contables (Clase, Grupo, Cuenta, Subcuenta y Auxiliar).',
+            purpose: 'Clasificar los hechos económicos, su naturaleza (Débito/Crédito) y retenciones asociadas.',
+            howItWorks: 'Usa el buscador o filtros por clase y estado; las cuentas auxiliares reciben movimientos directos.',
+          })}
         </div>
         <div class="flex gap-2">
           <button class="btn btn-outline" id="btn-export-accounts" title="Exportar plan de cuentas a Excel">

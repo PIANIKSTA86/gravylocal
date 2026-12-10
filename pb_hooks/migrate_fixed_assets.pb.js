@@ -114,6 +114,7 @@ onBootstrap((e) => {
     addField("manufacturer", "text");
     if (thirdPartiesColId) {
       addField("provider_id", "relation", { collectionId: thirdPartiesColId, maxSelect: 1, cascadeDelete: false });
+      addField("custodian_tp_id", "relation", { collectionId: thirdPartiesColId, maxSelect: 1, cascadeDelete: false });
     }
     addField("invoice_number", "text");
     addField("invoice_date", "text");
@@ -162,14 +163,51 @@ onBootstrap((e) => {
     console.error("[GRAVY-ACTIVOS] Error extendiendo niif_assets:", err);
   }
 
-  // 4. Crear niif_asset_events (Historial/Kardex)
-  let hasEvents = false;
+  // 4. Crear o extender niif_asset_events (Historial/Kardex)
+  let eventsCol = null;
   try {
-    $app.findCollectionByNameOrId("niif_asset_events");
-    hasEvents = true;
+    eventsCol = $app.findCollectionByNameOrId("niif_asset_events");
   } catch (_) {}
 
-  if (!hasEvents) {
+  if (eventsCol) {
+    try {
+      let evChanged = false;
+      let assetsColId = "";
+      try { assetsColId = $app.findCollectionByNameOrId("niif_assets").id; } catch (_) {}
+
+      const addEvField = (name, type, extra = {}) => {
+        if (!eventsCol.fields.getByName(name)) {
+          eventsCol.fields.add(new Field({ name, type, required: false, ...extra }));
+          evChanged = true;
+        }
+      };
+
+      if (assetsColId) {
+        addEvField("asset_id", "relation", { collectionId: assetsColId, maxSelect: 1, cascadeDelete: true });
+      }
+      if (costCentersColId) {
+        addEvField("cost_center_from_id", "relation", { collectionId: costCentersColId, maxSelect: 1, cascadeDelete: false });
+        addEvField("cost_center_to_id", "relation", { collectionId: costCentersColId, maxSelect: 1, cascadeDelete: false });
+      }
+      if (usersColId) {
+        addEvField("owner_from_id", "relation", { collectionId: usersColId, maxSelect: 1, cascadeDelete: false });
+        addEvField("owner_to_id", "relation", { collectionId: usersColId, maxSelect: 1, cascadeDelete: false });
+      }
+      if (thirdPartiesColId) {
+        addEvField("custodian_from_tp_id", "relation", { collectionId: thirdPartiesColId, maxSelect: 1, cascadeDelete: false });
+        addEvField("custodian_to_tp_id", "relation", { collectionId: thirdPartiesColId, maxSelect: 1, cascadeDelete: false });
+      }
+      if (transactionsColId) {
+        addEvField("transaction_id", "relation", { collectionId: transactionsColId, maxSelect: 1, cascadeDelete: false });
+      }
+      if (evChanged) {
+        $app.save(eventsCol);
+        console.log("[GRAVY-ACTIVOS] Colección niif_asset_events extendida con campos faltantes.");
+      }
+    } catch (evErr) {
+      console.error("[GRAVY-ACTIVOS] Error extendiendo niif_asset_events:", evErr);
+    }
+  } else {
     console.log("[GRAVY-ACTIVOS] Creando colección niif_asset_events...");
     try {
       let assetsColId = "";
@@ -197,6 +235,10 @@ onBootstrap((e) => {
         fields.push({ name: "owner_from_id", type: "relation", required: false, collectionId: usersColId, maxSelect: 1, cascadeDelete: false });
         fields.push({ name: "owner_to_id", type: "relation", required: false, collectionId: usersColId, maxSelect: 1, cascadeDelete: false });
       }
+      if (thirdPartiesColId) {
+        fields.push({ name: "custodian_from_tp_id", type: "relation", required: false, collectionId: thirdPartiesColId, maxSelect: 1, cascadeDelete: false });
+        fields.push({ name: "custodian_to_tp_id", type: "relation", required: false, collectionId: thirdPartiesColId, maxSelect: 1, cascadeDelete: false });
+      }
       if (transactionsColId) {
         fields.push({ name: "transaction_id", type: "relation", required: false, collectionId: transactionsColId, maxSelect: 1, cascadeDelete: false });
       }
@@ -216,37 +258,6 @@ onBootstrap((e) => {
       console.log("[GRAVY-ACTIVOS] Colección niif_asset_events creada.");
     } catch (err) {
       console.error("[GRAVY-ACTIVOS] Error creando niif_asset_events:", err);
-    }
-  } else {
-    // Extender campos relacionales a niif_asset_events si no existen
-    try {
-      const col = $app.findCollectionByNameOrId("niif_asset_events");
-      let needsSave = false;
-      const addField = (name, type, extra = {}) => {
-        if (!col.fields.getByName(name)) {
-          col.fields.add(new Field({ name, type, required: false, ...extra }));
-          needsSave = true;
-        }
-      };
-
-      if (costCentersColId) {
-        addField("cost_center_from_id", "relation", { collectionId: costCentersColId, maxSelect: 1, cascadeDelete: false });
-        addField("cost_center_to_id", "relation", { collectionId: costCentersColId, maxSelect: 1, cascadeDelete: false });
-      }
-      if (usersColId) {
-        addField("owner_from_id", "relation", { collectionId: usersColId, maxSelect: 1, cascadeDelete: false });
-        addField("owner_to_id", "relation", { collectionId: usersColId, maxSelect: 1, cascadeDelete: false });
-      }
-      if (transactionsColId) {
-        addField("transaction_id", "relation", { collectionId: transactionsColId, maxSelect: 1, cascadeDelete: false });
-      }
-
-      if (needsSave) {
-        $app.save(col);
-        console.log("[GRAVY-ACTIVOS] Colección niif_asset_events extendida con relaciones faltantes.");
-      }
-    } catch (err) {
-      console.error("[GRAVY-ACTIVOS] Error extendiendo niif_asset_events:", err);
     }
   }
 

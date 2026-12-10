@@ -12,7 +12,7 @@
  */
 
 // 1. Blindaje sobre bank_movements (Update)
-onRecordBeforeUpdateRequest((e) => {
+onRecordUpdateRequest((e) => {
   const rec = e.record;
   const reconId = rec.getString("reconciliation_id") || "";
   if (!reconId) return e.next();
@@ -36,7 +36,7 @@ onRecordBeforeUpdateRequest((e) => {
 }, "bank_movements");
 
 // 2. Blindaje sobre bank_movements (Delete)
-onRecordBeforeDeleteRequest((e) => {
+onRecordDeleteRequest((e) => {
   const rec = e.record;
   const reconId = rec.getString("reconciliation_id") || "";
   if (!reconId) return e.next();
@@ -53,7 +53,7 @@ onRecordBeforeDeleteRequest((e) => {
 }, "bank_movements");
 
 // 3. Blindaje sobre transactions (Update / Anulación)
-onRecordBeforeUpdateRequest((e) => {
+onRecordUpdateRequest((e) => {
   const rec = e.record;
   const status = rec.getString("status") || "";
   
@@ -80,7 +80,7 @@ onRecordBeforeUpdateRequest((e) => {
 }, "transactions");
 
 // 4. Blindaje sobre transactions (Delete)
-onRecordBeforeDeleteRequest((e) => {
+onRecordDeleteRequest((e) => {
   const txId = e.record.id;
   try {
     const matchRow = new DynamicModel({ count: 0 });

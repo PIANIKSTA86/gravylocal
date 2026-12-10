@@ -468,14 +468,17 @@ function _loadPreliquidacionesView(container: HTMLElement, sims: any[]) {
   container.innerHTML = `
     <!-- Barra Superior de Acciones -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
           <i class="fas fa-calculator text-blue-700"></i>
           Simulador y Preliquidación de Costos de Importación
         </h3>
-        <p class="text-xs text-slate-500">
-          Proceso 100% aislado de la contabilidad para estudio de viabilidad comercial y ajuste al tanteo de costos landed antes de importar.
-        </p>
+        <span class="badge badge-blue text-[11px] font-semibold">Simulador</span>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Preliquidación de Importación',
+          whatIs: 'Simulador 100% aislado de la contabilidad para estudio de viabilidad comercial.',
+          purpose: 'Estimar costos landed, aranceles, fletes y márgenes antes de comprometer una importación real.',
+        })}
       </div>
       <div class="flex items-center gap-2">
         <button type="button" class="btn btn-outline text-xs flex items-center gap-1.5 border-blue-300 text-blue-700 hover:bg-blue-50" id="btn-load-sample-preliq">

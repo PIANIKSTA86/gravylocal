@@ -150,15 +150,27 @@ function buildMatiasPayrollPayloadFromRec(rec, isAjusteDoc, prefijo, consecutivo
 
       // Normalizar estructura obligatoria para MATIAS API si no es eliminación
       if (endpoint !== "/api/ubl2.1/ep/payroll/delete") {
+        const nowCol = new Date(Date.now() - 5 * 3600 * 1000);
+        const colDate = nowCol.toISOString().slice(0, 10);
+        const colTime = nowCol.toISOString().slice(11, 19);
+
         if (!parsed.general_information) {
           parsed.general_information = {
-            generation_date: parsed.period?.generation_date || parsed.period?.date_issue || parsed.period?.settlement_end_date || new Date().toISOString().slice(0, 10),
-            generation_time: "10:00:00",
+            generation_date: colDate,
+            generation_time: colTime,
             period_id: parsed.payroll_period_id || 5,
             currency_id: 272,
             trm: "0",
             type_xml_id: (endpoint === "/api/ubl2.1/ep/payroll/replace") ? 103 : 102
           };
+        } else {
+          // Usar siempre la fecha/hora real de emisión en Colombia (-05:00) al transmitir
+          parsed.general_information.generation_date = colDate;
+          parsed.general_information.generation_time = colTime;
+        }
+        if (parsed.period && typeof parsed.period === "object") {
+          parsed.period.date_issue = colDate;
+          parsed.period.generation_date = colDate;
         }
 
         const rawGenCity = parsed.generation_city_id || parsed.employee?.municipality_id || parsed.worker?.municipality_id || "76001";
@@ -612,14 +624,32 @@ function buildMatiasPayrollPayloadFromRec(rec, isAjusteDoc, prefijo, consecutivo
         }
 
         if (parsed.payment) {
+          if (parsed.payment.payment_method_id === 10 || String(parsed.payment.payment_method_id) === "10") {
+            if (!parsed.payment.means_payment_id) parsed.payment.means_payment_id = "10";
+            parsed.payment.payment_method_id = 1;
+          }
+          if (!parsed.payment.payment_method_id) {
+            parsed.payment.payment_method_id = 1;
+          }
           if (!parsed.payment.means_payment_id) {
-            parsed.payment.means_payment_id = parsed.payment.payment_method_id === 1 ? "30" : "10";
+            parsed.payment.means_payment_id = "30";
           }
-          if (!parsed.payment.bank && parsed.payment.bank_name) {
-            parsed.payment.bank = parsed.payment.bank_name;
-          }
-          if (!parsed.payment.bank_name && parsed.payment.bank) {
-            parsed.payment.bank_name = parsed.payment.bank;
+          const meansCode = String(parsed.payment.means_payment_id).trim();
+          const isTransfer = ["30", "42", "47"].indexOf(meansCode) !== -1;
+          const acctNum = String(parsed.payment.account_number || "").trim();
+
+          if (!isTransfer || !acctNum || acctNum === "0000000000") {
+            delete parsed.payment.bank;
+            delete parsed.payment.bank_name;
+            delete parsed.payment.account_type;
+            delete parsed.payment.account_number;
+          } else {
+            if (!parsed.payment.bank && parsed.payment.bank_name) {
+              parsed.payment.bank = parsed.payment.bank_name;
+            }
+            if (!parsed.payment.bank_name && parsed.payment.bank) {
+              parsed.payment.bank_name = parsed.payment.bank;
+            }
           }
         }
 
@@ -850,9 +880,10 @@ function buildMatiasPayrollPayloadFromRec(rec, isAjusteDoc, prefijo, consecutivo
   const integralSalary = getAttrFromXml(xml, "Trabajador", "SalarioIntegral") === "true" ? "true" : "false";
 
   // Información de Pago
-  const bankName = getAttrFromXml(xml, "Pago", "Banco") || "Bancolombia";
-  const accountType = getAttrFromXml(xml, "Pago", "TipoCuenta") || "Ahorros";
-  const accountNumber = getAttrFromXml(xml, "Pago", "NumeroCuenta") || "0000000000";
+  const xmlMetodoPago = (getAttrFromXml(xml, "Pago", "Metodo") || "30").trim();
+  const bankName = (getAttrFromXml(xml, "Pago", "Banco") || "").trim();
+  const accountType = (getAttrFromXml(xml, "Pago", "TipoCuenta") || "Ahorros").trim();
+  const accountNumber = (getAttrFromXml(xml, "Pago", "NumeroCuenta") || "").trim();
   const paymentDates = [getTagValFromXml(xml, "FechaPago") || settlementEnd];
 
   // ─────────────────────────────────────────────────────────────
@@ -1279,6 +1310,10 @@ function buildMatiasPayrollPayloadFromRec(rec, isAjusteDoc, prefijo, consecutivo
   const totalDeductions = rec.getFloat("total_deducciones") || parseFloat(getTagValFromXml(xml, "DeduccionesTotal") || String(dedSaludVal + dedPensionVal));
   const totalVoucher = rec.getFloat("total_neto") || parseFloat(getTagValFromXml(xml, "ComprobanteTotal") || String(totalEarned - totalDeductions));
 
+  const nowCol = new Date(Date.now() - 5 * 3600 * 1000);
+  const colDate = nowCol.toISOString().slice(0, 10);
+  const colTime = nowCol.toISOString().slice(11, 19);
+
   const payload = {
     document_number: String(consecutivo),
     prefix: targetPrefix,
@@ -1294,11 +1329,12 @@ function buildMatiasPayrollPayloadFromRec(rec, isAjusteDoc, prefijo, consecutivo
       settlement_start_date: settlementStart,
       settlement_end_date: settlementEnd,
       time_worked: String(timeWorked),
-      generation_date: settlementEnd
+      date_issue: colDate,
+      generation_date: colDate
     },
     general_information: {
-      generation_date: settlementEnd,
-      generation_time: "10:00:00",
+      generation_date: colDate,
+      generation_time: colTime,
       period_id: 5,
       currency_id: 272,
       trm: "0",
@@ -1322,13 +1358,19 @@ function buildMatiasPayrollPayloadFromRec(rec, isAjusteDoc, prefijo, consecutivo
       salary: salary.toFixed(2),
       worker_code: workerCode
     },
-    payment: {
-      payment_method_id: 1,
-      means_payment_id: "30",
-      bank: bankName,
-      account_type: accountType,
-      account_number: accountNumber
-    },
+    payment: (function() {
+      const p = {
+        payment_method_id: 1,
+        means_payment_id: xmlMetodoPago || "30"
+      };
+      const isTransfer = ["30", "42", "47"].indexOf(String(p.means_payment_id)) !== -1;
+      if (isTransfer && accountNumber && accountNumber !== "0000000000") {
+        p.bank = bankName || "Bancolombia";
+        p.account_type = accountType || "Ahorros";
+        p.account_number = accountNumber;
+      }
+      return p;
+    })(),
     payment_dates: paymentDates,
     earn: earn,
     deductions: deductions,

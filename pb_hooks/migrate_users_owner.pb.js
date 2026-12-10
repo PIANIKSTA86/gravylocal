@@ -38,7 +38,7 @@ onBootstrap((e) => {
 
     const roleField = usersCol.fields.getByName('role');
     if (roleField && roleField.values) {
-      const allowedRoles = ["superadmin", "admin", "contador", "auxiliar", "auditor", "viewer", "propietario", "vendedor", "cajero"];
+      const allowedRoles = ["superadmin", "admin", "administrador", "contador", "auxiliar", "auditor", "viewer", "propietario", "vendedor", "cajero", "conductor"];
       const currentRoles = roleField.values;
       const missingRoles = allowedRoles.filter(r => currentRoles.indexOf(r) === -1);
       if (missingRoles.length > 0) {

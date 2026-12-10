@@ -6,6 +6,9 @@
 
 'use strict';
 
+import { filterEmployeesByRole } from '../utils/employee-roles';
+import { openUnifiedDeliveryModal } from './despachos';
+
 interface OrderStatusDetail {
   label: string;
   badge: string;
@@ -51,9 +54,9 @@ function defaultSalesConfig() {
         special_third_party_id: '',
         special_account_code: '',
         iva_by_rate: {
-          '0': '233501',
-          '5': '233501',
-          '19': '233501',
+          '0': '240805',
+          '5': '240805',
+          '19': '240805',
         },
         discount_code: '',
         freight_code: '',
@@ -217,9 +220,14 @@ async function _loadPedidosPage(c: HTMLElement) {
   c.innerHTML = `
     <!-- KPIs -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Pedidos de Venta</h3>
-        <p class="text-sm" style="color:#6B7280">Registra preventas y órdenes comerciales para facturarlas posteriormente desde Ventas o POS.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Pedidos de Venta (PED)',
+          whatIs: 'Órdenes comerciales y preventas confirmadas por clientes.',
+          purpose: 'Apartar o programar entregas y facturarlas posteriormente desde Ventas o POS.',
+          howItWorks: 'Registra el pedido con productos y cantidades; luego factúralo total o parcialmente.',
+        })}
       </div>
       <div class="flex gap-2">
         <button class="btn btn-primary" id="btn-new-order"><i class="fas fa-plus"></i> Nuevo Pedido (PED)</button>
@@ -308,8 +316,9 @@ function renderOrderRow(ord: any) {
   const meta = ORDER_STATUS[ord.status] || { label: ord.status, badge: 'badge-gray' };
   const client = ord.expand?.customer_id;
   const wh = ord.expand?.warehouse_id;
-  const fulfillmentStatus = ord.fulfillment_status;
+  const fulfillmentStatus = String(ord.fulfillment_status || '').toUpperCase();
   const isEnDespacho = fulfillmentStatus === 'EN_DESPACHO';
+  const isParcialDespacho = fulfillmentStatus === 'PARCIAL_DESPACHO' || fulfillmentStatus === 'PARCIAL_ENTREGADO';
   const isEntregado = fulfillmentStatus === 'ENTREGADO';
   const isCotiz = String(ord.number || '').startsWith('COT-') || String(ord.notes || '').toLowerCase().includes('cotiz') || ord.order_type === 'COTIZACION';
 
@@ -331,6 +340,7 @@ function renderOrderRow(ord: any) {
         <div class="flex flex-col gap-1 items-start">
           <span class="badge ${meta.badge}">${meta.label}</span>
           ${isEnDespacho ? '<span class="badge badge-blue text-[10px]"><i class="fas fa-truck mr-1"></i>En Despacho</span>' : ''}
+          ${isParcialDespacho ? '<span class="badge badge-amber text-[10px]"><i class="fas fa-boxes-packing mr-1"></i>Despacho Parcial</span>' : ''}
           ${isEntregado && ord.status !== 'invoiced' ? '<span class="badge badge-green text-[10px]"><i class="fas fa-check mr-1"></i>Entregado</span>' : ''}
         </div>
       </td>
@@ -511,7 +521,7 @@ async function openOrderForm(orderId: string | null = null, onDone: any = null, 
   const requireWarehouse = salesConfig.operational.require_warehouse_for_goods !== false;
   const defaultDueDays = Number(salesConfig.operational.default_due_days ?? 30) || 0;
 
-  const sellers = customers.filter((c: any) => c.type === 'EMPLEADO');
+  const sellers = filterEmployeesByRole(customers, 'VENDEDOR');
 
   if (orderId) {
     [ord, existingLines] = await Promise.all([
@@ -1670,104 +1680,25 @@ async function openOrderForm(orderId: string | null = null, onDone: any = null, 
   }
 };
 
-// Despachar Pedido a Logística
+// Despachar Pedido a Logística (reutilizando el modal unificado de Despachos)
 (window as any).dispatchSalesOrderDirect = async function (orderId: string) {
   try {
-    const [ord, vehicles, lines] = await Promise.all([
-      (window as any).pb.get('sales_orders', orderId, { expand: 'customer_id,warehouse_id' }),
-      (window as any).pb.listAll('logistica_vehicles', { filter: 'active=true', sort: 'plate', expand: 'transportista_id' }).catch(() => []),
-      (window as any).API.getSalesOrderLines(orderId),
-    ]);
+    const ord = await (window as any).pb.get('sales_orders', orderId);
+    if (!ord) throw new Error('Pedido no encontrado.');
 
-    const client = ord.expand?.customer_id;
-    const activeVehicles = vehicles.filter((v: any) => v.status === 'DISPONIBLE');
-
-    const modalHtml = `
-      <div class="space-y-4 text-sm" style="color:#374151">
-        <div class="p-3 rounded-xl bg-blue-50 border border-blue-200">
-          <div class="font-bold text-blue-900 mb-1 flex items-center gap-1.5">
-            <i class="fas fa-truck text-blue-600"></i> Despacho de Mercancía — Pedido ${(window as any).esc(ord.number)}
-          </div>
-          <div class="text-xs text-blue-800">
-            Cliente: <strong>${(window as any).esc(client?.name || '—')}</strong> | Total Pedido: <strong>${(window as any).fmt(ord.total || 0)}</strong>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="form-group">
-            <label class="form-label font-bold">Vehículo de Flota</label>
-            <select id="dsp-veh-select" class="form-input">
-              <option value="">-- Sin vehículo asignado aún --</option>
-              ${activeVehicles.map((v: any) => `<option value="${v.id}">${v.plate} — ${(window as any).esc(v.expand?.transportista_id?.name || v.driver)} (${(window as any).fmtN(v.capacity)} Kg)</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label font-bold">Fecha de Despacho <span style="color:#EF4444">*</span></label>
-            <input type="date" id="dsp-date" class="form-input" value="${(window as any).todayStr()}">
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label font-bold">Dirección de Entrega / Obra</label>
-          <input type="text" id="dsp-address" class="form-input" value="${(window as any).esc(client?.address || '')}" placeholder="Dirección física de destino...">
-        </div>
-
-        <div class="form-group">
-          <label class="form-label font-bold">Observaciones / Instrucciones de Ruta</label>
-          <textarea id="dsp-notes" class="form-input" rows="2" placeholder="Detalles para el transportista, persona que recibe, teléfono de contacto..."></textarea>
-        </div>
-
-        <div class="border rounded-xl p-3 bg-gray-50">
-          <div class="text-xs font-bold uppercase text-gray-600 mb-2">Ítems a despachar (${lines.length})</div>
-          <div class="max-h-36 overflow-y-auto space-y-1 text-xs">
-            ${lines.map((l: any) => `
-              <div class="flex justify-between border-b pb-1">
-                <span>${(window as any).esc(l.expand?.product_id?.name || l.description)}</span>
-                <span class="font-bold font-mono">${(window as any).fmtN(l.qty)} unds</span>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      </div>
-    `;
-
-    const footer = `
-      <button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
-      <button class="btn btn-primary" id="btn-confirm-dispatch-order"><i class="fas fa-truck-ramp-box mr-1"></i> Programar Despacho</button>
-    `;
-
-    (window as any).openModal(`Programar Despacho para Pedido ${ord.number}`, modalHtml, footer, false);
-
-    document.getElementById('btn-confirm-dispatch-order')?.addEventListener('click', async () => {
-      const btn = document.getElementById('btn-confirm-dispatch-order') as HTMLButtonElement;
-      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Programando...'; }
-      try {
-        const vehicleId = (document.getElementById('dsp-veh-select') as HTMLSelectElement)?.value || null;
-        const date = (document.getElementById('dsp-date') as HTMLInputElement)?.value || (window as any).todayStr();
-        const address = (document.getElementById('dsp-address') as HTMLInputElement)?.value?.trim() || '';
-        const notes = (document.getElementById('dsp-notes') as HTMLTextAreaElement)?.value?.trim() || '';
-
-        await (window as any).SupplyChainOrchestrator.createDeliveryFromSalesOrder(orderId, {
-          vehicleId,
-          date,
-          address,
-          notes,
-        });
-
-        (window as any).showToast(`Despacho programado con éxito para el pedido ${ord.number}`, 'success');
-        (window as any).closeModal();
+    await openUnifiedDeliveryModal({
+      preselectedClientId: ord.customer_id || '',
+      preselectedOrderIds: [orderId],
+      onDone: () => {
         if (typeof (window as any).reloadTab === 'function') {
           (window as any).reloadTab('pedidos');
         } else {
           renderPedidos();
         }
-      } catch (err: any) {
-        (window as any).showToast(err.message || 'Error al programar despacho', 'error');
-        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-truck-ramp-box mr-1"></i> Programar Despacho'; }
-      }
+      },
     });
   } catch (err: any) {
-    (window as any).showToast('Error al preparar despacho: ' + err.message, 'error');
+    (window as any).showToast('Error al preparar despacho: ' + (err?.message || err), 'error');
   }
 };
 

@@ -194,11 +194,15 @@ async function renderAccountSelect(selectId, defaultCode) {
 async function renderInmobiliarias(c: HTMLElement) {
   c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">
           <i class="fas fa-house-chimney-window mr-2" style="color:#EC4899"></i>Gestión de Inmuebles
         </h3>
-        <p class="text-sm" style="color:#6B7280">Administración de inmuebles, registros de características y ficha técnica.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Gestión de Inmuebles',
+          whatIs: 'Inventario inmobiliario con ficha técnica, matrícula, canon y propietario.',
+          purpose: 'Centralizar propiedades disponibles o arrendadas para vincularlas a contratos y mantenimientos.',
+        })}
       </div>
       <div>
         <button class="btn btn-outline" id="btn-inmo-config-header" title="Configuración del Módulo Inmobiliario">
@@ -217,11 +221,16 @@ async function renderInmobiliarias(c: HTMLElement) {
 async function renderInmoContratosPage(c: HTMLElement) {
   c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">
           <i class="fas fa-file-signature mr-2" style="color:#EC4899"></i>Contratos de Arrendamiento
         </h3>
-        <p class="text-sm" style="color:#6B7280">Gestión y control de contratos de arrendamiento con inquilino y propietario.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Contratos de Arrendamiento',
+          normative: 'Ley 820 de 2003 · Código de Comercio',
+          whatIs: 'Control de contratos entre propietario, inquilino e inmobiliaria.',
+          purpose: 'Automatizar facturación de cánones, comisiones de administración y liquidación a propietarios.',
+        })}
       </div>
     </div>
     <div id="inmo-contratos-content"></div>`;
@@ -232,11 +241,15 @@ async function renderInmoContratosPage(c: HTMLElement) {
 async function renderInmoMantenimientosPage(c: HTMLElement) {
   c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">
           <i class="fas fa-screwdriver-wrench mr-2" style="color:#EC4899"></i>Mantenimientos de Inmuebles
         </h3>
-        <p class="text-sm" style="color:#6B7280">Programación, control operativo y asignación de costos de mantenimiento.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Mantenimientos Inmobiliarios',
+          whatIs: 'Programación y control operativo de reparaciones locativas o preventivas.',
+          purpose: 'Asignar costos al propietario, inquilino o inmobiliaria y mantener trazabilidad.',
+        })}
       </div>
     </div>
     <div id="inmo-mantenimientos-content"></div>`;
@@ -962,7 +975,7 @@ async function renderInmoInmuebles(c: HTMLElement) {
     const totalProperties = props.length;
 
     // Calcular comisiones del mes actual
-    const currentPeriodStr = (window as any).currentPeriod();
+    const currentPeriodStr = typeof (window as any).currentPeriod === 'function' ? (window as any).currentPeriod() : new Date().toISOString().slice(0, 7);
     const currentMonthInvoices = (invoices.items || []).filter(i => i.period === currentPeriodStr && i.status === 'posted');
     const commissionsThisMonth = currentMonthInvoices.reduce((s, i) => s + (i.commission_amount || 0), 0);
 
@@ -2115,7 +2128,7 @@ async function openContractModal(id = '', defaultType = 'EMITIDO') {
 async function renderInmoLiquidacion(c: HTMLElement) {
   c.innerHTML = `<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando facturas...</div>`;
   try {
-    const period = (window as any).currentPeriod();
+    const period = typeof (window as any).currentPeriod === 'function' ? (window as any).currentPeriod() : new Date().toISOString().slice(0, 7);
     const safePeriod = pb.escapeFilterValue(period);
     const invoicesRes = await (window as any).API.getInmoInvoices({ filter: `period="${safePeriod}"`, perPage: 200 });
     const invoices = invoicesRes.items || [];

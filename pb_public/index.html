@@ -1789,10 +1789,9 @@
       flex-shrink: 0;
     }
   </style>
-  <script type="module" crossorigin src="/assets/main-DhmcHzmn.js"></script>
-  <link rel="modulepreload" crossorigin href="/assets/style-Cuh-fOME.js">
-  <link rel="stylesheet" crossorigin href="/assets/style-C3Ez46xU.css">
-  <link rel="stylesheet" crossorigin href="/assets/main-Dgihpmma.css">
+  <script type="module" crossorigin src="/assets/main-CbS6wio7.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/style-BGEaCBSK.js">
+  <link rel="stylesheet" crossorigin href="/assets/style-DNOrzQ2b.css">
 </head>
 
 <body>
@@ -2287,6 +2286,12 @@
         <div class="nav-item" data-page="copro-pqrs" data-label="PQRs PH" data-module="copropiedades">
           <i class="fas fa-comments"></i><span class="nav-label">PQRs PH</span>
         </div>
+        <div class="nav-item" data-page="copro-votaciones" data-label="Votaciones PH" data-module="copropiedades">
+          <i class="fas fa-check-to-slot"></i><span class="nav-label">Votaciones PH</span>
+        </div>
+        <div class="nav-item" data-page="copro-documentos" data-label="Gestión Documental PH" data-module="copropiedades">
+          <i class="fas fa-folder-open"></i><span class="nav-label">Gestión Documental</span>
+        </div>
 
         <div class="nav-section" data-section="inmobiliarias" data-label="Inmobiliaria" data-icon="fas fa-house-chimney-window">
           <div class="nav-section-title">
@@ -2309,6 +2314,26 @@
         </div>
         <div class="nav-item" data-page="inmo-liquidacion" data-label="Liquidación" data-module="inmobiliarias">
           <i class="fas fa-file-invoice-dollar"></i><span class="nav-label">Liquidación</span>
+        </div>
+
+        <div class="nav-section" data-section="construccion" data-label="Construcción" data-icon="fas fa-helmet-safety">
+          <div class="nav-section-title">
+            <i class="fas fa-helmet-safety nav-section-icon"></i>
+            <span>Construcción</span>
+          </div>
+          <i class="fas fa-chevron-down text-[10px] section-chevron"></i>
+        </div>
+        <div class="nav-item" data-page="construccion" data-label="Obras y Contratos" data-module="construccion">
+          <i class="fas fa-helmet-safety"></i><span class="nav-label">Obras</span>
+        </div>
+        <div class="nav-item" data-page="const-presupuesto" data-label="Presupuesto APU" data-module="construccion">
+          <i class="fas fa-calculator"></i><span class="nav-label">Presupuesto APU</span>
+        </div>
+        <div class="nav-item" data-page="const-requisiciones" data-label="Requisiciones" data-module="construccion">
+          <i class="fas fa-boxes-packing"></i><span class="nav-label">Requisiciones</span>
+        </div>
+        <div class="nav-item" data-page="const-actas" data-label="Actas y AIU" data-module="construccion">
+          <i class="fas fa-file-invoice-dollar"></i><span class="nav-label">Actas y AIU</span>
         </div>
 
         <div class="nav-section" data-section="importaciones" data-label="Importaciones" data-icon="fas fa-ship">
@@ -2545,10 +2570,11 @@
             </div>
           </div>
 
-          <!-- Indicador de conexión -->
-          <div class="hidden xl:flex items-center gap-1.5 text-xs font-medium flex-shrink-0" id="conn-indicator">
+          <!-- Indicador de conexión + Acceso rápido QR Móvil -->
+          <div class="hidden xl:flex items-center gap-1.5 text-xs font-medium flex-shrink-0 cursor-pointer hover:bg-slate-100 px-2 py-1 rounded-lg transition-colors" id="conn-indicator" onclick="if(window.openMobileLinkModal) window.openMobileLinkModal()" title="Ver conexión actual y Código QR para App Móvil">
             <div class="w-2 h-2 rounded-full bg-green-400"></div>
             <span style="color:#6B7280">En línea</span>
+            <i class="fas fa-qrcode text-[11px] text-slate-400 ml-0.5"></i>
           </div>
 
           <!-- Menú de Usuario Dropdown -->
@@ -2573,6 +2599,10 @@
                   <i class="fas fa-bell" style="color:var(--accent-lavender, #7C3AED)"></i>
                   <span class="flex-1 font-medium">Notificaciones y Alertas</span>
                   <span id="user-dropdown-notif-badge" class="px-1.5 py-0.5 text-[10px] font-bold text-white bg-red-500 rounded-full" style="display:none">0</span>
+                </a>
+                <a href="#" class="user-dropdown-item" id="dropdown-nav-mobile-qr" onclick="event.preventDefault(); document.getElementById('user-dropdown')?.classList.remove('show'); if(window.openMobileLinkModal) window.openMobileLinkModal();">
+                  <i class="fas fa-qrcode" style="color:var(--accent-lavender, #7C3AED)"></i>
+                  <span>Vincular App Móvil (QR)</span>
                 </a>
                 <a href="#" class="user-dropdown-item dropdown-item" data-page="configuracion">
                   <i class="fas fa-sliders"></i>

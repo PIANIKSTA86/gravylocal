@@ -5,6 +5,8 @@
 
 'use strict';
 
+import { hasEmployeeRole } from '../utils/employee-roles';
+
 import { SupplyChainOrchestrator } from '../services/supply-chain-orchestrator';
 
 interface Vehicle {
@@ -144,9 +146,14 @@ function _repaintDespachosScreen(c: HTMLElement, deliveries: Delivery[], vehicle
   c.innerHTML = `
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Logística y Despachos</h3>
-        <p class="text-sm" style="color:#6B7280">Planificación de rutas, vehículos asignados y seguimiento de entregas físicas.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Logística y Despachos',
+          whatIs: 'Planificación de rutas, asignación de vehículos y seguimiento de entregas físicas.',
+          purpose: 'Controlar remisiones, entregas parciales o totales y facturación con reserva.',
+          howItWorks: 'Programa entregas desde facturas o reservas y registra novedades o confirmaciones en ruta.',
+        })}
       </div>
       <div class="flex gap-2">
         ${(window as any).can('canWrite') ? `<button class="btn btn-outline" id="btn-pending-sale" title="Abrir facturación con reserva"><i class="fas fa-file-invoice"></i> Facturar con Reserva</button>` : ''}
@@ -377,7 +384,7 @@ async function _openVehicleForm(veh: Vehicle | null = null, onDone: any = null) 
   const transportistas = await (window as any).pb.listAll('third_parties', {
     filter: 'active=true',
     sort: 'name',
-  }).then((list: any[]) => list.filter((item: any) => _isTransportistaType(item.type))).catch(() => []);
+  }).then((list: any[]) => list.filter((item: any) => _isTransportistaType(item.type) || hasEmployeeRole(item, 'CONDUCTOR'))).catch(() => []);
 
   const formHtml = `
     <div class="space-y-4 text-sm" style="color:#374151">
@@ -551,7 +558,7 @@ async function _openVehicleForm(veh: Vehicle | null = null, onDone: any = null) 
       (window as any).openTerceroForm({ type: 'PROVEEDOR' }, async (createdRecord: any) => {
         try {
           const thirds = await (window as any).pb.listAll('third_parties', { filter: 'active=true', sort: 'name' });
-          const latestTransportistas = thirds.filter((item: any) => _isTransportistaType(item.type));
+          const latestTransportistas = thirds.filter((item: any) => _isTransportistaType(item.type) || hasEmployeeRole(item, 'CONDUCTOR'));
           transportistas.length = 0;
           transportistas.push(...latestTransportistas);
           const currentInput = document.getElementById('veh-transportista-search') as HTMLInputElement;
@@ -684,7 +691,31 @@ async function _openVehicleForm(veh: Vehicle | null = null, onDone: any = null) 
 // ==========================================
 // ENTREGAS ACCIONES
 // ==========================================
+export interface UnifiedDeliveryModalOptions {
+  delivery?: Delivery | null;
+  preselectedClientId?: string;
+  preselectedOrderIds?: string[];
+  onDone?: () => void;
+}
+
 async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null) {
+  return openUnifiedDeliveryModal({ delivery: del, onDone });
+}
+
+export async function openUnifiedDeliveryModal(opts: UnifiedDeliveryModalOptions = {}) {
+  const del = opts.delivery || null;
+  const onDone = opts.onDone || null;
+
+  if (!Array.isArray((window as any)._desp_clients) || !(window as any)._desp_clients.length) {
+    (window as any)._desp_clients = await (window as any).pb.listAll('third_parties', { filter: 'active=true', sort: 'name' }).catch(() => []);
+  }
+  if (!Array.isArray((window as any)._desp_vehicles) || !(window as any)._desp_vehicles.length) {
+    (window as any)._desp_vehicles = await (window as any).pb.listAll('logistica_vehicles', { filter: 'active=true', sort: 'plate', expand: 'transportista_id' }).catch(() => []);
+  }
+  if (!Array.isArray((window as any)._desp_deliveries)) {
+    (window as any)._desp_deliveries = await (window as any).pb.listAll('logistica_deliveries', { sort: '-date,-created' }).catch(() => []);
+  }
+
   const clients = (window as any)._desp_clients || [];
   const deliveryThirdParties = clients.filter((c: any) => _isClientOrSupplierType(c.type));
   const vehicles = (window as any)._desp_vehicles || [];
@@ -698,10 +729,23 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
     }
   }
 
-  const [invoices, salesOrders] = await Promise.all([
+  const [invoices, salesOrders, allDeliveryLines] = await Promise.all([
     (window as any).pb.listAll('invoices', { sort: '-number', expand: 'customer_id' }).catch(() => []),
     (window as any).pb.listAll('sales_orders', { sort: '-number', expand: 'customer_id' }).catch(() => []),
+    (window as any).pb.listAll('logistica_delivery_lines', { expand: 'delivery_id' }).catch(() => []),
   ]);
+
+  const initialClientId = del?.client_id || opts.preselectedClientId || '';
+  const initialOrderIds: string[] = Array.from(new Set([
+    ...(Array.isArray((del as any)?.sales_order_ids) ? (del as any).sales_order_ids : []),
+    ...(del?.sales_order_id ? [del.sales_order_id] : []),
+    ...(Array.isArray(opts.preselectedOrderIds) ? opts.preselectedOrderIds : []),
+  ].filter(Boolean)));
+
+  const initialClientObj = initialClientId
+    ? (deliveryThirdParties.find((c: any) => c.id === initialClientId) || clients.find((c: any) => c.id === initialClientId))
+    : null;
+  const initialAddress = del?.address || initialClientObj?.address || '';
   const originalVehicleOptionLabel: Record<string, string> = {};
 
   const toNum = (v: any) => {
@@ -785,7 +829,7 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
   const dispMeta = _parseDispMeta(del?.notes || '');
   const cleanNotesVal = String(del?.notes || '').replace(/<!--DISP_META:[\s\S]*?-->/g, '').trim();
 
-  const defaultTab = (del?.sales_order_id || !del?.invoice_id) ? 'order' : 'invoice';
+  const defaultTab = (initialOrderIds.length > 0 || !del?.invoice_id) ? 'order' : 'invoice';
   let activeSourceTab: 'order' | 'invoice' = defaultTab;
 
   const formHtml = `
@@ -808,7 +852,7 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
           <button type="button" class="btn btn-outline p-2 h-[34px] flex items-center justify-center flex-shrink-0" onclick="window._despQuickAddCustomer()" title="Nuevo Tercero" style="border-color:#D1D5DB; background:#fff;">
             <i class="fas fa-user-plus text-xs" style="color:#4B5563"></i>
           </button>
-          <input id="del-client-id" type="hidden" value="${(window as any).esc(del?.client_id || '')}">
+          <input id="del-client-id" type="hidden" value="${(window as any).esc(initialClientId)}">
           <div id="del-client-results" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:160px;overflow:auto;background:#fff;border:1px solid #E5E7EB;border-radius:10px;box-shadow:0 10px 25px rgba(0,0,0,.12);z-index:100"></div>
         </div>
       </div>
@@ -826,7 +870,7 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
 
       <div class="form-group">
         <label class="form-label font-bold">Dirección de Entrega <span style="color:#EF4444">*</span></label>
-        <input id="del-address" class="form-input" placeholder="Ej: Calle 10 # 5-43, Furgón 3" value="${(window as any).esc(del?.address || '')}">
+        <input id="del-address" class="form-input" placeholder="Ej: Calle 10 # 5-43, Furgón 3" value="${(window as any).esc(initialAddress)}">
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -872,10 +916,11 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
         </div>
 
         <!-- Panel Pedidos de Venta -->
-        <div id="panel-src-order" class="${defaultTab === 'order' ? '' : 'hidden'}">
-          <div id="del-order-list" class="rounded-xl border p-2" style="border-color:#E5E7EB; max-height:200px; overflow:auto; background:#fff"></div>
-          <input id="del-sales-order-id" type="hidden" value="${(window as any).esc(del?.sales_order_id || '')}">
-          <div class="text-xs mt-1" style="color:#6B7280">Despachos antes de facturar: permite alistar y entregar mercancía basándose en el pedido comercial.</div>
+        <div id="panel-src-order" class="${defaultTab === 'order' ? '' : 'hidden'} space-y-2.5">
+          <div id="del-order-list" class="rounded-xl border p-2" style="border-color:#E5E7EB; max-height:180px; overflow:auto; background:#fff"></div>
+          <input id="del-sales-order-ids" type="hidden" value="${(window as any).esc(initialOrderIds.join(','))}">
+          <div id="del-order-items-breakdown" class="rounded-xl border overflow-hidden hidden" style="border-color:#E5E7EB; background:#FAFAFA"></div>
+          <div class="text-xs" style="color:#6B7280">Puedes seleccionar uno o varios pedidos del cliente y ajustar las cantidades a despachar parcialmente en esta fecha.</div>
         </div>
 
         <!-- Panel Facturas de Venta -->
@@ -919,8 +964,8 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
   const results = document.getElementById('del-client-results');
 
   if (input && hidden && results) {
-    if (del && del.client_id) {
-      const match = deliveryThirdParties.find((c: any) => c.id === del.client_id) || clients.find((c: any) => c.id === del.client_id);
+    if (initialClientId) {
+      const match = initialClientObj || deliveryThirdParties.find((c: any) => c.id === initialClientId) || clients.find((c: any) => c.id === initialClientId);
       if (match) input.value = `${match.doc_number || match.nit || ''} - ${match.name}`;
     }
 
@@ -970,7 +1015,8 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
   const invoiceList = document.getElementById('del-invoice-list') as HTMLElement | null;
   const invoiceIdsHidden = document.getElementById('del-invoice-ids') as HTMLInputElement | null;
   const orderList = document.getElementById('del-order-list') as HTMLElement | null;
-  const orderIdHidden = document.getElementById('del-sales-order-id') as HTMLInputElement | null;
+  const orderIdsHidden = document.getElementById('del-sales-order-ids') as HTMLInputElement | null;
+  const orderItemsBreakdown = document.getElementById('del-order-items-breakdown') as HTMLElement | null;
   const tabOrderBtn = document.getElementById('tab-src-order') as HTMLButtonElement | null;
   const tabInvoiceBtn = document.getElementById('tab-src-invoice') as HTMLButtonElement | null;
   const panelOrder = document.getElementById('panel-src-order') as HTMLElement | null;
@@ -1026,52 +1072,243 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
 
   const getClientId = () => ((document.getElementById('del-client-id') as HTMLInputElement)?.value || '').trim();
 
-  const renderOrderSelector = (selectedOrderId: string) => {
+  const parseSelectedOrderIds = () => {
+    if (!orderList) return [] as string[];
+    const checked = Array.from(orderList.querySelectorAll('input[type="checkbox"][data-order-id]:checked'))
+      .map((el: any) => String(el.getAttribute('data-order-id') || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set(checked));
+  };
+
+  const setSelectedOrderIdsHidden = (ids: string[]) => {
+    if (orderIdsHidden) orderIdsHidden.value = ids.join(',');
+  };
+
+  // Mapa de cantidades ya comprometidas en otros despachos activos
+  const dispatchedByOrderLine: Record<string, number> = {};
+  const dispatchedByOrderProd: Record<string, number> = {};
+  const currentDeliveryQtyByOrderLine: Record<string, number> = {};
+  const currentDeliveryQtyByOrderProd: Record<string, number> = {};
+
+  for (const dl of (allDeliveryLines || [])) {
+    const parentDel = dl.expand?.delivery_id;
+    const parentStatus = String(parentDel?.status || '').toUpperCase();
+    if (parentStatus === 'CANCELADO') continue;
+    const qty = Math.max(0, toNum(dl.qty_planned));
+    if (qty <= 0) continue;
+
+    const solId = String(dl.sales_order_line_id || '').trim();
+    const soId = String(dl.sales_order_id || '').trim();
+    const prodId = String(dl.product_id || '').trim();
+
+    if (del && dl.delivery_id === del.id) {
+      if (solId) currentDeliveryQtyByOrderLine[solId] = (currentDeliveryQtyByOrderLine[solId] || 0) + qty;
+      if (soId && prodId) currentDeliveryQtyByOrderProd[`${soId}_${prodId}`] = (currentDeliveryQtyByOrderProd[`${soId}_${prodId}`] || 0) + qty;
+    } else {
+      if (solId) dispatchedByOrderLine[solId] = (dispatchedByOrderLine[solId] || 0) + qty;
+      if (soId && prodId) dispatchedByOrderProd[`${soId}_${prodId}`] = (dispatchedByOrderProd[`${soId}_${prodId}`] || 0) + qty;
+    }
+  }
+
+  // Estado editable en memoria de cantidades a despachar por línea de pedido
+  const partialQtyDraft: Record<string, number> = {};
+
+  const getOrderFulfillmentBadge = (ord: any) => {
+    const f = String(ord.fulfillment_status || '').toUpperCase();
+    if (f === 'PARCIAL_DESPACHO' || f === 'PARCIAL_ENTREGADO') return { label: 'Parcial', cls: 'badge-amber' };
+    if (f === 'EN_DESPACHO') return { label: 'En Despacho', cls: 'badge-blue' };
+    if (f === 'ENTREGADO') return { label: 'Entregado', cls: 'badge-green' };
+    if (ord.status === 'invoiced') return { label: 'Facturado', cls: 'badge-green' };
+    return { label: 'Pendiente', cls: 'badge-orange' };
+  };
+
+  const renderOrderSelector = (selectedOrderIds: string[]) => {
     if (!orderList) return;
     const clientId = getClientId();
     if (!clientId) {
       orderList.innerHTML = '<div class="px-2 py-3 text-xs text-gray-500">Selecciona primero un cliente para cargar sus pedidos pendientes.</div>';
+      if (orderItemsBreakdown) { orderItemsBreakdown.innerHTML = ''; orderItemsBreakdown.classList.add('hidden'); }
       return;
     }
 
-    const clientOrders = salesOrders.filter((ord: any) => ord.customer_id === clientId);
-    const pendingOrders = clientOrders.filter((ord: any) => 
-      ord.status === 'pending' || 
-      String(ord.fulfillment_status || '').toUpperCase() !== 'ENTREGADO' || 
-      ord.id === (del?.sales_order_id || selectedOrderId)
-    );
+    const clientOrders = salesOrders.filter((ord: any) => ord.customer_id === clientId && ord.status !== 'cancelled');
+    const pendingOrders = clientOrders.filter((ord: any) => {
+      const f = String(ord.fulfillment_status || '').toUpperCase();
+      return (
+        ord.status === 'pending' ||
+        f !== 'ENTREGADO' ||
+        selectedOrderIds.includes(ord.id)
+      );
+    });
 
-    if (del?.sales_order_id && !pendingOrders.find((x: any) => x.id === del.sales_order_id)) {
-      const oldOrd = salesOrders.find((x: any) => x.id === del.sales_order_id);
-      if (oldOrd) pendingOrders.push(oldOrd);
+    for (const sid of selectedOrderIds) {
+      if (!pendingOrders.find((x: any) => x.id === sid)) {
+        const oldOrd = salesOrders.find((x: any) => x.id === sid);
+        if (oldOrd) pendingOrders.push(oldOrd);
+      }
     }
 
     if (!pendingOrders.length) {
       orderList.innerHTML = '<div class="px-2 py-3 text-xs text-gray-500">No hay pedidos vigentes pendientes de entrega para este cliente.</div>';
+      if (orderItemsBreakdown) { orderItemsBreakdown.innerHTML = ''; orderItemsBreakdown.classList.add('hidden'); }
       return;
     }
 
     orderList.innerHTML = pendingOrders.map((ord: any) => {
-      const checked = ord.id === selectedOrderId;
+      const checked = selectedOrderIds.includes(ord.id);
       const amount = (window as any).fmt(ord.total || 0);
       const dateStr = (window as any).fmtDate(ord.date);
+      const badge = getOrderFulfillmentBadge(ord);
       return `
         <label class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-indigo-50 cursor-pointer transition-colors mb-1" style="border:1px solid ${checked ? '#818CF8' : '#F3F4F6'}; background:${checked ? '#EEF2FF' : '#fff'}">
           <span class="flex items-center gap-2.5 min-w-0">
-            <input type="radio" name="del-order-radio" value="${(window as any).esc(ord.id)}" ${checked ? 'checked' : ''}>
+            <input type="checkbox" data-order-id="${(window as any).esc(ord.id)}" ${checked ? 'checked' : ''}>
             <span class="text-xs min-w-0">
               <strong class="font-mono text-indigo-900">${(window as any).esc(ord.number)}</strong>
               <span style="color:#6B7280"> · ${dateStr} · ${amount}</span>
             </span>
           </span>
-          <span class="badge ${ord.status === 'pending' ? 'badge-orange' : 'badge-green'}">${ord.status === 'pending' ? 'Pendiente' : (ord.status === 'invoiced' ? 'Facturado' : ord.status)}</span>
+          <span class="badge ${badge.cls}">${badge.label}</span>
         </label>
       `;
     }).join('');
 
-    orderList.querySelectorAll('input[type="radio"][name="del-order-radio"]').forEach((el: any) => {
-      el.addEventListener('change', () => {
-        if (orderIdHidden) orderIdHidden.value = el.value;
+    orderList.querySelectorAll('input[type="checkbox"][data-order-id]').forEach((el: any) => {
+      el.addEventListener('change', async () => {
+        const currentSelected = parseSelectedOrderIds();
+        setSelectedOrderIdsHidden(currentSelected);
+        await renderOrderItemsBreakdown(currentSelected);
+        await enforceVehicleCapacity();
+      });
+    });
+  };
+
+  interface PartialOrderLineRow {
+    orderId: string;
+    orderNumber: string;
+    orderLineId: string;
+    productId: string;
+    productName: string;
+    orderedQty: number;
+    alreadyDispatched: number;
+    pendingQty: number;
+    qtyToDispatch: number;
+    unitWeight: number;
+  }
+
+  let currentPartialRows: PartialOrderLineRow[] = [];
+
+  const renderOrderItemsBreakdown = async (selectedOrderIds: string[]) => {
+    if (!orderItemsBreakdown) return;
+    if (!selectedOrderIds.length) {
+      currentPartialRows = [];
+      orderItemsBreakdown.innerHTML = '';
+      orderItemsBreakdown.classList.add('hidden');
+      return;
+    }
+
+    const rows: PartialOrderLineRow[] = [];
+    for (const oid of selectedOrderIds) {
+      const ord = salesOrders.find((x: any) => x.id === oid);
+      const ordNum = ord?.number || oid;
+      const lines = await getOrderLinesCached(oid);
+      for (const l of (lines || [])) {
+        const prod = l.expand?.product_id || {};
+        if (String(prod.type || '').toUpperCase() === 'SERVICIO') continue;
+        const orderedQty = Math.max(0, toNum(l.qty));
+        if (orderedQty <= 0) continue;
+
+        const alreadyByLine = dispatchedByOrderLine[l.id] || 0;
+        const alreadyByProd = alreadyByLine > 0 ? 0 : (dispatchedByOrderProd[`${oid}_${l.product_id}`] || 0);
+        const alreadyDispatched = Math.min(orderedQty, alreadyByLine || alreadyByProd);
+        const pendingQty = Math.max(0, orderedQty - alreadyDispatched);
+
+        let defaultQty = pendingQty;
+        if (partialQtyDraft[l.id] !== undefined) {
+          defaultQty = Math.min(pendingQty, Math.max(0, partialQtyDraft[l.id]));
+        } else if (del) {
+          const curQty = currentDeliveryQtyByOrderLine[l.id] ?? currentDeliveryQtyByOrderProd[`${oid}_${l.product_id}`];
+          if (curQty !== undefined) defaultQty = Math.min(pendingQty, Math.max(0, curQty));
+        }
+        partialQtyDraft[l.id] = defaultQty;
+
+        const unitWeight = toNum(prod.peso_x_und_empaque) || toNum(prod.peso_bruto) || toNum(prod.peso_neto) || toNum(prod.peso) || toNum(prod.unit_weight) || 0;
+
+        rows.push({
+          orderId: oid,
+          orderNumber: ordNum,
+          orderLineId: l.id,
+          productId: l.product_id,
+          productName: String(prod.name || l.description || l.product_id || 'Producto').trim(),
+          orderedQty,
+          alreadyDispatched,
+          pendingQty,
+          qtyToDispatch: defaultQty,
+          unitWeight,
+        });
+      }
+    }
+
+    currentPartialRows = rows;
+    if (!rows.length) {
+      orderItemsBreakdown.innerHTML = '<div class="p-3 text-xs text-gray-500">Los pedidos seleccionados no tienen ítems físicos pendientes de despacho.</div>';
+      orderItemsBreakdown.classList.remove('hidden');
+      return;
+    }
+
+    orderItemsBreakdown.classList.remove('hidden');
+    orderItemsBreakdown.innerHTML = `
+      <div class="px-3 py-2 border-b bg-slate-100/80 flex items-center justify-between text-[11px] font-bold text-slate-700" style="border-color:#E5E7EB">
+        <span><i class="fas fa-sliders mr-1 text-indigo-600"></i> Control de Entrega por Ítem (Total o Parcial)</span>
+        <span class="text-[10px] font-normal text-slate-500">${rows.length} línea(s) física(s)</span>
+      </div>
+      <div class="max-h-52 overflow-auto">
+        <table class="w-full text-xs">
+          <thead class="bg-white border-b text-[10px] uppercase text-slate-500" style="border-color:#E5E7EB">
+            <tr>
+              <th class="py-1.5 px-2.5 text-left">Pedido</th>
+              <th class="py-1.5 px-2 text-left">Producto</th>
+              <th class="py-1.5 px-2 text-right">Pedido</th>
+              <th class="py-1.5 px-2 text-right">Desp.</th>
+              <th class="py-1.5 px-2 text-right">Pend.</th>
+              <th class="py-1.5 px-2.5 text-right w-28">A Despachar</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 bg-white">
+            ${rows.map((r) => `
+              <tr>
+                <td class="py-1.5 px-2.5 font-mono font-semibold text-indigo-800 whitespace-nowrap">${(window as any).esc(r.orderNumber)}</td>
+                <td class="py-1.5 px-2 text-slate-800">${(window as any).esc(r.productName)}</td>
+                <td class="py-1.5 px-2 text-right font-mono text-slate-600">${(window as any).fmtN(r.orderedQty)}</td>
+                <td class="py-1.5 px-2 text-right font-mono text-slate-500">${(window as any).fmtN(r.alreadyDispatched)}</td>
+                <td class="py-1.5 px-2 text-right font-mono font-semibold ${r.pendingQty > 0 ? 'text-amber-700' : 'text-emerald-600'}">${(window as any).fmtN(r.pendingQty)}</td>
+                <td class="py-1.5 px-2.5 text-right">
+                  <input type="number" min="0" max="${r.pendingQty}" step="any"
+                    class="del-partial-qty-input form-input text-right font-mono text-xs py-1 px-2 h-7"
+                    data-order-line-id="${(window as any).esc(r.orderLineId)}"
+                    value="${r.qtyToDispatch}"
+                    ${r.pendingQty <= 0 ? 'disabled' : ''}>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    orderItemsBreakdown.querySelectorAll('.del-partial-qty-input').forEach((inp: any) => {
+      inp.addEventListener('input', () => {
+        const solId = String(inp.getAttribute('data-order-line-id') || '');
+        const row = currentPartialRows.find(r => r.orderLineId === solId);
+        if (!row) return;
+        let val = parseFloat(inp.value);
+        if (isNaN(val) || val < 0) val = 0;
+        if (val > row.pendingQty) {
+          val = row.pendingQty;
+          inp.value = String(val);
+        }
+        row.qtyToDispatch = val;
+        partialQtyDraft[solId] = val;
         void enforceVehicleCapacity();
       });
     });
@@ -1544,38 +1781,56 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
     }
   };
 
-  const refreshItemsAndNotesFromSelectedOrder = async (force = false) => {
-    const selectedOrderId = ((document.getElementById('del-sales-order-id') as HTMLInputElement)?.value || '').trim();
-    if (!selectedOrderId) return;
-    const lines = await getOrderLinesCached(selectedOrderId);
-    const summary = buildItemsSummaryFromLines(lines);
-    if (summary && (!itemsDirtyByUser || force)) {
+  const refreshItemsAndNotesFromSelectedOrders = async (force = false) => {
+    const selectedOrderIds = parseSelectedOrderIds();
+    if (!selectedOrderIds.length) return;
+
+    const grouped = new Map<string, { qty: number; name: string }>();
+    for (const r of currentPartialRows) {
+      if (r.qtyToDispatch <= 0) continue;
+      const key = String(r.productId || r.productName);
+      const cur = grouped.get(key) || { qty: 0, name: r.productName };
+      cur.qty += r.qtyToDispatch;
+      grouped.set(key, cur);
+    }
+
+    const summary = Array.from(grouped.values())
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+      .map((it) => `${(window as any).fmtN(it.qty)} x ${it.name}`)
+      .join('\n');
+
+    if ((summary || force) && (!itemsDirtyByUser || force)) {
       if (itemsInput) itemsInput.value = summary;
       lastAutoItemsValue = summary;
       itemsDirtyByUser = false;
     }
-    const ord = salesOrders.find((x: any) => x.id === selectedOrderId);
-    if (ord && (!notesDirtyByUser || force) && notesInput) {
-      notesInput.value = `Despacho programado desde Pedido ${ord.number}`;
+
+    const selectedOrders = selectedOrderIds
+      .map((id) => salesOrders.find((x: any) => x.id === id))
+      .filter(Boolean);
+    if (selectedOrders.length && (!notesDirtyByUser || force) && notesInput) {
+      const nums = selectedOrders.map((o: any) => o.number).join(', ');
+      notesInput.value = `Despacho programado desde Pedido(s): ${nums}`;
       lastAutoNotesValue = notesInput.value;
       notesDirtyByUser = false;
     }
     const addrInput = document.getElementById('del-address') as HTMLInputElement | null;
     if (addrInput && !addrInput.value.trim()) {
-      const client = ord?.expand?.customer_id;
+      const client = selectedOrders[0]?.expand?.customer_id;
       if (client?.address) addrInput.value = client.address;
     }
   };
 
   const enforceVehicleCapacity = async () => {
-    const selectedOrderId = ((document.getElementById('del-sales-order-id') as HTMLInputElement)?.value || '').trim();
+    const selectedOrderIds = parseSelectedOrderIds();
+    setSelectedOrderIdsHidden(selectedOrderIds);
     const selectedIds = parseSelectedInvoiceIds();
     setSelectedInvoiceIdsHidden(selectedIds);
 
     let requiredWeight = 0;
-    if (activeSourceTab === 'order' && selectedOrderId) {
-      requiredWeight = await calcOrderWeightKg(selectedOrderId);
-      await refreshItemsAndNotesFromSelectedOrder(false);
+    if (activeSourceTab === 'order' && selectedOrderIds.length) {
+      requiredWeight = currentPartialRows.reduce((sum, r) => sum + (Math.max(0, r.qtyToDispatch) * Math.max(0, r.unitWeight)), 0);
+      await refreshItemsAndNotesFromSelectedOrders(false);
     } else if (activeSourceTab === 'invoice' && selectedIds.length) {
       const weights = await Promise.all(selectedIds.map((id) => calcInvoiceWeightKg(id).catch(() => 0)));
       requiredWeight = weights.reduce((s, w) => s + toNum(w), 0);
@@ -1628,7 +1883,10 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
   const refreshSourceDocumentsAndCapacity = async () => {
     const selectedNow = parseSelectedInvoiceIds();
     renderInvoiceSelector(selectedNow.length ? selectedNow : (invoiceIdsHidden?.value || '').split(',').map(s => s.trim()).filter(Boolean));
-    renderOrderSelector(orderIdHidden?.value || del?.sales_order_id || '');
+    const currentOrderIds = (orderIdsHidden?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+    const ordersToRender = currentOrderIds.length ? currentOrderIds : initialOrderIds;
+    renderOrderSelector(ordersToRender);
+    await renderOrderItemsBreakdown(ordersToRender);
 
     if (invoiceList) {
       invoiceList.querySelectorAll('input[type="checkbox"][data-invoice-id]').forEach((el: any) => {
@@ -1657,7 +1915,7 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
 
   autofillItemsBtn?.addEventListener('click', async () => {
     if (activeSourceTab === 'order') {
-      await refreshItemsAndNotesFromSelectedOrder(true);
+      await refreshItemsAndNotesFromSelectedOrders(true);
     } else {
       await refreshItemsFromSelectedInvoices(true);
     }
@@ -1672,10 +1930,12 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
 
   autofillNotesBtn?.addEventListener('click', () => {
     if (activeSourceTab === 'order') {
-      const selectedOrderId = ((document.getElementById('del-sales-order-id') as HTMLInputElement)?.value || '').trim();
-      const ord = salesOrders.find((x: any) => x.id === selectedOrderId);
-      if (ord && notesInput) {
-        notesInput.value = `Despacho programado desde Pedido ${ord.number}`;
+      const selectedOrderIds = parseSelectedOrderIds();
+      const nums = selectedOrderIds
+        .map((id) => salesOrders.find((x: any) => x.id === id)?.number)
+        .filter(Boolean);
+      if (nums.length && notesInput) {
+        notesInput.value = `Despacho programado desde Pedido(s): ${nums.join(', ')}`;
       }
     } else {
       refreshNotesFromSelectedInvoices(true);
@@ -1717,13 +1977,15 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
       const vehicleId = (document.getElementById('del-vehicle') as HTMLSelectElement)?.value || null;
       const weight = parseFloat((document.getElementById('del-weight') as HTMLInputElement)?.value || '0');
       const status = (document.getElementById('del-status') as HTMLSelectElement)?.value;
-      const selectedOrderId = ((document.getElementById('del-sales-order-id') as HTMLInputElement)?.value || '').trim();
+      const selectedOrderIds = parseSelectedOrderIds();
       const selectedInvoiceIds = ((document.getElementById('del-invoice-ids') as HTMLInputElement)?.value || '')
         .split(',')
         .map(x => x.trim())
         .filter(Boolean);
       const invoiceId = selectedInvoiceIds[0] || null;
-      const salesOrderId = selectedOrderId || del?.sales_order_id || null;
+      const salesOrderId = selectedOrderIds[0] || del?.sales_order_id || null;
+
+      const partialLinesToSave = currentPartialRows.filter(r => r.qtyToDispatch > 0);
 
       const items = (document.getElementById('del-items') as HTMLTextAreaElement)?.value.trim();
       const notes = (document.getElementById('del-notes') as HTMLInputElement)?.value.trim();
@@ -1733,7 +1995,10 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
       if (!address) throw new Error('Por favor ingresa la dirección de entrega.');
       if (!items) throw new Error('Por favor detalla los ítems a entregar.');
       if (!salesOrderId && !selectedInvoiceIds.length && !del) {
-        throw new Error('Debes vincular un Pedido de Venta o una Factura vigente para programar la entrega.');
+        throw new Error('Debes vincular al menos un Pedido de Venta o una Factura vigente para programar la entrega.');
+      }
+      if (activeSourceTab === 'order' && selectedOrderIds.length > 0 && currentPartialRows.length > 0 && !partialLinesToSave.length) {
+        throw new Error('Debes indicar al menos un ítem con cantidad mayor a 0 para despachar.');
       }
 
       // Validar peso y dimensiones de productos tipo BIEN vinculados
@@ -1815,7 +2080,7 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
         ? `${baseNotes} <!--DISP_META:${JSON.stringify(metaObj)}-->`.trim()
         : baseNotes;
 
-      const data = {
+      const data: any = {
         number,
         date,
         client_id: clientId,
@@ -1824,7 +2089,10 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
         weight: isNaN(weight) ? null : weight,
         status,
         sales_order_id: salesOrderId || del?.sales_order_id || null,
+        sales_order_ids: selectedOrderIds.length ? selectedOrderIds : (salesOrderId ? [salesOrderId] : []),
         invoice_id: invoiceId,
+        delivery_type: (selectedOrderIds.length || salesOrderId) ? 'DESDE_PEDIDO' : ((del as any)?.delivery_type || 'DIRECTO'),
+        billing_status: (del as any)?.billing_status || (invoiceId ? 'FACTURADO' : ((selectedOrderIds.length || salesOrderId) ? 'PENDIENTE_FACTURAR' : 'NO_APLICA')),
         items,
         notes: finalNotes,
       };
@@ -1835,17 +2103,47 @@ async function _openDeliveryForm(del: Delivery | null = null, onDone: any = null
       }
       let originalVehicleId = del?.vehicle_id || null;
       let isNewDelivery = !del;
+      let savedDeliveryId = del?.id || '';
 
       if (del) {
         await (window as any).pb.update('logistica_deliveries', del.id, data);
+        savedDeliveryId = del.id;
         (window as any).showToast('Entrega actualizada con éxito', 'success');
         await (window as any).API.logAudit('UPDATE', 'logistica_deliveries', del.id, `Entrega/Despacho "${data.number}" modificado.`);
-        SupplyChainOrchestrator.handleDeliveryStatusChange(del.id, status).catch(() => {});
       } else {
         const created = await (window as any).pb.create('logistica_deliveries', data);
+        savedDeliveryId = created.id;
         (window as any).showToast('Entrega programada con éxito', 'success');
         await (window as any).API.logAudit('CREATE', 'logistica_deliveries', created.id, `Entrega/Despacho "${data.number}" programada para cliente.`);
-        SupplyChainOrchestrator.handleDeliveryStatusChange(created.id, status).catch(() => {});
+      }
+
+      // Sincronizar líneas estructuradas de despacho (para soporte multi-pedido y parciales)
+      if (savedDeliveryId && activeSourceTab === 'order' && partialLinesToSave.length > 0) {
+        if (del) {
+          const existingLines = await (window as any).pb.listAll('logistica_delivery_lines', {
+            filter: `delivery_id="${(window as any).pb.escapeFilterValue(del.id)}"`,
+          }).catch(() => []);
+          for (const ex of existingLines) {
+            await (window as any).pb.delete('logistica_delivery_lines', ex.id).catch(() => {});
+          }
+        }
+        let lineOrder = 1;
+        for (const pl of partialLinesToSave) {
+          await (window as any).pb.create('logistica_delivery_lines', {
+            delivery_id: savedDeliveryId,
+            line_order: lineOrder++,
+            product_id: pl.productId,
+            sales_order_id: pl.orderId,
+            sales_order_line_id: pl.orderLineId,
+            qty_planned: pl.qtyToDispatch,
+            qty_delivered: status === 'ENTREGADO' ? pl.qtyToDispatch : 0,
+            notes: `Pedido ${pl.orderNumber}`,
+          }).catch(() => {});
+        }
+      }
+
+      if (savedDeliveryId) {
+        SupplyChainOrchestrator.handleDeliveryStatusChange(savedDeliveryId, status).catch(() => {});
       }
 
       // Guardar interacción de despacho en el historial del CRM si está asociado a factura o pedido de un trato
@@ -1916,15 +2214,26 @@ async function _getAndIncrementDeliveryConsecutive(): Promise<string> {
   }
 };
 
+(window as any).openUnifiedDeliveryModal = openUnifiedDeliveryModal;
+
 (window as any)._deleteDelivery = async function(id: string, number: string) {
-  if (!confirm(`¿Estás seguro de que deseas eliminar el despacho/entrega "${number}"?`)) return;
+  const list: Delivery[] = (window as any)._desp_deliveries || [];
+  const del = list.find(d => d.id === id);
+
+  if (del && String(del.status || '').toUpperCase() === 'ENTREGADO') {
+    (window as any).showToast('No se puede eliminar un despacho que ya figura como ENTREGADO. Usa Devoluciones si requieres revertir mercancía.', 'warning');
+    return;
+  }
+  if (del && String((del as any).billing_status || '').toUpperCase() === 'FACTURADO') {
+    (window as any).showToast('No se puede eliminar un despacho que ya fue FACTURADO.', 'warning');
+    return;
+  }
+
+  if (!confirm(`¿Estás seguro de que deseas eliminar el despacho/entrega "${number}"? Los pedidos vinculados volverán a quedar disponibles según su saldo pendiente.`)) return;
 
   try {
-    const list: Delivery[] = (window as any)._desp_deliveries || [];
-    const del = list.find(d => d.id === id);
-    
     await (window as any).pb.delete('logistica_deliveries', id);
-    (window as any).showToast('Entrega eliminada con éxito', 'success');
+    (window as any).showToast('Entrega eliminada y estado de pedidos actualizado', 'success');
     await (window as any).API.logAudit('DELETE', 'logistica_deliveries', id, `Entrega/Despacho "${number}" eliminada.`);
 
     // Si tenía un vehículo asignado, lo liberamos

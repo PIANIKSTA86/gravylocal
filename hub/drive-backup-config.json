@@ -1,0 +1,14 @@
+{
+  "enabled": false,
+  "serverId": "JUL1",
+  "clientId": "",
+  "clientSecret": "",
+  "refreshToken": "",
+  "rootFolderId": "root",
+  "rootFolderName": "Gravy_Backups_Central",
+  "encryptionKey": "",
+  "cooldownMinutes": 5,
+  "targetHour": 2,
+  "driveRetentionDays": 30,
+  "keepMonthlyBackups": true
+}

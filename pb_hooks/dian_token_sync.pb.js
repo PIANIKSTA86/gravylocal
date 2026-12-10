@@ -10,18 +10,40 @@
  * vía el motor nativo Node.js (scripts/dian_token_sync.js) y conciliándolos de forma no destructiva con el CDE.
  */
 
+function requireDianSyncAuth(c) {
+  const auth = c.auth || c.requestInfo()?.auth || null;
+  if (!auth) {
+    c.json(401, { success: false, error: 'Autenticación requerida.' });
+    return null;
+  }
+  const colName = auth.collection ? auth.collection().name : '';
+  const role = colName === '_superusers' ? 'superadmin' : String(auth.getString ? auth.getString('role') : (auth.role || '')).toLowerCase();
+  const allowed = ['superadmin', 'administrador', 'admin', 'contador', 'auxiliar'];
+  if (allowed.indexOf(role) === -1) {
+    c.json(403, { success: false, error: 'Permisos insuficientes para operaciones de sincronización DIAN.' });
+    return null;
+  }
+  return auth;
+}
+
+function isAllowedDianPortalUrl(urlStr) {
+  return /^https:\/\/catalogo-vpfe\.dian\.gov\.co\//i.test(String(urlStr || '').trim());
+}
+
 /**
  * 1. VALIDACIÓN RÁPIDA DE TOKEN (Healthcheck de enlace)
  * POST /api/dian/validate-token
  */
 routerAdd('POST', '/api/dian/validate-token', (c) => {
+  if (!requireDianSyncAuth(c)) return;
   function normalizeUrl(input) {
     if (!input || typeof input !== 'string') return null;
     let trimmed = input.trim().replace(/^["']|["']$/g, '');
     trimmed = trimmed.replace(/\|/g, '%7C');
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       const match = trimmed.match(/(https?:\/\/[^\s"'<>]+)/i);
-      return match ? match[1] : trimmed;
+      const candidate = match ? match[1] : trimmed;
+      return isAllowedDianPortalUrl(candidate) ? candidate : null;
     }
     const guidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (guidRegex.test(trimmed)) {
@@ -132,13 +154,15 @@ routerAdd('POST', '/api/dian/validate-token', (c) => {
  * POST /api/dian/sync-by-token
  */
 routerAdd('POST', '/api/dian/sync-by-token', (c) => {
+  if (!requireDianSyncAuth(c)) return;
   function normalizeUrl(input) {
     if (!input || typeof input !== 'string') return null;
     let trimmed = input.trim().replace(/^["']|["']$/g, '');
     trimmed = trimmed.replace(/\|/g, '%7C');
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       const match = trimmed.match(/(https?:\/\/[^\s"'<>]+)/i);
-      return match ? match[1] : trimmed;
+      const candidate = match ? match[1] : trimmed;
+      return isAllowedDianPortalUrl(candidate) ? candidate : null;
     }
     const guidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (guidRegex.test(trimmed)) {
@@ -431,7 +455,7 @@ routerAdd('POST', '/api/dian/sync-by-token', (c) => {
     }
 
     // Obtener ID de usuario predeterminado para cumplir integridad referencial
-    let defaultUserId = c.get('authRecord')?.id || '';
+    let defaultUserId = c.auth?.id || '';
     if (!defaultUserId) {
       try {
         const uRec = $app.findFirstRecordByFilter('users', "id != ''");
@@ -568,6 +592,7 @@ routerAdd('POST', '/api/dian/sync-by-token', (c) => {
  * POST /api/dian/download-cufe-files
  */
 routerAdd('POST', '/api/dian/download-cufe-files', (c) => {
+  if (!requireDianSyncAuth(c)) return;
   try {
     const data = c.requestInfo()?.body || {};
     const cufe = String(data.cufe || '').trim();
@@ -609,10 +634,12 @@ routerAdd('POST', '/api/dian/download-cufe-files', (c) => {
  * POST /api/dian/audit-reconciliation
  */
 routerAdd('POST', '/api/dian/audit-reconciliation', (c) => {
+  if (!requireDianSyncAuth(c)) return;
   try {
     const data = c.requestInfo()?.body || {};
-    const dateFrom = data.date_from || '';
-    const dateTo = data.date_to || '';
+    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+    const dateFrom = dateRegex.test(String(data.date_from || '')) ? String(data.date_from) : '';
+    const dateTo = dateRegex.test(String(data.date_to || '')) ? String(data.date_to) : '';
 
     // 1. Cargar documentos de electronic_documents
     let filterDian = "1=1";
@@ -876,6 +903,7 @@ routerAdd('POST', '/api/dian/audit-reconciliation', (c) => {
  * POST /api/dian/link-manual-purchase
  */
 routerAdd('POST', '/api/dian/link-manual-purchase', (c) => {
+  if (!requireDianSyncAuth(c)) return;
   try {
     const data = c.requestInfo()?.body || {};
     const cufe = String(data.cufe || '').trim();
@@ -936,6 +964,7 @@ routerAdd('POST', '/api/dian/link-manual-purchase', (c) => {
  * POST /api/dian/sync-xml-files
  */
 routerAdd('POST', '/api/dian/sync-xml-files', (c) => {
+  if (!requireDianSyncAuth(c)) return;
   function getRadianSetting(key, defVal) {
     try {
       const r = $app.findFirstRecordByFilter("settings", "key = '" + String(key || '').replace(/'/g, "''") + "'");

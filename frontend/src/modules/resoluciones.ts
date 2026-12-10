@@ -57,7 +57,7 @@ export async function renderResoluciones(container: HTMLElement) {
     const alertDays = 30;
     const expAlerts = resolutions.filter((r: any) => {
       if (!r.active || !r.expiration_date) return false;
-      const expDate = new Date(r.expiration_date.slice(0, 10));
+      const expDate = new Date(r.expiration_date.slice(0, 10) + 'T23:59:59-05:00');
       const diffTime = expDate.getTime() - today.getTime();
       const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
       return diffDays >= 0 && diffDays <= alertDays;
@@ -67,7 +67,7 @@ export async function renderResoluciones(container: HTMLElement) {
     const rangeAlerts = resolutions.filter((r: any) => {
       if (!r.active) return false;
       const totalRange = r.number_to - r.number_from + 1;
-      const consumed = r.current_number - r.number_from;
+      const consumed = r.current_number >= r.number_from ? Math.min(totalRange, r.current_number - r.number_from + 1) : 0;
       if (totalRange <= 0) return false;
       return (consumed / totalRange) >= 0.85;
     }).length;
@@ -76,9 +76,15 @@ export async function renderResoluciones(container: HTMLElement) {
 
     container.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Centro de Control de Resoluciones DIAN</h3>
-          <p class="text-sm" style="color:#6B7280">Administra prefijos, rangos autorizados y asocia numeraciones a cajas registradoras.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Resoluciones de Facturación DIAN',
+            normative: 'Art. 616-1 ET · Res. DIAN 000165/2023',
+            whatIs: 'Control centralizado de prefijos, rangos autorizados y vigencia de numeración.',
+            purpose: 'Evitar rechazos DIAN por vencimiento de fecha o agotamiento de consecutivos.',
+            howItWorks: 'Administra resoluciones activas y asocia cada numeración a una caja registradora o terminal POS.',
+          })}
         </div>
         <div class="flex flex-wrap gap-2">
           <button class="btn btn-outline" id="btn-manage-registers-modal"><i class="fas fa-cash-register"></i> Cajas Registradoras</button>
@@ -229,12 +235,15 @@ async function openRegistersModal(registers: PosRegister[]) {
 
   const bodyHtml = `
     <div class="space-y-4" style="color:#374151">
-      <p class="text-xs" style="color:#6B7280">Las cajas permiten sectorizar las resoluciones POS. Vincula este equipo con una caja para aplicar su respectiva numeración.</p>
-      
       <div class="border rounded-xl p-3 bg-gray-50 flex items-center justify-between">
         <div>
-          <span class="text-[10px] uppercase font-bold text-gray-400 block">ID único de este navegador</span>
-          <span class="font-mono text-xs font-bold" id="local-uuid-label">${getOrGenerateBrowserUUID()}</span>
+          <span class="text-[10px] uppercase font-bold text-gray-400 inline-flex items-center gap-1">ID único de este navegador ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Cajas y Terminales POS',
+            whatIs: 'Identificador único de este navegador para vincularlo a una caja registradora.',
+            purpose: 'Sectorizar las resoluciones POS por punto de venta físico.',
+            howItWorks: 'Crea una caja y vincúlala a este equipo para aplicar su numeración automáticamente al facturar.',
+          })}</span>
+          <span class="font-mono text-xs font-bold block" id="local-uuid-label">${getOrGenerateBrowserUUID()}</span>
         </div>
         <button class="btn btn-primary btn-sm" id="btn-add-new-register"><i class="fas fa-plus"></i> Crear Caja</button>
       </div>
@@ -444,6 +453,9 @@ function openResolutionForm(res: DianResolution | null = null, registers: PosReg
   (window as any).openModal(res ? 'Editar Resolución DIAN' : 'Crear Resolución DIAN', formHtml, footer, false);
 
   document.getElementById('btn-save-resolution')?.addEventListener('click', async () => {
+    const btnSaveRes = document.getElementById('btn-save-resolution') as HTMLButtonElement | null;
+    if (btnSaveRes?.disabled) return;
+
     const resolutionNumber = (document.getElementById('res-number') as HTMLInputElement)?.value.trim();
     const documentType = (document.getElementById('res-doc-type') as HTMLSelectElement)?.value;
     const prefix = (document.getElementById('res-prefix') as HTMLInputElement)?.value.trim().toUpperCase();
@@ -457,6 +469,18 @@ function openResolutionForm(res: DianResolution | null = null, registers: PosReg
 
     if (!resolutionNumber || !documentType || !resolutionDate || !expirationDate || Number.isNaN(numberFrom) || Number.isNaN(numberTo) || Number.isNaN(currentNumber)) {
       (window as any).showToast('Todos los campos con asterisco son obligatorios.', 'warning');
+      return;
+    }
+    if (numberFrom < 1 || numberTo < numberFrom) {
+      (window as any).showToast('El rango de numeración es inválido (Desde >= 1 y Hasta >= Desde).', 'warning');
+      return;
+    }
+    if (currentNumber < numberFrom - 1 || currentNumber > numberTo) {
+      (window as any).showToast(`El número actual debe estar entre ${numberFrom - 1} y ${numberTo}.`, 'warning');
+      return;
+    }
+    if (expirationDate < resolutionDate) {
+      (window as any).showToast('La fecha de vencimiento no puede ser anterior a la fecha de resolución.', 'warning');
       return;
     }
 
@@ -473,6 +497,7 @@ function openResolutionForm(res: DianResolution | null = null, registers: PosReg
       active
     };
 
+    if (btnSaveRes) btnSaveRes.disabled = true;
     try {
       if (res?.id) {
         await (window as any).pb.update('dian_resolutions', res.id, payload);
@@ -489,6 +514,8 @@ function openResolutionForm(res: DianResolution | null = null, registers: PosReg
       }
     } catch (err: any) {
       (window as any).showToast(err.message || 'Error al guardar resolución.', 'error');
+    } finally {
+      if (btnSaveRes) btnSaveRes.disabled = false;
     }
   });
 }
@@ -505,7 +532,14 @@ function openResolutionForm(res: DianResolution | null = null, registers: PosReg
   }
 };
 
-(window as any).deleteDianResolution = function(id: string, prefix: string) {
+(window as any).deleteDianResolution = async function(id: string, prefix: string) {
+  try {
+    const rec = await (window as any).pb.get('dian_resolutions', id);
+    if (rec && Number(rec.current_number || 0) >= Number(rec.number_from || 1) && Number(rec.current_number || 0) > 0) {
+      (window as any).showToast('No se puede eliminar una resolución que ya tiene consecutivos consumidos. Desactívala en su lugar.', 'warning', 6000);
+      return;
+    }
+  } catch (_) {}
   (window as any).confirmDialog(
     'Eliminar Resolución',
     `¿Estás seguro de eliminar la resolución con prefijo <strong>${(window as any).esc(prefix || 'Genérico')}</strong>? Esta acción no se puede deshacer.`,

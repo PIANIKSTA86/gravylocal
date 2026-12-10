@@ -23,7 +23,7 @@ function phVotingSimpleHash(input) {
 }
 
 // ── Poderes: validar tope por apoderado y unicidad por unidad ─────────────────
-onRecordBeforeCreateRequest((e) => {
+onRecordCreateRequest((e) => {
   const rec = e.record;
   const assemblyId = String(rec.getString('assembly_id') || '').trim();
   const propertyId = String(rec.getString('property_id') || '').trim();
@@ -55,7 +55,7 @@ onRecordBeforeCreateRequest((e) => {
 }, 'ph_proxies');
 
 // ── Check-in de Quórum: snapshot de coeficiente de ph_properties ─────────────
-onRecordBeforeCreateRequest((e) => {
+onRecordCreateRequest((e) => {
   const rec = e.record;
   const assemblyId = String(rec.getString('assembly_id') || '').trim();
   const propertyId = String(rec.getString('property_id') || '').trim();
@@ -80,7 +80,7 @@ onRecordBeforeCreateRequest((e) => {
 }, 'ph_assembly_attendees');
 
 // ── Voto: validar apertura, quórum/check-in, opciones y generar vote_hash ────
-onRecordBeforeCreateRequest((e) => {
+onRecordCreateRequest((e) => {
   const rec = e.record;
   const pollId = String(rec.getString('poll_id') || '').trim();
   const propertyId = String(rec.getString('property_id') || '').trim();

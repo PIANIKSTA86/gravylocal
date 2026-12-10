@@ -41,6 +41,8 @@ declare var renderPhPresupuestoPage: any;
 declare var renderPhUnidadesPage: any;
 declare var renderPhReservasPage: any;
 declare var renderPhPqrsPage: any;
+declare var renderPhVotacionesPage: any;
+declare var renderPhDocumentosPage: any;
 declare var renderExogena: any;
 declare var renderLicencias: any;
 declare var renderSuperadmin: any;
@@ -81,6 +83,8 @@ const PAGE_TITLES: Record<string, string> = {
   'copro-unidades': 'Unidades PH',
   'copro-reservas': 'Reservas PH',
   'copro-pqrs': 'PQRs PH',
+  'copro-votaciones': 'Votaciones PH',
+  'copro-documentos': 'Gestión Documental PH',
   nomina: 'Nómina',
   'nomina-empleados': 'Empleados',
   'nomina-contratos': 'Contratos',
@@ -134,6 +138,10 @@ const PAGE_TITLES: Record<string, string> = {
   'inmo-contratos': 'Contratos de Arrendamiento',
   'inmo-mantenimientos': 'Mantenimientos de Inmuebles',
   'inmo-expedientes': 'Expedientes Inmobiliarios',
+  construccion: 'Obras y Construcción',
+  'const-presupuesto': 'Presupuesto y APU',
+  'const-requisiciones': 'Requisiciones de Obra',
+  'const-actas': 'Actas de Avance y AIU',
   'inmo-liquidacion': 'Liquidación de Arrendamiento',
   crm: 'Seguimiento de Ventas (CRM)',
   despachos: 'Gestión de Despachos y Entregas',
@@ -204,10 +212,16 @@ const PAGE_ICONS: Record<string, string> = {
   'copro-unidades': 'fa-building',
   'copro-reservas': 'fa-calendar-days',
   'copro-pqrs': 'fa-comments',
+  'copro-votaciones': 'fa-check-to-slot',
+  'copro-documentos': 'fa-folder-open',
   inmobiliarias: 'fa-house-chimney-window',
   'inmo-contratos': 'fa-file-signature',
   'inmo-mantenimientos': 'fa-screwdriver-wrench',
   'inmo-expedientes': 'fa-folder-open',
+  construccion: 'fa-helmet-safety',
+  'const-presupuesto': 'fa-calculator',
+  'const-requisiciones': 'fa-boxes-packing',
+  'const-actas': 'fa-file-invoice-dollar',
   'inmo-liquidacion': 'fa-file-invoice-dollar',
   importaciones: 'fa-ship',
   preliquidaciones: 'fa-calculator',
@@ -310,6 +324,8 @@ const MODULE_LICENSE: Record<string, string> = {
   'copro-unidades': 'copropiedades',
   'copro-reservas': 'copropiedades',
   'copro-pqrs': 'copropiedades',
+  'copro-votaciones': 'copropiedades',
+  'copro-documentos': 'copropiedades',
   'importaciones': 'importaciones',
   'preliquidaciones': 'importaciones',
   'inmobiliarias': 'inmobiliarias',
@@ -317,6 +333,10 @@ const MODULE_LICENSE: Record<string, string> = {
   'inmo-mantenimientos': 'inmobiliarias',
   'inmo-expedientes': 'inmobiliarias',
   'inmo-liquidacion': 'inmobiliarias',
+  'construccion': 'construccion',
+  'const-presupuesto': 'construccion',
+  'const-requisiciones': 'construccion',
+  'const-actas': 'construccion',
   'crm': 'crm',
   'despachos': 'logistica',
   'rutas-monitoreo': 'logistica',
@@ -345,6 +365,7 @@ const MODULE_LABELS: Record<string, string> = {
   nomina: 'Nómina',
   copropiedades: 'Copropiedades',
   inmobiliarias: 'Gestión Inmobiliaria',
+  construccion: 'Construcción y Obras',
   importaciones: 'Importaciones',
   logistica: 'Logística',
   inventarios: 'Inventarios y Catálogo',
@@ -357,6 +378,90 @@ const MODULE_LABELS: Record<string, string> = {
   activos_fijos: 'Activos Fijos',
   crm: 'CRM (Ventas)',
   full: 'Full',
+};
+
+const _loadedLazyModules = new Set<string>();
+const LAZY_MODULE_LOADERS: Record<string, () => Promise<any>> = {
+  reportes: () => import('./modules/reportes.ts'),
+  conciliacion: () => import('./modules/conciliacion.ts'),
+  nomina: () => import('./modules/nomina.ts'),
+  'nomina-empleados': () => import('./modules/nomina.ts'),
+  'nomina-contratos': () => import('./modules/nomina.ts'),
+  'nomina-periodos': () => import('./modules/nomina.ts'),
+  'nomina-novedades': () => import('./modules/nomina.ts'),
+  'nomina-distribucion-dotacion': () => import('./modules/nomina.ts'),
+  'nomina-liquidacion': () => import('./modules/nomina.ts'),
+  'nomina-liquidacion-definitiva': () => import('./modules/nomina.ts'),
+  'nomina-vacaciones': () => import('./modules/nomina.ts'),
+  'nomina-asistencia': () => import('./modules/asistencia.ts'),
+  'nomina-registro-ingreso': () => import('./modules/asistencia.ts'),
+  'nomina-turnos': () => import('./modules/asistencia.ts'),
+  'nomina-electronica-p': () => import('./modules/nomina.ts'),
+  'documentos-electronicos': () => import('./modules/documentos-electronicos.ts'),
+  utilidades: () => import('./modules/utilidades.ts'),
+  'inventario-stock': () => import('./modules/inventario.ts'),
+  'inventario-lotes': () => import('./modules/inventario.ts'),
+  'inventario-pallets': () => import('./modules/inventario.ts'),
+  embalaje: () => import('./modules/inventario.ts'),
+  'inventario-movimientos': () => import('./modules/inventario.ts'),
+  'inventario-kardex': () => import('./modules/inventario.ts'),
+  'inventario-bodegas': () => import('./modules/inventario.ts'),
+  'inventario-consignaciones': () => import('./modules/inventario.ts'),
+  'inventario-devoluciones': () => Promise.all([import('./modules/inventario.ts'), import('./modules/devoluciones.ts')]),
+  'mis-reservas': () => import('./modules/reservas-logistica.ts'),
+  'reservas-logistica': () => import('./modules/reservas-logistica.ts'),
+  pos: () => import('./modules/pos.ts'),
+  spa: () => import('./modules/spa.ts'),
+  'spa-belleza': () => import('./modules/spa-belleza.ts'),
+  'copro-facturacion': () => import('./modules/copropiedades.ts'),
+  'copro-cartera': () => import('./modules/copropiedades.ts'),
+  'copro-presupuesto': () => import('./modules/copropiedades.ts'),
+  'copro-unidades': () => import('./modules/copropiedades.ts'),
+  'copro-reservas': () => import('./modules/copropiedades.ts'),
+  'copro-pqrs': () => import('./modules/copropiedades.ts'),
+  'copro-votaciones': () => import('./modules/copropiedades.ts'),
+  'copro-documentos': () => import('./modules/copropiedades.ts'),
+  recaudos: () => import('./modules/tesoreria.ts'),
+  egresos: () => import('./modules/tesoreria.ts'),
+  'cuentas-bancarias': () => import('./modules/tesoreria.ts'),
+  'agenda-pagos': () => import('./modules/agenda-pagos.ts'),
+  exogena: () => import('./modules/exogena.ts'),
+  importaciones: () => import('./modules/importaciones.ts'),
+  preliquidaciones: () => import('./modules/preliquidaciones.ts'),
+  comisiones: () => import('./modules/comisiones.ts'),
+  inmobiliarias: () => import('./modules/inmobiliarias.ts'),
+  'inmo-contratos': () => import('./modules/inmobiliarias.ts'),
+  'inmo-mantenimientos': () => import('./modules/inmobiliarias.ts'),
+  'inmo-expedientes': () => import('./modules/inmobiliarias.ts'),
+  'inmo-liquidacion': () => import('./modules/inmobiliarias.ts'),
+  construccion: () => import('./modules/construccion.ts'),
+  'const-presupuesto': () => import('./modules/construccion.ts'),
+  'const-licitaciones': () => import('./modules/construccion.ts'),
+  'const-actas': () => import('./modules/construccion.ts'),
+  'const-subcontratos': () => import('./modules/construccion.ts'),
+  'const-requisiciones': () => import('./modules/construccion.ts'),
+  crm: () => import('./modules/crm.ts'),
+  'rutas-visitas': () => import('./modules/rutas-visitas.ts'),
+  'rutas-monitoreo': () => import('./modules/rutas-visitas.ts'),
+  'rutas-control': () => import('./modules/rutas-visitas.ts'),
+  'rutas-planificador': () => import('./modules/rutas-visitas.ts'),
+  'mis-rutas': () => import('./modules/rutas-visitas.ts'),
+  'rutas-gestion': () => import('./modules/rutas-visitas.ts'),
+  'rutas-vendedores': () => import('./modules/rutas-visitas.ts'),
+  niif: () => import('./modules/niif.ts'),
+  'niif-diagnostico': () => import('./modules/niif.ts'),
+  'niif-politicas': () => import('./modules/niif.ts'),
+  'niif-mapeo': () => import('./modules/niif.ts'),
+  'niif-arrendamientos': () => import('./modules/niif.ts'),
+  'niif-impuesto': () => import('./modules/niif.ts'),
+  'niif-revelaciones': () => import('./modules/niif.ts'),
+  'niif-estados': () => import('./modules/niif.ts'),
+  'fixed-assets-catalogo': () => import('./modules/niif.ts'),
+  'fixed-assets-categorias': () => import('./modules/niif.ts'),
+  'fixed-assets-depreciacion': () => import('./modules/niif.ts'),
+  'fixed-assets-inventario': () => import('./modules/niif.ts'),
+  'legal-center': () => import('./modules/legal-center.ts'),
+  'centro-legal': () => import('./modules/legal-center.ts'),
 };
 
 const PAGE_RENDERERS: Record<string, (container: HTMLElement) => void> = {
@@ -421,6 +526,8 @@ const PAGE_RENDERERS: Record<string, (container: HTMLElement) => void> = {
   'copro-unidades': (c) => typeof renderPhUnidadesPage === 'function' && renderPhUnidadesPage(c),
   'copro-reservas': (c) => typeof renderPhReservasPage === 'function' && renderPhReservasPage(c),
   'copro-pqrs': (c) => typeof renderPhPqrsPage === 'function' && renderPhPqrsPage(c),
+  'copro-votaciones': (c) => typeof renderPhVotacionesPage === 'function' && renderPhVotacionesPage(c),
+  'copro-documentos': (c) => typeof renderPhDocumentosPage === 'function' && renderPhDocumentosPage(c),
   recaudos: (c) => typeof (window as any).showRecaudosScreen === 'function' && (window as any).showRecaudosScreen(c),
   egresos: (c) => typeof (window as any).showEgresosScreen === 'function' && (window as any).showEgresosScreen(c),
   'cuentas-bancarias': (c) => typeof (window as any).showBankAccountsScreen === 'function' && (window as any).showBankAccountsScreen(c),
@@ -433,6 +540,10 @@ const PAGE_RENDERERS: Record<string, (container: HTMLElement) => void> = {
   preliquidaciones: (c) => typeof (window as any).renderPreliquidaciones === 'function' && (window as any).renderPreliquidaciones(c),
   comisiones: (c) => typeof renderComisiones === 'function' && renderComisiones(c),
   inmobiliarias: (c) => typeof renderInmobiliarias === 'function' && renderInmobiliarias(c),
+  construccion: (c) => typeof (window as any).renderConstruccion === 'function' && (window as any).renderConstruccion(c),
+  'const-presupuesto': (c) => typeof (window as any).renderConstPresupuestoPage === 'function' && (window as any).renderConstPresupuestoPage(c),
+  'const-requisiciones': (c) => typeof (window as any).renderConstRequisicionesPage === 'function' && (window as any).renderConstRequisicionesPage(c),
+  'const-actas': (c) => typeof (window as any).renderConstActasPage === 'function' && (window as any).renderConstActasPage(c),
   'inmo-contratos': (c) => typeof (window as any).renderInmoContratosPage === 'function' && (window as any).renderInmoContratosPage(c),
   'inmo-mantenimientos': (c) => typeof (window as any).renderInmoMantenimientosPage === 'function' && (window as any).renderInmoMantenimientosPage(c),
   'inmo-expedientes': (c) => typeof (window as any).renderInmoExpedientesPage === 'function' && (window as any).renderInmoExpedientesPage(c),
@@ -850,19 +961,41 @@ function navigate(page: string, forceReload: boolean = false): void {
   const targetPane = targetTab?.pane;
   const isNewPane = targetPane && (!targetPane.hasChildNodes() || targetPane.innerHTML.trim() === '');
   if ((forceReload || isNewPane) && targetPane) {
-    try {
-      if (typeof PAGE_RENDERERS[page] === 'function') {
-        PAGE_RENDERERS[page](targetPane);
+    const loader = LAZY_MODULE_LOADERS[page];
+    if (loader && !_loadedLazyModules.has(page)) {
+      targetPane.innerHTML = `<div class="flex flex-col items-center justify-center" style="height:55vh;gap:12px;color:#6B7280"><i class="fas fa-spinner fa-spin text-2xl text-indigo-600"></i><span class="text-sm font-medium">Cargando módulo...</span></div>`;
+      loader()
+        .then(() => {
+          _loadedLazyModules.add(page);
+          if (typeof PAGE_RENDERERS[page] === 'function') {
+            PAGE_RENDERERS[page](targetPane);
+          }
+        })
+        .catch((err: any) => {
+          console.error(`[Router] Error cargando chunk de ${page}:`, err);
+          targetPane.innerHTML = `
+            <div class="flex flex-col items-center justify-center" style="height:60vh;gap:16px">
+              <i class="fas fa-circle-exclamation text-4xl" style="color:#EF4444"></i>
+              <p class="font-semibold" style="color:#374151">Error al cargar el módulo</p>
+              <p class="text-sm" style="color:#9CA3AF">${esc(err?.message || 'Error de red')}</p>
+              <button class="btn btn-outline" onclick="navigate('${page}', true)"><i class="fas fa-rotate-right"></i> Reintentar</button>
+            </div>`;
+        });
+    } else {
+      try {
+        if (typeof PAGE_RENDERERS[page] === 'function') {
+          PAGE_RENDERERS[page](targetPane);
+        }
+      } catch (err: any) {
+        console.error(`[Router] Error renderizando ${page}:`, err);
+        targetPane.innerHTML = `
+          <div class="flex flex-col items-center justify-center" style="height:60vh;gap:16px">
+            <i class="fas fa-circle-exclamation text-4xl" style="color:#EF4444"></i>
+            <p class="font-semibold" style="color:#374151">Error al cargar el módulo</p>
+            <p class="text-sm" style="color:#9CA3AF">${esc(err.message)}</p>
+            <button class="btn btn-outline" onclick="navigate('${page}')"><i class="fas fa-rotate-right"></i> Reintentar</button>
+          </div>`;
       }
-    } catch (err: any) {
-      console.error(`[Router] Error renderizando ${page}:`, err);
-      targetPane.innerHTML = `
-        <div class="flex flex-col items-center justify-center" style="height:60vh;gap:16px">
-          <i class="fas fa-circle-exclamation text-4xl" style="color:#EF4444"></i>
-          <p class="font-semibold" style="color:#374151">Error al cargar el módulo</p>
-          <p class="text-sm" style="color:#9CA3AF">${esc(err.message)}</p>
-          <button class="btn btn-outline" onclick="navigate('${page}')"><i class="fas fa-rotate-right"></i> Reintentar</button>
-        </div>`;
     }
   }
 

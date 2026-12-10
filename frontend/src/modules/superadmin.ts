@@ -264,6 +264,16 @@ async function renderSuperadmin(container: HTMLElement): Promise<void> {
                 </div>
               </div>
 
+              <!-- Card Construcción -->
+              <div class="sa-module-choice" style="border:2px solid #E5E7EB;border-radius:12px;padding:10px;cursor:pointer;display:flex;align-items:center;gap:10px;background:white;transition:all 0.2s" onclick="const cb = this.querySelector('input'); cb.checked = !cb.checked; this.style.borderColor = cb.checked ? '#2446B8' : '#E5E7EB'; this.style.backgroundColor = cb.checked ? '#F0F4FF' : 'white';">
+                <input type="checkbox" class="new-comp-mod" value="construccion" style="display:none">
+                <div style="width:30px;height:30px;border-radius:8px;background:rgba(217,119,6,0.1);display:flex;align-items:center;justify-content:center;color:#D97706;flex-shrink:0"><i class="fas fa-helmet-safety"></i></div>
+                <div>
+                  <p style="font-size:12px;font-weight:700;margin:0;color:#111827">Construcción</p>
+                  <p style="font-size:10px;color:#6B7280;margin:0">Obras, APU, Actas y AIU</p>
+                </div>
+              </div>
+
               <!-- Card Nómina -->
               <div class="sa-module-choice" style="border:2px solid #E5E7EB;border-radius:12px;padding:10px;cursor:pointer;display:flex;align-items:center;gap:10px;background:white;transition:all 0.2s" onclick="const cb = this.querySelector('input'); cb.checked = !cb.checked; this.style.borderColor = cb.checked ? '#2446B8' : '#E5E7EB'; this.style.backgroundColor = cb.checked ? '#F0F4FF' : 'white';">
                 <input type="checkbox" class="new-comp-mod" value="nomina" style="display:none">
@@ -422,6 +432,30 @@ async function renderSuperadmin(container: HTMLElement): Promise<void> {
             <div id="sa-db-stats" style="font-size:13px;color:#6B7280"><i class="fas fa-spinner fa-spin"></i> Obteniendo métricas...</div>
           </div>
         </div>
+
+        <!-- Modo Servidor Desatendido (Windows Server + Cloudflare Tunnel) -->
+        <div style="background:white;border:1px solid #E5E7EB;border-radius:16px;padding:24px;margin-top:24px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;border-bottom:1px solid #F3F4F6;padding-bottom:16px">
+            <div>
+              <h3 style="font-size:16px;font-weight:800;color:#111827;margin:0 0 4px 0">
+                <i class="fas fa-cloud-arrow-up mr-2" style="color:#2446B8"></i>Modo Servidor Desatendido (Windows Server + Cloudflare)
+              </h3>
+              <p style="font-size:12px;color:#6B7280;margin:0">
+                Permite que GRAVY y Cloudflare Tunnel arranquen automáticamente al encender el servidor, sin iniciar sesión de usuario.
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span id="sa-srv-mode-badge" style="font-size:11px;font-weight:700;padding:5px 12px;border-radius:20px;background:#F3F4F6;color:#6B7280">Verificando...</span>
+              <button class="btn btn-outline btn-sm" onclick="window._loadSAServerStatus && window._loadSAServerStatus()">
+                <i class="fas fa-rotate-right mr-1"></i> Diagnosticar
+              </button>
+            </div>
+          </div>
+
+          <div id="sa-server-autostart-panel" style="font-size:13px;color:#6B7280">
+            <i class="fas fa-spinner fa-spin"></i> Consultando servicios de Windows y puertos locales...
+          </div>
+        </div>
       </div>
 
       <!-- Tab 4: Usuarios Activos en Tiempo Real -->
@@ -462,6 +496,9 @@ async function renderSuperadmin(container: HTMLElement): Promise<void> {
         _startSASessionsAutoRefresh();
       } else {
         _stopSASessionsAutoRefresh();
+      }
+      if (target === 'sistema') {
+        _loadSAServerStatus();
       }
     });
   });
@@ -580,6 +617,7 @@ async function _loadSALicenses(targetCompanyId?: string) {
     logistica:     { label: 'Logística',     icon: 'fa-truck-fast', color: '#3B82F6', desc: 'Despachos, flota y telemetría de rutas' },
     copropiedades: { label: 'Copropiedades', icon: 'fa-city',       color: '#F59E0B', desc: 'Propiedad horizontal' },
     inmobiliarias: { label: 'Inmobiliaria',  icon: 'fa-house-chimney-window', color: '#EC4899', desc: 'Contratos y arriendos' },
+    construccion:  { label: 'Construcción',  icon: 'fa-helmet-safety', color: '#D97706', desc: 'Obras, APU, Actas y AIU' },
     niif:          { label: 'Normas NIIF',   icon: 'fa-scale-balanced', color: '#2446B8', desc: 'Políticas y NIIF 16' },
     activos_fijos: { label: 'Activos Fijos', icon: 'fa-boxes-stacked', color: '#10B981', desc: 'Depreciación contable' },
     crm:           { label: 'Seguimiento CRM',  icon: 'fa-funnel-dollar', color: '#EC4899', isSpecial: true, desc: 'Pipeline comercial' },
@@ -629,7 +667,7 @@ async function _loadSALicenses(targetCompanyId?: string) {
 
     const ORDER = [
       'core', 'contabilidad', 'comercial', 'inventarios', 'tesoreria', 'conciliacion', 'nomina', 'importaciones', 'logistica',
-      'activos_fijos', 'niif', 'copropiedades', 'inmobiliarias',
+      'activos_fijos', 'niif', 'copropiedades', 'inmobiliarias', 'construccion',
       'crm', 'tienda-virtual', 'spa', 'spa-belleza'
     ];
     
@@ -1444,4 +1482,145 @@ async function terminateUserSession(userId: string, userName: string) {
 // Exponer globalmente
 (window as any).terminateUserSession = terminateUserSession;
 (window as any)._loadSAActiveSessions = _loadSAActiveSessions;
+(window as any)._loadSAServerStatus = _loadSAServerStatus;
+(window as any)._saveSAServerConfig = _saveSAServerConfig;
+
+async function _loadSAServerStatus() {
+  const panel = document.getElementById('sa-server-autostart-panel');
+  const badge = document.getElementById('sa-srv-mode-badge');
+  if (!panel) return;
+
+  try {
+    const res = await fetch(`${pb.baseUrl}/api/superadmin/server-status`, {
+      method: 'GET',
+      headers: pb.headers()
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'No se pudo consultar el estado del servidor');
+    }
+
+    if (badge) {
+      if (data.autostart) {
+        badge.style.background = '#ECFDF5';
+        badge.style.color = '#059669';
+        badge.innerHTML = '<i class="fas fa-circle-check mr-1"></i> Auto-Arranque Activo';
+      } else {
+        badge.style.background = '#FEF3C7';
+        badge.style.color = '#D97706';
+        badge.innerHTML = '<i class="fas fa-triangle-exclamation mr-1"></i> Modo Manual / Escritorio';
+      }
+    }
+
+    const svcPill = (svc: any, label: string) => {
+      const running = svc?.status === 'Running';
+      const installed = svc?.status && svc.status !== 'NotInstalled';
+      const bg = running ? '#ECFDF5' : installed ? '#FEF3C7' : '#FEF2F2';
+      const col = running ? '#059669' : installed ? '#D97706' : '#DC2626';
+      const txt = running ? 'Activo (Auto)' : installed ? `${svc.status}` : 'No Instalado';
+      return `
+        <div style="padding:12px 14px;border:1px solid #E5E7EB;border-radius:12px;background:#F9FAFB;display:flex;justify-content:space-between;align-items:center">
+          <span style="font-weight:600;color:#111827">${esc(label)}</span>
+          <span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:16px;background:${bg};color:${col}">${esc(txt)}</span>
+        </div>`;
+    };
+
+    const portPill = (p: any, label: string) => {
+      const ok = Boolean(p?.listening);
+      return `
+        <div style="padding:10px 14px;border:1px solid #E5E7EB;border-radius:10px;display:flex;justify-content:space-between;align-items:center">
+          <span style="color:#374151;font-weight:600">${esc(label)} <code style="font-size:11px;color:#6B7280">:${p?.port || '-'}</code></span>
+          <span style="font-size:11px;font-weight:700;color:${ok ? '#059669' : '#DC2626'}">
+            <i class="fas ${ok ? 'fa-circle-check' : 'fa-circle-xmark'} mr-1"></i>${ok ? 'Escuchando' : 'Inactivo'}
+          </span>
+        </div>`;
+    };
+
+    panel.innerHTML = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:18px">
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <p style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;margin:0">Servicios Nativos de Windows (Sin Login)</p>
+          ${svcPill(data.services?.pm2, 'Servicio PM2 (Motor GRAVY)')}
+          ${svcPill(data.services?.cloudflared, 'Servicio Cloudflare Tunnel')}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <p style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;margin:0">Salud de Puertos Locales</p>
+          ${portPill(data.ports?.main, 'App Contable (PocketBase)')}
+          ${portPill(data.ports?.hub, 'GRAVY HUB Central')}
+          ${portPill(data.ports?.orchestrator, 'Orquestador / Firma DIAN')}
+        </div>
+      </div>
+
+      <div style="padding:16px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <label for="sa-cf-token-input" style="font-size:12px;font-weight:700;color:#1E293B;margin:0">
+            Cloudflare Tunnel Token (Zero Trust)
+          </label>
+          <span style="font-size:11px;font-weight:600;color:${data.cloudflare?.hasToken ? '#059669' : '#D97706'}">
+            ${data.cloudflare?.hasToken ? `Configurado (${esc(data.cloudflare.tokenPreview)})` : 'Sin Token configurado'}
+          </span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <input type="password" id="sa-cf-token-input" class="form-input" style="flex:1;min-width:240px;border-radius:10px;padding:9px 12px"
+            placeholder="${data.cloudflare?.hasToken ? 'Pegar nuevo Token para reemplazar el actual...' : 'Pegar Tunnel Token de Cloudflare Zero Trust (eyJh...)'}">
+          <button class="btn btn-outline" onclick="window._saveSAServerConfig('save-token')">
+            <i class="fas fa-floppy-disk mr-1"></i> Guardar Token
+          </button>
+          <button class="btn btn-primary" onclick="window._saveSAServerConfig('activate-server-mode')">
+            <i class="fas fa-bolt mr-1"></i> Activar Auto-Arranque
+          </button>
+          ${data.autostart ? `
+          <button class="btn" style="background:#FEF2F2;color:#DC2626;border:1px solid #FCA5A5" onclick="window._saveSAServerConfig('deactivate-server-mode')">
+            <i class="fas fa-power-off mr-1"></i> Desactivar
+          </button>` : ''}
+        </div>
+        <p style="font-size:11px;color:#64748B;margin:10px 0 0 0">
+          <i class="fas fa-circle-info mr-1"></i>Si GRAVY no corre aún con permisos de Administrador, ejecute <code>activar-modo-servidor.bat</code> como Administrador en el Windows Server para registrar los servicios por primera vez.
+        </p>
+      </div>
+    `;
+  } catch (err: any) {
+    if (badge) {
+      badge.style.background = '#FEF2F2';
+      badge.style.color = '#DC2626';
+      badge.textContent = 'Sin Conexión';
+    }
+    panel.innerHTML = `
+      <div style="padding:14px;background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;color:#991B1B;font-size:13px">
+        <i class="fas fa-triangle-exclamation mr-2"></i>${esc(err.message)}
+      </div>`;
+  }
+}
+
+async function _saveSAServerConfig(action: 'save-token' | 'activate-server-mode' | 'deactivate-server-mode') {
+  const tokenInput = document.getElementById('sa-cf-token-input') as HTMLInputElement | null;
+  const token = tokenInput?.value?.trim() || '';
+  const showToast = (window as any).showToast || alert;
+
+  if (action === 'save-token' && !token) {
+    showToast('Ingresa un Cloudflare Tunnel Token válido antes de guardar.', 'warning');
+    return;
+  }
+  if (action === 'deactivate-server-mode' && !confirm('¿Deseas desactivar el arranque automático sin inicio de sesión en este servidor?')) {
+    return;
+  }
+
+  try {
+    showToast('Aplicando configuración en el servidor...', 'info');
+    const res = await fetch(`${pb.baseUrl}/api/superadmin/server-config`, {
+      method: 'POST',
+      headers: pb.headers(),
+      body: JSON.stringify({ cloudflareToken: token, action })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'No se pudo aplicar la configuración');
+    }
+    showToast(data.message || 'Configuración aplicada.', 'success');
+    if (tokenInput) tokenInput.value = '';
+    await _loadSAServerStatus();
+  } catch (err: any) {
+    showToast(err.message || 'Error configurando servidor', 'error');
+  }
+}
 

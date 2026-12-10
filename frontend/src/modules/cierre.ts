@@ -47,11 +47,18 @@ async function renderCierre(c) {
         ? '<span class="badge badge-red"><i class="fas fa-lock mr-1"></i>Cerrado</span>'
         : '<span class="badge badge-green"><i class="fas fa-lock-open mr-1"></i>Habilitado</span>';
 
+    const tip = (window as any).gravyInfoTip || (() => '');
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Asistente de Cierre Contable</h3>
-          <p class="text-sm" style="color:#6B7280">Gestion de Periodos, asientos de cierre y bloqueo de transacciones.</p>
+          ${tip({
+            title: 'Cierre Contable',
+            normative: 'Decreto 2649/93 · NIIF PyMEs',
+            whatIs: 'Gestión de períodos contables mensuales/anuales y cancelación de cuentas nominales.',
+            purpose: 'Bloquear modificaciones en períodos cerrados y trasladar la utilidad o pérdida al patrimonio.',
+            howItWorks: 'Habilita períodos para operar, ejecuta el cierre consolidado y genera automáticamente el comprobante de cierre.',
+          })}
         </div>
         ${(can('canWrite') && isGlobal) ? `
           <div class="flex gap-2 flex-wrap">
@@ -61,12 +68,17 @@ async function renderCierre(c) {
       </div>
 
       ${!isGlobal ? `
-        <div class="mb-5 p-4 rounded-2xl border flex items-start gap-3 shadow-sm anim-slide-up" style="background:#FFF7ED;border-color:#FED7AA;color:#C2410C">
-          <i class="fas fa-triangle-exclamation text-lg mt-0.5" style="color:#EA580C"></i>
-          <div>
-            <p class="font-bold text-sm" style="color:#9A3412">Cierre contable deshabilitado para sucursal individual</p>
-            <p class="text-xs mt-1" style="color:#7C2D12;line-height:1.4">El Cierre Contable mensual es una operación consolidada y debe realizarse seleccionando <strong>"TODAS LAS SUCURSALES"</strong> en la cabecera del sistema. Esto garantiza que el balance general e ingresos/gastos de todas las sedes queden cerrados correctamente.</p>
+        <div class="mb-5 p-3.5 rounded-2xl border flex items-center justify-between gap-3 shadow-sm anim-slide-up" style="background:#FFF7ED;border-color:#FED7AA;color:#C2410C">
+          <div class="flex items-center gap-2.5">
+            <i class="fas fa-triangle-exclamation text-base" style="color:#EA580C"></i>
+            <p class="font-bold text-xs md:text-sm" style="color:#9A3412">Cierre deshabilitado en sucursal individual — selecciona <strong>"TODAS LAS SUCURSALES"</strong> arriba.</p>
           </div>
+          ${tip({
+            title: 'Cierre Consolidado Obligatorio',
+            whatIs: 'Restricción de seguridad contable multi-sucursal.',
+            purpose: 'Garantizar que el balance general e ingresos/gastos de todas las sedes queden cerrados en bloque.',
+            howItWorks: 'Cambia el selector de sucursal en la cabecera a "TODAS LAS SUCURSALES" para habilitar los botones de cierre.',
+          })}
         </div>
       ` : ''}
 

@@ -8,13 +8,21 @@
 import { EXOGENA_FORMATS, EXOGENA_COLUMNS, EXOGENA_MAPPINGS } from './exogena_data';
 
 async function renderExogena(c) {
+  const tip = (window as any).gravyInfoTip || (() => '');
   c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">
           <i class="fas fa-file-invoice-dollar mr-2" style="color:#D97706"></i>Información Exógena DIAN
         </h3>
-        <p class="text-sm" style="color:#6B7280">DIAN — Consolidación tributaria basada en PUC y movimientos reales.</p>
+        <span class="badge badge-amber text-[11px] font-semibold">PUC · DIAN</span>
+        ${tip({
+          title: 'Información Exógena DIAN',
+          normative: 'Art. 631 ET · Res. DIAN 000162/2023',
+          whatIs: 'Consolidación anual de reportes tributarios exigidos por la DIAN.',
+          purpose: 'Cruzar ingresos, pagos, retenciones, IVA y saldos de terceros contra las declaraciones tributarias.',
+          howItWorks: 'Extrae movimientos reales del PUC según el mapeo de cada formato y genera la vista previa y plantilla Excel.',
+        })}
       </div>
     </div>
     <div class="flex gap-1 mb-5 border-b flex-wrap" style="border-color:#E5E7EB">
@@ -138,13 +146,18 @@ async function _renderExoGen(c) {
 }
 
 async function _renderExoConfig(c) {
+  const tip = (window as any).gravyInfoTip || (() => '');
   c.innerHTML = `
     <div class="bg-white rounded-2xl border p-5 mb-5 shadow-sm" style="border-color:#F0F0F0">
-      <h4 class="font-bold text-sm mb-2" style="color:#0D2137"><i class="fas fa-sitemap mr-1"></i>Mapeo Base del PUC</h4>
-      <p class="text-xs text-gray-500 leading-relaxed mb-4">
-        Los conceptos y sus cuentas asociadas son extraídos dinámicamente de la plantilla excel <strong>FormatosBASE.xlsx</strong>.
-        Puedes ver abajo el mapeo actual de los formatos y cuentas.
-      </p>
+      <div class="flex items-center gap-1.5 mb-3">
+        <h4 class="font-bold text-sm" style="color:#0D2137"><i class="fas fa-sitemap mr-1"></i>Mapeo Base del PUC</h4>
+        ${tip({
+          title: 'Mapeo Base del PUC',
+          whatIs: 'Tabla de equivalencias entre conceptos DIAN y cuentas del Plan Único de Cuentas.',
+          purpose: 'Verificar qué cuentas alimentan cada formato antes de generar el archivo.',
+          howItWorks: 'Los conceptos y cuentas asociadas se extraen dinámicamente de FormatosBASE.xlsx.',
+        })}
+      </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
           <label class="form-label">Selecciona Formato para Inspeccionar Mapeo</label>

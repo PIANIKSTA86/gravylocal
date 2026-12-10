@@ -104,9 +104,13 @@ async function renderConfiguracion(c) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Configuración General</h3>
-          <p class="text-sm" style="color:#6B7280">Administra los parámetros base de la empresa almacenados en la colección settings.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Configuración General',
+            whatIs: 'Parámetros globales de la empresa almacenados en settings.',
+            purpose: 'Definir datos del emisor DIAN, precisión decimal, logos y comportamiento base del sistema.',
+          })}
         </div>
         ${canEdit ? '<button class="btn btn-primary" id="btn-save-config"><i class="fas fa-floppy-disk"></i> Guardar cambios</button>' : ''}
       </div>
@@ -178,9 +182,14 @@ async function renderConfiguracion(c) {
 
       <div class="bg-white rounded-2xl border p-5 mb-4" style="border-color:#F0F0F0">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
+          <div class="flex items-center gap-1.5">
             <h4 class="font-bold" style="color:#0D2137">Firmas para Reportes</h4>
-            <p class="text-sm" style="color:#6B7280">Configura responsables y preferencia visual para los reportes financieros.</p>
+            ${((window as any).gravyInfoTip || (() => ''))({
+              title: 'Firmas en Estados Financieros',
+              normative: 'Ley 43 de 1990 · Art. 37-38 Ley 222/95',
+              whatIs: 'Configuración de Representante Legal, Contador y Revisor Fiscal para reportes financieros.',
+              purpose: 'Imprimir automáticamente las firmas y tarjetas profesionales en Balances y Estados de Resultados.',
+            })}
           </div>
           ${canEdit ? '<button class="btn btn-secondary btn-sm" id="btn-save-signatures"><i class="fas fa-signature"></i> Guardar firmas</button>' : ''}
         </div>
@@ -231,9 +240,14 @@ async function renderConfiguracion(c) {
       <!-- SECCIÓN DIAN / FACTURACIÓN ELECTRÓNICA -->
       <div class="bg-white rounded-2xl border p-5 mb-4" style="border-color:#F0F0F0">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
+          <div class="flex items-center gap-1.5">
             <h4 class="font-bold" style="color:#0D2137">Facturación Electrónica</h4>
-            <p class="text-sm" style="color:#6B7280">Configura el método de facturación electrónica DIAN (UBL 2.1).</p>
+            ${((window as any).gravyInfoTip || (() => ''))({
+              title: 'Integración DIAN (UBL 2.1)',
+              normative: 'Res. DIAN 000165/2023 · UBL 2.1',
+              whatIs: 'Selección del método de transmisión electrónica hacia la DIAN.',
+              purpose: 'Conectar Gravy con el servicio Cloud DIAN o software propio.',
+            })}
           </div>
           ${canEdit ? '<button class="btn btn-secondary btn-sm" id="btn-save-dian"><i class="fas fa-server mr-1"></i> Guardar configuración Facturación</button>' : ''}
         </div>
@@ -658,6 +672,31 @@ async function renderConfiguracion(c) {
               </select>
               <p class="text-[11px] text-gray-500 mt-1">Habilita la creación y edición de despachos sobre pedidos pendientes sin facturar.</p>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECCIÓN CONECTIVIDAD MÓVIL UNIFICADA (CLOUD / LAN QR) -->
+      <div class="bg-white rounded-2xl border p-5 mb-4 shadow-2xs" style="border-color:#F0F0F0">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-1 max-w-2xl">
+            <h4 class="font-bold flex items-center gap-2" style="color:#0D2137">
+              <i class="fas fa-mobile-screen-button text-violet-600 text-lg"></i>
+              <span>Vinculación de Apps Móviles por Código QR (Cloud y Red Local)</span>
+            </h4>
+            <p class="text-sm text-gray-500">
+              Conecta vendedores en ruta, conductores, cajeros POS y copropietarios PH apuntando la cámara al código QR, sin digitar direcciones IP ni mantener desarrollos separados.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="badge ${window.location.protocol === 'https:' ? 'badge-green' : 'badge-blue'} text-xs font-semibold px-2.5 py-1">
+              <i class="fas ${window.location.protocol === 'https:' ? 'fa-cloud' : 'fa-network-wired'} mr-1"></i>
+              ${window.location.protocol === 'https:' ? 'Sesión actual: Nube HTTPS' : 'Sesión actual: Red Local / HTTP'}
+            </span>
+            <button type="button" id="btn-cfg-mobile-qr" class="btn btn-primary btn-sm flex items-center gap-1.5">
+              <i class="fas fa-qrcode"></i>
+              <span>Abrir Código QR Móvil</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1599,6 +1638,12 @@ async function renderConfiguracion(c) {
 
     setTimeout(checkWaStatus, 300);
     document.getElementById('btn-cfg-wa-refresh')?.addEventListener('click', checkWaStatus);
+
+    document.getElementById('btn-cfg-mobile-qr')?.addEventListener('click', () => {
+      if (typeof (window as any).openMobileLinkModal === 'function') {
+        (window as any).openMobileLinkModal();
+      }
+    });
 
     document.getElementById('btn-cfg-wa-link')?.addEventListener('click', () => {
       if (typeof (window as any).openWhatsAppQrModal === 'function') {

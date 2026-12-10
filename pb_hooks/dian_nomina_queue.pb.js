@@ -3,6 +3,56 @@
  * Archivo: pb_hooks/dian_nomina_queue.pb.js
  */
 
+function validatePayrollAccountingApprovalBackend(ano, mes, periodoId) {
+  try {
+    const hasTx = (p) => {
+      if (!p) return false;
+      const raw = p.get("tx_id");
+      if (Array.isArray(raw)) return raw.length > 0;
+      return String(raw || "").trim() !== "";
+    };
+    const isApproved = (p) => {
+      if (!p) return false;
+      const st = String(p.getString("status") || "").trim();
+      return (st === "approved" || st === "paid") && hasTx(p);
+    };
+
+    if (periodoId) {
+      const pRec = $app.findRecordById("payroll_periods", String(periodoId));
+      if (!pRec || !isApproved(pRec)) {
+        const pName = pRec ? (pRec.getString("name") || periodoId) : periodoId;
+        const pSt = pRec ? (pRec.getString("status") || "draft") : "no encontrado";
+        return {
+          ok: false,
+          message: `Bloqueado: El período "${pName}" no ha sido aprobado y contabilizado en su totalidad (estado: ${pSt}).`
+        };
+      }
+    }
+
+    if (ano && mes) {
+      const ymPrefix = `${ano}-${String(mes).padStart(2, "0")}`;
+      const periods = $app.findRecordsByFilter("payroll_periods", `date_from ~ '${ymPrefix}' || date_to ~ '${ymPrefix}'`);
+      if (!periods || periods.length === 0) {
+        return { ok: false, message: `Bloqueado: No existen períodos de nómina registrados para ${ymPrefix}.` };
+      }
+      for (let i = 0; i < periods.length; i++) {
+        if (!isApproved(periods[i])) {
+          const pName = periods[i].getString("name") || periods[i].getId();
+          const pSt = periods[i].getString("status") || "draft";
+          return {
+            ok: false,
+            message: `Bloqueado: El período "${pName}" de ${ymPrefix} no ha sido aprobado y contabilizado en su totalidad (estado: ${pSt}).`
+          };
+        }
+      }
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: "Error validando aprobación contable del período: " + err.message };
+  }
+}
+
 routerAdd('POST', '/api/dian/nomina/emit', (e) => {
   try {
     const body = e.requestInfo().body || {};
@@ -16,6 +66,11 @@ routerAdd('POST', '/api/dian/nomina/emit', (e) => {
     const rec = $app.findRecordById("electronic_payrolls", recordId);
     if (!rec) {
       return e.json(404, { success: false, message: "Comprobante de nómina no encontrado." });
+    }
+
+    const approvalCheck = validatePayrollAccountingApprovalBackend(rec.getInt("ano"), rec.getInt("mes"), rec.getString("periodo_id"));
+    if (!approvalCheck.ok) {
+      return e.json(400, { success: false, message: approvalCheck.message });
     }
 
     function getSettingSingle(key, defaultValue) {
@@ -676,6 +731,11 @@ routerAdd('POST', '/api/dian/nomina/emit-batch-async', (e) => {
 
     if (!ano || !mes) {
       return e.json(400, { success: false, message: "Año y mes son obligatorios para el procesamiento en lote." });
+    }
+
+    const approvalCheck = validatePayrollAccountingApprovalBackend(ano, mes, null);
+    if (!approvalCheck.ok) {
+      return e.json(400, { success: false, message: approvalCheck.message });
     }
 
     // Buscar comprobantes pendientes de este periodo

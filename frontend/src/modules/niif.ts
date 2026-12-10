@@ -112,6 +112,112 @@ const UVT_BY_YEAR: Record<number, number> = {
 };
 
 const ASSET_MAX_IMMEDIATE_UVT = 50; // Art. 1.2.1.18.5 DUR 1625 de 2016 (50 UVT)
+const FIXED_ASSETS_CONFIG_KEY = 'fixed_assets_depreciation_config';
+
+type DeprStartPolicy = 'calendar_days' | 'commercial_30' | 'full_purchase_month' | 'next_month';
+type DeprReferenceDate = 'start_service_date' | 'purchase_date';
+type DeprRoundingMode = 'round_peso' | 'decimals_2';
+
+interface FixedAssetsDepreciationConfig {
+  start_policy: DeprStartPolicy;
+  reference_date: DeprReferenceDate;
+  allow_immediate_50uvt: boolean;
+  auto_suggest_50uvt: boolean;
+  custom_uvt_value: number;
+  rounding_mode: DeprRoundingMode;
+  default_tx_type_id: string;
+}
+
+const DEFAULT_FIXED_ASSETS_CONFIG: FixedAssetsDepreciationConfig = {
+  start_policy: 'calendar_days',
+  reference_date: 'start_service_date',
+  allow_immediate_50uvt: true,
+  auto_suggest_50uvt: false,
+  custom_uvt_value: 0,
+  rounding_mode: 'round_peso',
+  default_tx_type_id: ''
+};
+
+let _cachedFixedAssetsConfig: FixedAssetsDepreciationConfig | null = null;
+
+function normalizeFixedAssetsConfig(raw: any): FixedAssetsDepreciationConfig {
+  const validPolicies: DeprStartPolicy[] = ['calendar_days', 'commercial_30', 'full_purchase_month', 'next_month'];
+  const validRefs: DeprReferenceDate[] = ['start_service_date', 'purchase_date'];
+  const validRounds: DeprRoundingMode[] = ['round_peso', 'decimals_2'];
+  return {
+    start_policy: validPolicies.includes(raw?.start_policy) ? raw.start_policy : DEFAULT_FIXED_ASSETS_CONFIG.start_policy,
+    reference_date: validRefs.includes(raw?.reference_date) ? raw.reference_date : DEFAULT_FIXED_ASSETS_CONFIG.reference_date,
+    allow_immediate_50uvt: raw?.allow_immediate_50uvt !== false,
+    auto_suggest_50uvt: raw?.auto_suggest_50uvt === true,
+    custom_uvt_value: Math.max(0, Number(raw?.custom_uvt_value || 0)),
+    rounding_mode: validRounds.includes(raw?.rounding_mode) ? raw.rounding_mode : DEFAULT_FIXED_ASSETS_CONFIG.rounding_mode,
+    default_tx_type_id: String(raw?.default_tx_type_id || '')
+  };
+}
+
+function getCachedFixedAssetsConfig(): FixedAssetsDepreciationConfig {
+  return _cachedFixedAssetsConfig || DEFAULT_FIXED_ASSETS_CONFIG;
+}
+
+async function getFixedAssetsConfig(forceRefresh = false): Promise<FixedAssetsDepreciationConfig> {
+  if (_cachedFixedAssetsConfig && !forceRefresh) return _cachedFixedAssetsConfig;
+  try {
+    const raw = await (window as any).API?.getSetting?.(FIXED_ASSETS_CONFIG_KEY);
+    if (raw) {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      _cachedFixedAssetsConfig = normalizeFixedAssetsConfig(parsed);
+      return _cachedFixedAssetsConfig;
+    }
+  } catch (_) {}
+  _cachedFixedAssetsConfig = { ...DEFAULT_FIXED_ASSETS_CONFIG };
+  return _cachedFixedAssetsConfig;
+}
+
+async function saveFixedAssetsConfig(cfg: FixedAssetsDepreciationConfig): Promise<FixedAssetsDepreciationConfig> {
+  const normalized = normalizeFixedAssetsConfig(cfg);
+  await (window as any).API?.setSetting?.(FIXED_ASSETS_CONFIG_KEY, JSON.stringify(normalized));
+  _cachedFixedAssetsConfig = normalized;
+  return normalized;
+}
+
+function roundByDeprPolicy(value: number, mode: DeprRoundingMode = 'round_peso'): number {
+  if (!isFinite(value)) return 0;
+  return mode === 'decimals_2' ? Math.round(value * 100) / 100 : Math.round(value);
+}
+
+function getDeprPolicyShortLabel(policy: DeprStartPolicy): string {
+  switch (policy) {
+    case 'calendar_days': return 'Proporcional (Días calendario)';
+    case 'commercial_30': return 'Proporcional (Base 30 días)';
+    case 'full_purchase_month': return 'Mes completo en compra';
+    case 'next_month': return 'Mes vencido (Mes siguiente)';
+    default: return 'Proporcional (Días calendario)';
+  }
+}
+
+function canConfigureOrRevertAssets(): boolean {
+  const role = String(pb.currentUser?.role || '').toLowerCase();
+  return ['superadmin', 'administrador', 'admin', 'contador'].includes(role) || can('canDelete');
+}
+
+function getAssetBookBalances(a: any) {
+  const cost = Math.max(0, Number(a?.cost || 0));
+  const isDepr = a?.is_depreciable !== false;
+  const isImmediate = isDepr && a?.is_immediate_depreciation === true;
+  const residual = isImmediate ? 0 : Math.max(0, Number(a?.residual_value || 0));
+  const impairment = Math.max(0, Number(a?.impairment || 0));
+  const maxNIIF = isDepr ? Math.max(0, cost - residual) : 0;
+  const maxFiscal = isDepr ? cost : 0;
+  const accumNIIF = isDepr
+    ? Math.min(maxNIIF, Math.max(Number(a?.initial_depreciation_niif || 0), Number(a?.accumulated_depreciation_niif || 0)))
+    : 0;
+  const accumFiscal = isDepr
+    ? Math.min(maxFiscal, Math.max(Number(a?.initial_depreciation_fiscal || 0), Number(a?.accumulated_depreciation_fiscal || 0)))
+    : 0;
+  const netNIIF = Math.max(0, cost - accumNIIF - impairment);
+  const netFiscal = Math.max(0, cost - accumFiscal);
+  return { cost, isDepr, isImmediate, residual, impairment, maxNIIF, maxFiscal, accumNIIF, accumFiscal, netNIIF, netFiscal };
+}
 
 function getUvtForDateOrYear(dateOrYear?: string | number | null, customCompanyUvt?: number): { year: number; uvtValue: number; limit50Uvt: number } {
   let year = new Date().getFullYear();
@@ -133,6 +239,8 @@ function getUvtForDateOrYear(dateOrYear?: string | number | null, customCompanyU
 
 async function fetchConfiguredCompanyUvt(): Promise<number> {
   try {
+    const faCfg = await getFixedAssetsConfig();
+    if (faCfg.custom_uvt_value > 0) return faCfg.custom_uvt_value;
     const rawNominaCfg = await (window as any).API?.getSetting?.('nomina_accounting_config');
     if (rawNominaCfg) {
       const parsed = typeof rawNominaCfg === 'string' ? JSON.parse(rawNominaCfg) : rawNominaCfg;
@@ -154,8 +262,15 @@ function getNextPeriod(period: string): string {
   return `${yr}-${String(mo + 1).padStart(2, '0')}`;
 }
 
-function extractAssetAcquisitionPeriod(a: any): string | null {
-  const rawDate = String(a?.start_service_date || a?.purchase_date || a?.invoice_date || '').trim();
+function getAssetReferenceDateStr(a: any, config: FixedAssetsDepreciationConfig = getCachedFixedAssetsConfig()): string {
+  if (config.reference_date === 'purchase_date') {
+    return String(a?.purchase_date || a?.start_service_date || a?.invoice_date || '').trim();
+  }
+  return String(a?.start_service_date || a?.purchase_date || a?.invoice_date || '').trim();
+}
+
+function extractAssetAcquisitionPeriod(a: any, config: FixedAssetsDepreciationConfig = getCachedFixedAssetsConfig()): string | null {
+  const rawDate = getAssetReferenceDateStr(a, config);
   if (!rawDate) return null;
   const m = rawDate.match(/^(\d{4})-(\d{2})/);
   if (m) return `${m[1]}-${m[2]}`;
@@ -167,24 +282,30 @@ function extractAssetAcquisitionPeriod(a: any): string | null {
 }
 
 /**
- * Determina el primer periodo (YYYY-MM) en que el activo debe iniciar depreciación:
- * - A partir de la fecha de puesta en servicio (start_service_date) o fecha de compra (purchase_date).
- * - Tanto para activos estándar (cuota proporcional por días calendario reales) como menor cuantía (<= 50 UVT - 100%),
- *   la depreciación inicia en el MISMO mes de compra/servicio (Art. 128 E.T. / NIC 16 p. 55).
+ * Determina el primer periodo (YYYY-MM) en que el activo debe iniciar depreciación según la política configurada:
+ * - Si tiene Depreciación Inmediata (<= 50 UVT): inicia en el MISMO mes de compra/servicio (100% en 1 cuota).
+ * - Si la política es 'next_month' (Mes vencido): inicia en el mes calendario siguiente al de adquisición.
+ * - En las demás modalidades ('calendar_days', 'commercial_30', 'full_purchase_month'): inicia en el mismo mes de adquisición.
  */
-function getAssetFirstDepreciationPeriod(a: any): string | null {
+function getAssetFirstDepreciationPeriod(a: any, config: FixedAssetsDepreciationConfig = getCachedFixedAssetsConfig()): string | null {
   if (a?.is_depreciable === false) return null;
-  return extractAssetAcquisitionPeriod(a);
+  const acqPeriod = extractAssetAcquisitionPeriod(a, config);
+  if (!acqPeriod) return null;
+  if (a?.is_immediate_depreciation === true) return acqPeriod;
+  if (config.start_policy === 'next_month') {
+    return getNextPeriod(acqPeriod);
+  }
+  return acqPeriod;
 }
 
-function evaluateAssetDepreciationForPeriod(a: any, targetPeriod: string) {
+function evaluateAssetDepreciationForPeriod(a: any, targetPeriod: string, config: FixedAssetsDepreciationConfig = getCachedFixedAssetsConfig()) {
   const cost = Number(a?.cost || 0);
   const isImmediate = a?.is_immediate_depreciation === true;
   const residual = isImmediate ? 0 : Number(a?.residual_value || 0);
-  const refDateStr = String(a?.start_service_date || a?.purchase_date || a?.invoice_date || '').trim();
+  const refDateStr = getAssetReferenceDateStr(a, config);
   const acqDateStr = a?.purchase_date || a?.start_service_date || '';
-  const acqPeriod = extractAssetAcquisitionPeriod(a);
-  const firstEligiblePeriod = getAssetFirstDepreciationPeriod(a);
+  const acqPeriod = extractAssetAcquisitionPeriod(a, config);
+  const firstEligiblePeriod = getAssetFirstDepreciationPeriod(a, config);
 
   const maxNIIF = Math.max(0, cost - residual);
   const maxFiscal = Math.max(0, cost);
@@ -216,12 +337,15 @@ function evaluateAssetDepreciationForPeriod(a: any, targetPeriod: string) {
     };
   }
 
-  // 1. Validar fecha de compra / entrada frente al periodo liquidado (excluir si es compra futura)
+  // 1. Validar fecha de compra / entrada frente al periodo liquidado
   if (firstEligiblePeriod && targetPeriod < firstEligiblePeriod) {
-    const reasonLabel = `Comprado en ${acqDateStr || acqPeriod} (fecha posterior al periodo ${targetPeriod}) — Inicia depreciación en ${firstEligiblePeriod}`;
+    const isSameMonthWait = config.start_policy === 'next_month' && acqPeriod === targetPeriod;
+    const reasonLabel = isSameMonthWait
+      ? `Comprado en ${acqDateStr || acqPeriod} — Política mes vencido: inicia en ${firstEligiblePeriod}`
+      : `Comprado en ${acqDateStr || acqPeriod} (fecha posterior a ${targetPeriod}) — Inicia en ${firstEligiblePeriod}`;
     return {
       eligible: false,
-      reasonCode: 'future_purchase',
+      reasonCode: isSameMonthWait ? 'same_month_purchase' : 'future_purchase',
       reasonLabel,
       acqDateStr,
       acqPeriod,
@@ -266,25 +390,41 @@ function evaluateAssetDepreciationForPeriod(a: any, targetPeriod: string) {
     };
   }
 
-  // 3. Calcular cuotas del periodo (100% si es Depreciación Inmediata <= 50 UVT, o cuota nominal con prorrata en mes de compra)
-  const lifeNIIF = isImmediate ? 1 : (Number(a?.useful_life_niif) || 1);
-  const lifeFiscal = isImmediate ? 1 : (Number(a?.useful_life_fiscal) || 1);
+  // 3. Calcular cuotas del periodo según método (Línea Recta o Saldos Decrecientes) y política
+  const lifeNIIF = isImmediate ? 1 : Math.max(1, Number(a?.useful_life_niif) || 1);
+  const lifeFiscal = isImmediate ? 1 : Math.max(1, Number(a?.useful_life_fiscal) || 1);
+  const isDecliningBalance = !isImmediate && a?.depreciation_method === 'saldos_decrecientes';
 
-  const fullNominalNIIF = isImmediate ? maxNIIF : (maxNIIF / lifeNIIF);
-  const fullNominalFiscal = isImmediate ? maxFiscal : (maxFiscal / lifeFiscal);
+  let fullNominalNIIF = 0;
+  let fullNominalFiscal = 0;
+  if (isImmediate) {
+    fullNominalNIIF = maxNIIF;
+    fullNominalFiscal = maxFiscal;
+  } else if (isDecliningBalance) {
+    // Doble saldo decreciente mensual sobre valor neto en libros (topado al saldo depreciable restante)
+    const rateNIIF = Math.min(1, 2 / lifeNIIF);
+    const rateFiscal = Math.min(1, 2 / lifeFiscal);
+    const netBookBeforeDeprNIIF = Math.max(0, cost - prevAccumNIIF);
+    const netBookBeforeDeprFiscal = Math.max(0, cost - prevAccumFiscal);
+    fullNominalNIIF = Math.min(remainingNIIF, netBookBeforeDeprNIIF * rateNIIF);
+    fullNominalFiscal = Math.min(remainingFiscal, netBookBeforeDeprFiscal * rateFiscal);
+  } else {
+    fullNominalNIIF = maxNIIF / lifeNIIF;
+    fullNominalFiscal = maxFiscal / lifeFiscal;
+  }
 
-  let nominalNIIF = fullNominalNIIF;
-  let nominalFiscal = fullNominalFiscal;
+  let nominalNIIF = roundByDeprPolicy(fullNominalNIIF, config.rounding_mode);
+  let nominalFiscal = roundByDeprPolicy(fullNominalFiscal, config.rounding_mode);
   let isProportional = false;
   let activeDays = 0;
   let totalDaysInMonth = 0;
 
-  // Prorrata por días calendario reales en el mes de adquisición o entrada en operación
-  if (!isImmediate && acqPeriod && targetPeriod === acqPeriod) {
+  // Prorrata en el mes de adquisición/servicio cuando aplica (calendar_days o commercial_30)
+  if (!isImmediate && acqPeriod && targetPeriod === acqPeriod && (config.start_policy === 'calendar_days' || config.start_policy === 'commercial_30')) {
     const [yrStr, moStr] = targetPeriod.split('-');
     const yr = Number(yrStr);
     const mo = Number(moStr);
-    totalDaysInMonth = new Date(yr, mo, 0).getDate(); // Días reales del mes (28, 29, 30 ó 31)
+    const calendarDaysInMonth = new Date(yr, mo, 0).getDate();
 
     let dayOfPurchase = 1;
     const dayMatch = refDateStr.match(/^\d{4}-\d{2}-(\d{1,2})/);
@@ -296,14 +436,22 @@ function evaluateAssetDepreciationForPeriod(a: any, targetPeriod: string) {
         dayOfPurchase = d.getUTCDate();
       }
     }
-    dayOfPurchase = Math.min(Math.max(1, dayOfPurchase), totalDaysInMonth);
 
-    activeDays = (totalDaysInMonth - dayOfPurchase) + 1;
+    if (config.start_policy === 'commercial_30') {
+      totalDaysInMonth = 30;
+      const clampedDay = Math.min(Math.max(1, dayOfPurchase), 30);
+      activeDays = Math.max(1, (30 - clampedDay) + 1);
+    } else {
+      totalDaysInMonth = calendarDaysInMonth;
+      const clampedDay = Math.min(Math.max(1, dayOfPurchase), calendarDaysInMonth);
+      activeDays = (calendarDaysInMonth - clampedDay) + 1;
+    }
+
     if (activeDays < totalDaysInMonth) {
       isProportional = true;
       const proportion = activeDays / totalDaysInMonth;
-      nominalNIIF = Math.round(fullNominalNIIF * proportion);
-      nominalFiscal = Math.round(fullNominalFiscal * proportion);
+      nominalNIIF = roundByDeprPolicy(fullNominalNIIF * proportion, config.rounding_mode);
+      nominalFiscal = roundByDeprPolicy(fullNominalFiscal * proportion, config.rounding_mode);
     }
   }
 
@@ -338,7 +486,7 @@ function evaluateAssetDepreciationForPeriod(a: any, targetPeriod: string) {
     reasonCode: 'ok',
     reasonLabel: isImmediate
       ? 'Depreciación Inmediata (<= 50 UVT - 100%)'
-      : (isProportional ? `Cuota mensual proporcional (${activeDays}/${totalDaysInMonth} días)` : 'Cuota mensual ordinaria'),
+      : (isProportional ? `Cuota proporcional (${activeDays}/${totalDaysInMonth} días)` : 'Cuota mensual ordinaria'),
     acqDateStr,
     acqPeriod,
     firstEligiblePeriod,
@@ -442,9 +590,15 @@ async function renderTabDiagnostico(c: HTMLElement) {
       
       <!-- Panel de Clasificación de Grupo -->
       <div class="lg:col-span-2 bg-white rounded-2xl border p-6 space-y-6" style="border-color:#F0F0F0">
-        <div>
-          <h4 class="text-base font-bold mb-1" style="color:#0D2137"><i class="fas fa-circle-nodes text-indigo-500 mr-1.5"></i>Clasificación de Grupo de Adopción</h4>
-          <p class="text-xs text-gray-500">Determine el marco técnico normativo de acuerdo con el Decreto 2420 de 2015 de Colombia.</p>
+        <div class="flex items-center gap-1.5">
+          <h4 class="text-base font-bold" style="color:#0D2137"><i class="fas fa-circle-nodes text-indigo-500 mr-1.5"></i>Clasificación de Grupo de Adopción</h4>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Grupo de Adopción NIIF',
+            normative: 'Decreto 2420 de 2015 (Colombia)',
+            whatIs: 'Determinación del marco técnico normativo aplicable (Grupo 1 Plenas, Grupo 2 PyMEs o Grupo 3 Microempresas).',
+            purpose: 'Configurar el marco contable NIIF oficial de la entidad.',
+            howItWorks: 'Ingresa empleados, activos e ingresos en SMMLV y usa "Calcular Grupo Sugerido".',
+          })}
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl" style="background:#F8F9FC; border: 1px solid #EEF0F5">
@@ -491,9 +645,14 @@ async function renderTabDiagnostico(c: HTMLElement) {
       <!-- Panel del Motor de Validaciones Automático -->
       <div class="bg-white rounded-2xl border p-6 flex flex-col justify-between" style="border-color:#F0F0F0">
         <div class="space-y-4">
-          <div>
-            <h4 class="text-base font-bold mb-1" style="color:#0D2137"><i class="fas fa-shield-halved text-emerald-500 mr-1.5"></i>Motor de Validaciones NIIF</h4>
-            <p class="text-xs text-gray-500">Alertas automáticas previas al cierre contable contable de NIIF.</p>
+          <div class="flex items-center gap-1.5">
+            <h4 class="text-base font-bold" style="color:#0D2137"><i class="fas fa-shield-halved text-emerald-500 mr-1.5"></i>Motor de Validaciones NIIF</h4>
+            ${((window as any).gravyInfoTip || (() => ''))({
+              title: 'Motor de Validaciones NIIF',
+              whatIs: 'Diagnóstico automático previo al cierre contable NIIF.',
+              purpose: 'Detectar cuentas sin homologación, activos sin vida útil dual, arrendamientos NIIF 16 o notas pendientes.',
+              howItWorks: 'Haz clic en cualquier alerta para ir directamente al módulo a corregirla.',
+            })}
           </div>
 
           <div class="space-y-3">
@@ -673,9 +832,15 @@ async function renderTabPoliticas(c: HTMLElement) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-1.5">
           <h4 class="text-base font-bold" style="color:#0D2137">Manual de Políticas Contables NIIF</h4>
-          <p class="text-xs text-gray-500">Consulte y edite el marco de políticas contables adoptado oficialmente por la entidad.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Manual de Políticas Contables',
+            normative: 'Decreto 2420/2015 · NIC 8 / Sec. 10 NIIF PyMEs',
+            whatIs: 'Marco oficial de criterios de reconocimiento, medición y revelación contable de la entidad.',
+            purpose: 'Documentar y mantener vigentes las políticas aprobadas por la gerencia/asamblea.',
+            howItWorks: 'Selecciona una política a la izquierda para leerla o editarla, o crea una nueva.',
+          })}
         </div>
         ${can('canWrite') ? '<button class="btn btn-primary btn-sm" id="btn-new-policy"><i class="fas fa-plus mr-1.5"></i>Nueva Política</button>' : ''}
       </div>
@@ -937,9 +1102,14 @@ async function renderTabMapeo(c: HTMLElement) {
 
     c.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
+        <div class="flex items-center gap-1.5">
           <h4 class="text-base font-bold" style="color:#0D2137">Homologación y Catálogo NIIF</h4>
-          <p class="text-xs text-gray-500">Mapea cada cuenta del PUC colombiano directamente a sus categorías internacionales correspondientes.</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Homologación PUC → NIIF',
+            whatIs: 'Mapeo entre cada cuenta del PUC colombiano y las categorías de estados financieros NIIF.',
+            purpose: 'Asegurar que el Balance y Estado de Resultados NIIF agrupen correctamente cada cuenta.',
+            howItWorks: 'Busca una cuenta por código o nombre y asigna su categoría NIIF en la tabla.',
+          })}
         </div>
         <div class="flex items-center gap-3">
           <select id="mapeo-per-page" class="form-input text-xs w-28">
@@ -1189,11 +1359,12 @@ async function renderTabActivos(c: HTMLElement) {
 async function renderSubTabCatalogo(c: HTMLElement) {
   c.innerHTML = `<div class="p-8 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando catálogo de activos...</div>`;
   try {
-    const [assets, categories, costCenters, users] = await Promise.all([
-      pb.listAll('niif_assets', { sort: 'code', expand: 'category_id,cost_center_id,owner_id' }),
+    const [assets, categories, costCenters, users, faConfig] = await Promise.all([
+      pb.listAll('niif_assets', { sort: 'code', expand: 'category_id,cost_center_id,owner_id,custodian_tp_id' }),
       pb.listAll('niif_asset_categories', { filter: 'active=true', sort: 'code' }),
       pb.listAll('cost_centers', { filter: 'active=true', sort: 'code' }),
-      pb.listAll('users', { sort: 'name' })
+      pb.listAll('users', { sort: 'name' }),
+      getFixedAssetsConfig(true)
     ]);
 
     const getAssetDeprInfo = (a: any) => {
@@ -1201,7 +1372,7 @@ async function renderSubTabCatalogo(c: HTMLElement) {
       const isImmediate = isDepr && a.is_immediate_depreciation === true;
       const cost = Number(a.cost || 0);
       const residual = isImmediate ? 0 : Number(a.residual_value || 0);
-      const firstEligiblePeriod = getAssetFirstDepreciationPeriod(a);
+      const firstEligiblePeriod = getAssetFirstDepreciationPeriod(a, faConfig);
 
       if (!isDepr) {
         return {
@@ -1365,6 +1536,9 @@ async function renderSubTabCatalogo(c: HTMLElement) {
           <div class="flex items-center gap-2">
             <button class="btn btn-outline btn-sm" id="btn-export-excel-assets" title="Exportar a Excel"><i class="fas fa-file-excel mr-1.5" style="color:#10B981"></i>Excel</button>
             <button class="btn btn-outline btn-sm" id="btn-export-pdf-assets" title="Exportar a PDF"><i class="fas fa-file-pdf mr-1.5" style="color:#EF4444"></i>PDF</button>
+            ${canConfigureOrRevertAssets() ? `
+              <button class="btn btn-outline btn-sm" id="btn-assets-config" title="Configurar políticas de depreciación"><i class="fas fa-sliders mr-1.5 text-indigo-600"></i>Configuración</button>
+            ` : ''}
             ${can('canWrite') ? `
               <button class="btn btn-outline btn-sm" id="btn-import-excel-assets" title="Cargar catálogo desde Excel o CSV"><i class="fas fa-file-import mr-1.5" style="color:#059669"></i>Importar Excel</button>
               <button class="btn btn-primary btn-sm" id="btn-new-asset"><i class="fas fa-plus mr-1.5"></i>Nuevo Activo Fijo</button>
@@ -1439,7 +1613,7 @@ async function renderSubTabCatalogo(c: HTMLElement) {
                   lost: '<span class="badge badge-red">Perdido</span>',
                   obsolete: '<span class="badge badge-gray">Obsoleto</span>'
                 };
-                const statusHtml = statusLabels[a.status] || `<span class="badge badge-green">${esc(a.status || 'Activo')}</span>`;
+                const statusHtml = statusLabels[a.status] || `<span class="badge badge-green">${esc((window as any).translateStatus ? (window as any).translateStatus(a.status, 'Activo') : (a.status || 'Activo'))}</span>`;
 
                 let causacionBadge = '<span class="text-gray-400 text-xxs font-medium">N/A</span>';
                 if (d.isDepreciable) {
@@ -1562,6 +1736,12 @@ async function renderSubTabCatalogo(c: HTMLElement) {
     $('#ast-filter-depr-status')?.addEventListener('change', filter);
 
     $('#btn-new-asset')?.addEventListener('click', () => (window as any).openAssetForm());
+    $('#btn-assets-config')?.addEventListener('click', () => {
+      openFixedAssetsConfigModal(async () => {
+        const container = document.getElementById('activos-subtab-content');
+        if (container) await renderSubTabCatalogo(container);
+      });
+    });
     $('#btn-import-excel-assets')?.addEventListener('click', () => {
       if (typeof (window as any)._openMassFixedAssetsImportModal === 'function') {
         (window as any)._openMassFixedAssetsImportModal({
@@ -2034,15 +2214,17 @@ async function renderSubTabCategorias(c: HTMLElement) {
   let thirdParties: any[] = [];
   let parentAssets: any[] = [];
   let companyUvt = 52374;
+  let faConfig: FixedAssetsDepreciationConfig = getCachedFixedAssetsConfig();
 
   try {
-    const [cRes, ccRes, uRes, tpRes, paRes, uvtRes] = await Promise.all([
+    const [cRes, ccRes, uRes, tpRes, paRes, uvtRes, cfgRes] = await Promise.all([
       pb.listAll('niif_asset_categories', { filter: 'active=true', sort: 'code', expand: 'account_asset_id' }),
       pb.listAll('cost_centers', { filter: 'active=true', sort: 'code' }),
       pb.listAll('users', { sort: 'name' }),
       pb.listAll('third_parties', { filter: 'active=true', sort: 'name' }),
       pb.listAll('niif_assets', { sort: 'code' }),
-      fetchConfiguredCompanyUvt()
+      fetchConfiguredCompanyUvt(),
+      getFixedAssetsConfig(true)
     ]);
     categories = cRes;
     costCenters = ccRes;
@@ -2050,6 +2232,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
     thirdParties = tpRes;
     parentAssets = paRes;
     companyUvt = uvtRes || 52374;
+    faConfig = cfgRes;
     if (id) {
       parentAssets = parentAssets.filter(pa => pa.id !== id);
     }
@@ -2057,6 +2240,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
     return showToast('Error al cargar dependencias: ' + err.message, 'error');
   }
 
+  const infoTip = (window as any).gravyInfoTip || (() => '');
   const formatCOP = (window as any).fmt || ((n: number) => `$ ${n.toLocaleString('es-CO')}`);
 
   const title = id ? 'Editar Activo Fijo' : 'Nuevo Activo Fijo';
@@ -2125,19 +2309,17 @@ async function renderSubTabCategorias(c: HTMLElement) {
       </div>
 
       <!-- Opción Depreciación Inmediata Menor Cuantía <= 50 UVT (Art. 1.2.1.18.5 DUR 1625 / E.T.) -->
-      <div id="ast-immediate-depr-card" class="p-3.5 rounded-xl border transition-all depr-param-field" style="background:linear-gradient(135deg, #FAF5FF 0%, #F5F3FF 100%); border-color:#DDD6FE">
+      <div id="ast-immediate-depr-card" class="p-3.5 rounded-xl border transition-all depr-param-field ${(!faConfig.allow_immediate_50uvt && !a?.is_immediate_depreciation) ? 'hidden' : ''}" style="background:linear-gradient(135deg, #FAF5FF 0%, #F5F3FF 100%); border-color:#DDD6FE">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-start gap-3 flex-1">
+          <div class="flex items-center gap-3 flex-1">
             <div id="ast-imm-icon" class="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0">
               <i class="fas fa-bolt"></i>
             </div>
             <div class="space-y-0.5">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="font-bold text-gray-900 text-xs">Depreciación Inmediata — Menor Cuantía (≤ 50 UVT)</span>
-                <span id="ast-uvt-badge" class="badge badge-gray text-[10px]">Evaluando tope UVT...</span>
-              </div>
-              <div class="text-gray-600 text-xxs leading-relaxed">
-                Art. 1.2.1.18.5 DUR 1625 de 2016: Si el costo de compra no supera <strong>50 UVT</strong>, puede depreciarse al <strong>100% en el mismo mes de compra</strong> (1 cuota, valor residual $0) en NIIF y Fiscal.
+                <span class="font-bold text-gray-900 text-xs">Depreciación Inmediata (≤ 50 UVT)</span>
+                ${infoTip('Menor Cuantía ≤ 50 UVT', 'Permite depreciar el 100% del activo en el mismo mes de compra (Art. 1.2.1.18.5 DUR 1625/2016).', 'Al activarlo, fija vida útil en 1 mes y valor residual en $0 tanto en NIIF como en Fiscal.')}
+                <span id="ast-uvt-badge" class="badge badge-gray text-[10px]">Evaluando UVT...</span>
               </div>
               <div id="ast-uvt-calc-detail" class="text-[10px] font-semibold text-purple-900 pt-0.5"></div>
             </div>
@@ -2207,10 +2389,10 @@ async function renderSubTabCategorias(c: HTMLElement) {
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">Responsable Custodia</label>
+          <label class="form-label">Responsable Custodia (Empleado)</label>
           <select id="ast-owner" class="form-input">
-            <option value="">-- Seleccionar Colaborador --</option>
-            ${users.map(u => `<option value="${esc(u.id)}" ${a?.owner_id === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}
+            <option value="">-- Seleccionar Empleado --</option>
+            ${thirdParties.filter((tp: any) => tp.type === 'EMPLEADO').map((emp: any) => `<option value="${esc(emp.id)}" ${a?.custodian_tp_id === emp.id ? 'selected' : ''}>${esc(emp.name)}${emp.doc_number ? ` (${esc(emp.doc_number)})` : ''}${emp.job_title ? ` — ${esc(emp.job_title)}` : ''}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
@@ -2332,7 +2514,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
         }
         if (uvtDetail) {
           uvtDetail.className = 'text-[10px] font-semibold text-amber-800 pt-0.5';
-          uvtDetail.textContent = `El costo equivale a ${costInUvt.toFixed(2)} UVT y supera el tope fiscal de 50 UVT (${formatCOP(limit50Uvt)} para ${year}). Inicia depreciación el mes siguiente al de compra según su vida útil.`;
+          uvtDetail.textContent = `Equivale a ${costInUvt.toFixed(2)} UVT (supera tope ${formatCOP(limit50Uvt)}). Regla activa: ${getDeprPolicyShortLabel(faConfig.start_policy)}.`;
         }
       }
       if (wasChecked) {
@@ -2352,7 +2534,14 @@ async function renderSubTabCategorias(c: HTMLElement) {
     }
 
     // Es elegible (Costo > 0 y Costo <= 50 UVT)
+    if (!faConfig.allow_immediate_50uvt && !immCheck.checked) {
+      immCheck.disabled = true;
+      return;
+    }
     immCheck.disabled = false;
+    if (!id && !triggeredByToggle && faConfig.auto_suggest_50uvt && immCheck.dataset.userTouched !== 'true') {
+      immCheck.checked = true;
+    }
     const isImmActive = immCheck.checked;
 
     if (card) {
@@ -2372,8 +2561,8 @@ async function renderSubTabCategorias(c: HTMLElement) {
     if (uvtDetail) {
       uvtDetail.className = isImmActive ? 'text-[10px] font-bold text-emerald-900 pt-0.5' : 'text-[10px] font-semibold text-purple-900 pt-0.5';
       uvtDetail.textContent = isImmActive
-        ? `✓ Se depreciará el 100% (${formatCOP(costVal)}) en una sola cuota en el mismo mes de compra tanto en NIIF como en Fiscal (Vida útil = 1 mes, Valor residual = $0).`
-        : `Cumple tope de 50 UVT (${formatCOP(limit50Uvt)} en ${year}). Active el interruptor si desea depreciarlo al 100% en el mes de compra; de lo contrario, iniciará depreciación el mes siguiente.`;
+        ? `✓ 100% (${formatCOP(costVal)}) en 1 cuota (Vida útil = 1 mes, Residual = $0).`
+        : `Tope 50 UVT (${formatCOP(limit50Uvt)}). Si no se activa, aplica: ${getDeprPolicyShortLabel(faConfig.start_policy)}.`;
     }
 
     if (isImmActive) {
@@ -2429,7 +2618,10 @@ async function renderSubTabCategorias(c: HTMLElement) {
   };
 
   document.getElementById('ast-is-depreciable')?.addEventListener('change', syncDepreciableState);
-  document.getElementById('ast-is-immediate-depr')?.addEventListener('change', () => syncImmediate50UvtState(true));
+  document.getElementById('ast-is-immediate-depr')?.addEventListener('change', (e) => {
+    (e.currentTarget as HTMLInputElement).dataset.userTouched = 'true';
+    syncImmediate50UvtState(true);
+  });
   document.getElementById('ast-purchase-date')?.addEventListener('change', () => syncImmediate50UvtState(false));
   document.getElementById('ast-service-date')?.addEventListener('change', () => syncImmediate50UvtState(false));
   syncDepreciableState();
@@ -2631,7 +2823,8 @@ async function renderSubTabCategorias(c: HTMLElement) {
       last_depreciation_period: is_depreciable ? (getInputVal('ast-init-depr-period').trim() || a?.last_depreciation_period || null) : null,
       depreciation_method: is_depreciable ? (getSelectVal('ast-method') || 'linea_recta') : 'linea_recta',
       cost_center_id: getSelectVal('ast-cc') || null,
-      owner_id: getSelectVal('ast-owner') || null,
+      custodian_tp_id: getSelectVal('ast-owner') || null,
+      owner_id: a?.owner_id || null,
       location: getInputVal('ast-location').trim(),
       parent_asset_id: getSelectVal('ast-parent') || null,
       provider_id: getSelectVal('ast-provider') || null,
@@ -2718,16 +2911,16 @@ async function renderSubTabCategorias(c: HTMLElement) {
   let components: any[] = [];
 
   try {
-    a = await pb.get('niif_assets', id, { expand: 'category_id,cost_center_id,owner_id,provider_id' });
+    a = await pb.get('niif_assets', id, { expand: 'category_id,cost_center_id,owner_id,custodian_tp_id,provider_id' });
     cat = a.expand?.category_id;
     cc = a.expand?.cost_center_id;
-    owner = a.expand?.owner_id;
+    owner = a.expand?.custodian_tp_id || a.expand?.owner_id;
     
     try {
       events = await pb.listAll('niif_asset_events', {
         filter: `asset_id="${id}"`,
         sort: '-date',
-        expand: 'cost_center_from_id,cost_center_to_id,owner_from_id,owner_to_id,transaction_id'
+        expand: 'cost_center_from_id,cost_center_to_id,owner_from_id,owner_to_id,custodian_from_tp_id,custodian_to_tp_id,transaction_id'
       });
     } catch (_errEv) {
       try {
@@ -2904,7 +3097,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
                       Depreciación proyectada pendiente por causar: <strong class="text-amber-950 font-bold">${formatCOP(pendingNIIFAmount)}</strong>.
                     </div>
                     <div class="mt-2 flex justify-end">
-                      <button class="btn btn-outline btn-xs" style="background:#fff; border-color:#F59E0B; color:#B45309" onclick="closeModal(); if (typeof (window as any).navigate === 'function') (window as any).navigate('fixed-assets-depreciacion');">
+                      <button class="btn btn-outline btn-xs" style="background:#fff; border-color:#F59E0B; color:#B45309" onclick="closeModal(); if (typeof window.navigate === 'function') window.navigate('fixed-assets-depreciacion');">
                         <i class="fas fa-calculator mr-1"></i>Ir a Depreciación Mensual
                       </button>
                     </div>
@@ -2974,7 +3167,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
                   <td>${esc(c.name)}</td>
                   <td>${formatCOP(c.cost)}</td>
                   <td>${c.useful_life_niif} m</td>
-                  <td><span class="badge badge-green">${esc(c.status)}</span></td>
+                  <td><span class="badge badge-green">${esc((window as any).translateStatus ? (window as any).translateStatus(c.status) : c.status)}</span></td>
                 </tr>
               `).join('') : '<tr><td colspan="5" class="text-center py-6 text-gray-400">Este activo no tiene componentes registrados.</td></tr>'}
             </tbody>
@@ -3058,9 +3251,9 @@ async function renderSubTabCategorias(c: HTMLElement) {
 
 (window as any).openTransferForm = async (id: string) => {
   try {
-    const a = await pb.get('niif_assets', id, { expand: 'cost_center_id,owner_id' });
+    const a = await pb.get('niif_assets', id, { expand: 'cost_center_id,owner_id,custodian_tp_id' });
     const costCenters = await pb.listAll('cost_centers', { filter: 'active=true', sort: 'code' });
-    const users = await pb.listAll('users', { sort: 'name' });
+    const employees = await pb.listAll('third_parties', { filter: 'type="EMPLEADO" && active=true', sort: 'name' });
 
     const body = `
       <form class="space-y-4 text-xs" id="transfer-form">
@@ -3079,10 +3272,10 @@ async function renderSubTabCategorias(c: HTMLElement) {
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">Nuevo Responsable Custodia</label>
+          <label class="form-label">Nuevo Responsable Custodia (Empleado)</label>
           <select id="trn-owner" class="form-input">
             <option value="">-- Ninguno --</option>
-            ${users.map(u => `<option value="${esc(u.id)}" ${a.owner_id === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}
+            ${employees.map((emp: any) => `<option value="${esc(emp.id)}" ${a.custodian_tp_id === emp.id ? 'selected' : ''}>${esc(emp.name)}${emp.doc_number ? ` (${esc(emp.doc_number)})` : ''}${emp.job_title ? ` — ${esc(emp.job_title)}` : ''}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
@@ -3100,7 +3293,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
     $('#btn-save-transfer')?.addEventListener('click', async () => {
       const location = getInputVal('trn-location').trim();
       const cost_center_id = getSelectVal('trn-cc') || null;
-      const owner_id = getSelectVal('trn-owner') || null;
+      const custodian_tp_id = getSelectVal('trn-owner') || null;
       const desc = getInputVal('trn-desc').trim();
 
       if (!desc) {
@@ -3117,12 +3310,12 @@ async function renderSubTabCategorias(c: HTMLElement) {
           location_to: location || '—',
           cost_center_from_id: a.cost_center_id || null,
           cost_center_to_id: cost_center_id,
-          owner_from_id: a.owner_id || null,
-          owner_to_id: owner_id
+          custodian_from_tp_id: a.custodian_tp_id || null,
+          custodian_to_tp_id: custodian_tp_id
         };
 
         await pb.create('niif_asset_events', eventPayload);
-        await pb.update('niif_assets', id, { location, cost_center_id, owner_id });
+        await pb.update('niif_assets', id, { location, cost_center_id, custodian_tp_id });
 
         await API.logAudit('STATUS', 'Asset Transfer', id, `Trasladó activo ${a.code} a ${location || 'sin ubicación'}`);
         showToast('Traslado registrado con éxito', 'success');
@@ -3221,16 +3414,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
     const a = await pb.get('niif_assets', id, { expand: 'category_id' });
     const cat = a.expand?.category_id;
 
-    const calculateMonthsElapsed = (startDateStr: string) => {
-      if (!startDateStr) return 0;
-      const start = new Date(startDateStr);
-      const end = new Date();
-      return Math.max(0, (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()));
-    };
-    const months = calculateMonthsElapsed(a.start_service_date || a.purchase_date);
-    const deprNIIFMonthly = (a.cost - (a.residual_value || 0)) / (a.useful_life_niif || 1);
-    const accumNIIF = Math.min(a.cost - (a.residual_value || 0), deprNIIFMonthly * months);
-    const netNIIF = a.cost - accumNIIF - (a.impairment || 0);
+    const { accumNIIF, netNIIF } = getAssetBookBalances(a);
     const formatCOP = (window as any).fmt || ((n: number) => `$ ${n.toLocaleString('es-CO')}`);
 
     const body = `
@@ -3376,21 +3560,7 @@ async function renderSubTabCategorias(c: HTMLElement) {
     const cat = a.expand?.category_id;
     const formatCOP = (window as any).fmt || ((n: number) => `$ ${n.toLocaleString('es-CO')}`);
 
-    const calculateMonthsElapsed = (startDateStr: string) => {
-      if (!startDateStr) return 0;
-      const start = new Date(startDateStr);
-      const end = new Date();
-      return Math.max(0, (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()));
-    };
-    
-    const months = calculateMonthsElapsed(a.start_service_date || a.purchase_date);
-    const deprNIIFMonthly = (a.cost - (a.residual_value || 0)) / (a.useful_life_niif || 1);
-    const accumNIIF = Math.min(a.cost - (a.residual_value || 0), deprNIIFMonthly * months);
-    const netNIIF = a.cost - accumNIIF - (a.impairment || 0);
-
-    const deprFiscalMonthly = a.cost / (a.useful_life_fiscal || 1);
-    const accumFiscal = Math.min(a.cost, deprFiscalMonthly * months);
-    const netFiscal = a.cost - accumFiscal;
+    const { accumNIIF, netNIIF, accumFiscal, netFiscal } = getAssetBookBalances(a);
 
     const body = `
       <form class="space-y-4 text-xs" id="disposal-form">
@@ -3643,13 +3813,13 @@ async function checkDepreciationStatus(month: string) {
         filter: `(cross_type = "DEPRECIACION_MENSUAL" || cross_type = "DEPRE_MENSUAL_NIIF" || cross_type = "DEPRE_MENSUAL_FISCAL") && cross_number = "${month}" && status = "active"`
       }).catch(() => []),
       pb.listAll('transactions', {
-        filter: `date >= "${startDate}" && date <= "${endDate} 23:59:59" && (description ~ "depreciaci" || description ~ "Depreciaci") && status = "active"`
+        filter: `date >= "${startDate}" && date <= "${endDate} 23:59:59" && description ~ "Causación Depreciación" && description ~ "${month}" && status = "active"`
       }).catch(() => []),
       pb.listAll('niif_asset_events', {
-        filter: `description ~ "${month}"`
+        filter: `description ~ "periodo ${month}" || description ~ "[DEPR_META:" && description ~ "${month}"`
       }).catch(() => []),
       pb.listAll('transactions', {
-        filter: `date > "${endDate} 23:59:59" && (cross_type ~ "DEPRE" || description ~ "depreciaci" || description ~ "Depreciaci") && status = "active"`
+        filter: `date > "${endDate} 23:59:59" && (cross_type = "DEPRECIACION_MENSUAL" || cross_type = "DEPRE_MENSUAL_NIIF" || cross_type = "DEPRE_MENSUAL_FISCAL" || description ~ "Causación Depreciación") && status = "active"`
       }).catch(() => []),
       pb.listAll('niif_assets', {
         filter: `last_depreciation_period = "${month}"`
@@ -3707,8 +3877,244 @@ async function checkDepreciationStatus(month: string) {
   };
 }
 
+async function openFixedAssetsConfigModal(onSaved?: () => Promise<void> | void) {
+  if (!canConfigureOrRevertAssets()) {
+    return showToast('Solo usuarios con rol Contador o Administrador pueden modificar la política contable de Activos Fijos.', 'error');
+  }
+  let cfg = await getFixedAssetsConfig(true);
+  let txTypes: any[] = [];
+  try {
+    txTypes = await pb.listAll('transaction_types', { filter: 'active=true', sort: 'code' });
+  } catch (_) {
+    try { txTypes = await pb.listAll('transaction_types'); } catch (_) {}
+  }
+
+  const infoTip = (window as any).gravyInfoTip || (() => '');
+  const formatCOP = (window as any).fmt || ((n: number) => `$ ${n.toLocaleString('es-CO')}`);
+
+  const txOpts = [
+    `<option value="" ${!cfg.default_tx_type_id ? 'selected' : ''}>Automático (DP Depreciación → NA)</option>`,
+    ...txTypes.map((t: any) => `<option value="${esc(t.id)}" ${cfg.default_tx_type_id === t.id ? 'selected' : ''}>${esc(t.code)} - ${esc(t.name)} (${esc(t.prefix || t.code)})</option>`)
+  ].join('');
+
+  const body = `
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
+      <!-- Columna Izquierda (60% / 7 cols): Controles de Política Contable -->
+      <div class="lg:col-span-7 space-y-4">
+        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+          <div class="font-bold text-slate-800 flex items-center gap-1.5">
+            <i class="fas fa-calendar-days text-indigo-600"></i>
+            <span>Política de Inicio y Prorrateo (Mes de Compra)</span>
+            ${infoTip('Política de Inicio y Prorrateo', 'Define cómo se calcula la primera cuota mensual cuando un activo se adquiere o entra en operación dentro del mes.', 'En Colombia (NIC 16 p.55 y Art. 128 E.T.) puedes prorratear por días calendario, usar base comercial de 30 días, cobrar el mes completo o iniciar en el mes siguiente.')}
+          </div>
+
+          <div class="form-group">
+            <label class="form-label text-xxs font-bold text-slate-600 flex items-center">
+              Modalidad de Cálculo
+              ${infoTip('Modalidad de Cálculo', 'Determina el porcentaje de cuota aplicado en el primer mes del activo.', 'En meses posteriores al de compra, el activo siempre deprecia su cuota mensual ordinaria hasta completar el 100%.')}
+            </label>
+            <select id="fa-cfg-policy" class="form-input text-xs font-semibold">
+              <option value="calendar_days" ${cfg.start_policy === 'calendar_days' ? 'selected' : ''}>Proporcional por días calendario reales (28/29/30/31)</option>
+              <option value="commercial_30" ${cfg.start_policy === 'commercial_30' ? 'selected' : ''}>Proporcional base comercial de 30 días (Año 360)</option>
+              <option value="full_purchase_month" ${cfg.start_policy === 'full_purchase_month' ? 'selected' : ''}>Mes completo desde el mes de compra (100% cuota)</option>
+              <option value="next_month" ${cfg.start_policy === 'next_month' ? 'selected' : ''}>Mes vencido (Inicia el mes calendario siguiente)</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div class="form-group">
+              <label class="form-label text-xxs font-bold text-slate-600 flex items-center">
+                Fecha Base de Inicio
+                ${infoTip('Fecha Base de Inicio', 'Elige qué fecha manda para contar los días activos o el mes de inicio.', 'NIC 16 recomienda "Puesta en servicio" (disponible para operar). Si el campo está vacío, usa automáticamente la fecha de compra.')}
+              </label>
+              <select id="fa-cfg-refdate" class="form-input text-xs">
+                <option value="start_service_date" ${cfg.reference_date === 'start_service_date' ? 'selected' : ''}>Puesta en servicio (fallback Compra)</option>
+                <option value="purchase_date" ${cfg.reference_date === 'purchase_date' ? 'selected' : ''}>Fecha de compra / factura</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label text-xxs font-bold text-slate-600 flex items-center">
+                Redondeo de Cuotas
+                ${infoTip('Redondeo Contable', 'Controla si las cuotas se redondean al peso colombiano entero o conservan 2 decimales.', 'El estándar DIAN y PUC en Colombia redondea al peso entero; al final de la vida útil se ajusta el remanente exacto.')}
+              </label>
+              <select id="fa-cfg-rounding" class="form-input text-xs">
+                <option value="round_peso" ${cfg.rounding_mode === 'round_peso' ? 'selected' : ''}>Al peso entero (Estándar PUC / DIAN)</option>
+                <option value="decimals_2" ${cfg.rounding_mode === 'decimals_2' ? 'selected' : ''}>Con 2 decimales (Centavos)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-xl border border-purple-200/80 bg-purple-50/40 space-y-3">
+          <div class="font-bold text-purple-950 flex items-center gap-1.5">
+            <i class="fas fa-bolt text-purple-600"></i>
+            <span>Menor Cuantía (≤ 50 UVT) y Comprobante</span>
+            ${infoTip('Regla de Menor Cuantía ≤ 50 UVT', 'Regula la depreciación acelerada en una sola cuota (Art. 1.2.1.18.5 DUR 1625/2016).', 'Los activos marcados con esta opción deprecian el 100% en su mes de compra sin importar la política de prorrata.')}
+          </div>
+
+          <div class="flex items-center justify-between gap-3 py-1">
+            <label class="text-xs font-semibold text-slate-700 flex items-center cursor-pointer" for="fa-cfg-allow-50uvt">
+              Habilitar depreciación inmediata (≤ 50 UVT)
+              ${infoTip('Habilitar ≤ 50 UVT', 'Muestra el interruptor de depreciación al 100% en la ficha del activo.', 'Si se desactiva, ningún activo nuevo permitirá activar esta modalidad acelerada.')}
+            </label>
+            <input type="checkbox" id="fa-cfg-allow-50uvt" class="w-4 h-4 accent-purple-600" ${cfg.allow_immediate_50uvt ? 'checked' : ''}>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 py-1">
+            <label class="text-xs font-semibold text-slate-700 flex items-center cursor-pointer" for="fa-cfg-suggest-50uvt">
+              Preseleccionar automáticamente si Costo ≤ 50 UVT
+              ${infoTip('Preselección Automática', 'Marca automáticamente la casilla al crear un activo de menor cuantía.', 'El contador puede desmarcarla manualmente antes de guardar el activo si prefiere vida útil normal.')}
+            </label>
+            <input type="checkbox" id="fa-cfg-suggest-50uvt" class="w-4 h-4 accent-purple-600" ${cfg.auto_suggest_50uvt ? 'checked' : ''}>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <div class="form-group">
+              <label class="form-label text-xxs font-bold text-slate-600 flex items-center">
+                UVT Personalizada ($ COP)
+                ${infoTip('Valor UVT', 'Permite fijar manualmente el valor de la UVT para el tope de 50 UVT.', 'Déjelo en 0 para usar automáticamente la tabla oficial DIAN por año (2026: $52.374).')}
+              </label>
+              <input id="fa-cfg-uvt" type="number" min="0" class="form-input text-xs" placeholder="0 = Automático (DIAN)" value="${cfg.custom_uvt_value || ''}">
+            </div>
+
+            <div class="form-group">
+              <label class="form-label text-xxs font-bold text-slate-600 flex items-center">
+                Comprobante por Defecto
+                ${infoTip('Comprobante por Defecto', 'Tipo de documento contable preseleccionado en Depreciación Mensual.', 'En Automático prioriza DP (Depreciación de Activos Fijos) y si no existe selecciona NA.')}
+              </label>
+              <select id="fa-cfg-txtype" class="form-input text-xs">
+                ${txOpts}
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Columna Derecha (40% / 5 cols): Simulador en Vivo -->
+      <div class="lg:col-span-5 flex flex-col justify-between p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-4">
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-indigo-950 text-xs flex items-center gap-1.5">
+              <i class="fas fa-flask text-indigo-600"></i> Simulador en Vivo
+            </span>
+            <span class="badge badge-indigo text-[10px]">Ejemplo Real</span>
+          </div>
+
+          <div class="p-3 rounded-lg bg-white border border-indigo-100 space-y-1.5 text-[11px] text-slate-600">
+            <div class="flex justify-between"><span>Activo ejemplo:</span><strong class="text-slate-900">Equipo Cómputo</strong></div>
+            <div class="flex justify-between"><span>Costo histórico:</span><strong class="text-slate-900">${formatCOP(6000000)}</strong></div>
+            <div class="flex justify-between"><span>Vida útil NIIF / Fiscal:</span><strong class="text-slate-900">60 meses ($100.000/mes)</strong></div>
+            <div class="flex justify-between"><span>Fecha compra / servicio:</span><strong class="text-slate-900">2026-01-16 (Enero: 31d)</strong></div>
+          </div>
+
+          <div id="fa-cfg-sim-result" class="p-3.5 rounded-xl bg-white border border-indigo-200 space-y-2 shadow-sm">
+            <!-- Dinámico -->
+          </div>
+        </div>
+
+        <div class="p-2.5 rounded-lg bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+          <i class="fas fa-shield-halved text-amber-600 mt-0.5"></i>
+          <span>Aplicación prospectiva: los comprobantes ya contabilizados en firme no se modifican al cambiar esta política.</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  openModal(
+    '<i class="fas fa-sliders mr-2 text-indigo-600"></i>Configuración de Activos Fijos',
+    body,
+    `<button type="button" class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+     <button type="button" class="btn btn-primary" id="btn-save-fa-config"><i class="fas fa-save mr-1.5"></i>Guardar Configuración</button>`,
+    true
+  );
+
+  const updateSimulator = () => {
+    const simBox = document.getElementById('fa-cfg-sim-result');
+    if (!simBox) return;
+
+    const draftCfg = normalizeFixedAssetsConfig({
+      start_policy: getSelectVal('fa-cfg-policy'),
+      reference_date: getSelectVal('fa-cfg-refdate'),
+      allow_immediate_50uvt: (document.getElementById('fa-cfg-allow-50uvt') as HTMLInputElement)?.checked,
+      auto_suggest_50uvt: (document.getElementById('fa-cfg-suggest-50uvt') as HTMLInputElement)?.checked,
+      custom_uvt_value: Number(getInputVal('fa-cfg-uvt') || 0),
+      rounding_mode: getSelectVal('fa-cfg-rounding'),
+      default_tx_type_id: getSelectVal('fa-cfg-txtype')
+    });
+
+    const sampleAsset = {
+      cost: 6000000,
+      residual_value: 0,
+      useful_life_niif: 60,
+      useful_life_fiscal: 60,
+      purchase_date: '2026-01-16',
+      start_service_date: '2026-01-16',
+      is_depreciable: true
+    };
+
+    const resJan = evaluateAssetDepreciationForPeriod(sampleAsset, '2026-01', draftCfg);
+    const resFeb = evaluateAssetDepreciationForPeriod({
+      ...sampleAsset,
+      accumulated_depreciation_niif: resJan.deprNIIF,
+      accumulated_depreciation_fiscal: resJan.deprFiscal,
+      last_depreciation_period: resJan.eligible ? '2026-01' : ''
+    }, '2026-02', draftCfg);
+
+    const fmtVal = (v: number) => draftCfg.rounding_mode === 'decimals_2'
+      ? `$ ${v.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : formatCOP(v);
+
+    simBox.innerHTML = `
+      <div class="text-[11px] font-bold text-indigo-900 uppercase tracking-wider">Resultado Proyectado</div>
+      <div class="flex items-center justify-between pt-1 border-t border-slate-100">
+        <span class="text-slate-600">Enero 2026 (Mes compra):</span>
+        <strong class="text-sm ${resJan.eligible ? 'text-indigo-700' : 'text-slate-400'}">${resJan.eligible ? fmtVal(resJan.deprNIIF) : '$ 0 (Omitido)'}</strong>
+      </div>
+      <div class="text-[10px] text-slate-500">${esc(resJan.reasonLabel)}</div>
+      <div class="flex items-center justify-between pt-1.5 border-t border-slate-100">
+        <span class="text-slate-600">Febrero 2026 (Mes 2):</span>
+        <strong class="text-sm text-emerald-700">${fmtVal(resFeb.deprNIIF)}</strong>
+      </div>
+    `;
+  };
+
+  ['fa-cfg-policy', 'fa-cfg-refdate', 'fa-cfg-rounding', 'fa-cfg-txtype'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', updateSimulator);
+  });
+  ['fa-cfg-allow-50uvt', 'fa-cfg-suggest-50uvt', 'fa-cfg-uvt'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', updateSimulator);
+  });
+  updateSimulator();
+
+  document.getElementById('btn-save-fa-config')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-fa-config') as HTMLButtonElement | null;
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Guardando...'; }
+    try {
+      const saved = await saveFixedAssetsConfig({
+        start_policy: getSelectVal('fa-cfg-policy') as DeprStartPolicy,
+        reference_date: getSelectVal('fa-cfg-refdate') as DeprReferenceDate,
+        allow_immediate_50uvt: !!(document.getElementById('fa-cfg-allow-50uvt') as HTMLInputElement)?.checked,
+        auto_suggest_50uvt: !!(document.getElementById('fa-cfg-suggest-50uvt') as HTMLInputElement)?.checked,
+        custom_uvt_value: Math.max(0, Number(getInputVal('fa-cfg-uvt') || 0)),
+        rounding_mode: getSelectVal('fa-cfg-rounding') as DeprRoundingMode,
+        default_tx_type_id: getSelectVal('fa-cfg-txtype')
+      });
+      await API.logAudit('UPDATE', 'FixedAssetsConfig', FIXED_ASSETS_CONFIG_KEY, `Actualizó política de depreciación: ${saved.start_policy} | Fecha: ${saved.reference_date} | Redondeo: ${saved.rounding_mode}`);
+      showToast('Configuración de Activos Fijos guardada', 'success');
+      closeModal();
+      if (typeof onSaved === 'function') await onSaved();
+    } catch (err: any) {
+      showToast('Error al guardar configuración: ' + err.message, 'error');
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save mr-1.5"></i>Guardar Configuración'; }
+    }
+  });
+}
+
 async function renderSubTabDepreciacion(c: HTMLElement) {
   const currentMonthDefault = todayStr().slice(0, 7); // YYYY-MM
+  const faConfig = await getFixedAssetsConfig(true);
+  const infoTip = (window as any).gravyInfoTip || (() => '');
 
   // Cargar tipos de comprobantes contables disponibles
   let txTypes: any[] = [];
@@ -3721,40 +4127,63 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
     txTypes = [{ id: 'na_default', code: 'NA', name: 'Nota contable y de ajuste', prefix: 'AC' }];
   }
 
+  const hasCustomDefault = faConfig.default_tx_type_id && txTypes.some((t: any) => t.id === faConfig.default_tx_type_id);
   const hasDP = txTypes.some((x: any) => x.prefix === 'DP' || x.code === 'DP' || (x.name && x.name.toUpperCase().includes('DEPRECIA')));
   const txTypeOptions = txTypes.map((t: any) => {
-    const isDefault = hasDP
-      ? (t.prefix === 'DP' || t.code === 'DP' || (t.name && t.name.toUpperCase().includes('DEPRECIA')))
-      : (t.code === 'NA' || t.prefix === 'AC' || t.name.toLowerCase().includes('ajuste') || t.name.toLowerCase().includes('nota'));
+    const isDefault = hasCustomDefault
+      ? (t.id === faConfig.default_tx_type_id)
+      : (hasDP
+          ? (t.prefix === 'DP' || t.code === 'DP' || (t.name && t.name.toUpperCase().includes('DEPRECIA')))
+          : (t.code === 'NA' || t.prefix === 'AC' || t.name.toLowerCase().includes('ajuste') || t.name.toLowerCase().includes('nota')));
     return `<option value="${t.id}" ${isDefault ? 'selected' : ''}>${esc(t.code)} - ${esc(t.name)} (${esc(t.prefix || t.code)})</option>`;
   }).join('');
 
+  const policyLabel = getDeprPolicyShortLabel(faConfig.start_policy);
+  const refLabel = faConfig.reference_date === 'purchase_date' ? 'Fecha de compra' : 'Puesta en servicio';
+  const roundLabel = faConfig.rounding_mode === 'decimals_2' ? '2 decimales' : 'Al peso';
+
   c.innerHTML = `
     <div class="bg-white rounded-2xl border p-6 mb-6" style="border-color:#F0F0F0">
-      <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
-        <div>
-          <h4 class="text-base font-bold" style="color:#0D2137"><i class="fas fa-calculator text-indigo-500 mr-2"></i>Procesamiento de Depreciación Mensual</h4>
-          <p class="text-xs text-gray-400 mt-0.5">Liquidación paralela del libro contable (NIIF) y libro tributario (Fiscal) con control de duplicidad y reversión LIFO.</p>
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div class="flex items-center gap-2">
+          <h4 class="text-base font-bold" style="color:#0D2137"><i class="fas fa-calculator text-indigo-500 mr-2"></i>Depreciación Mensual</h4>
+          ${infoTip('Depreciación Mensual Dual', 'Calcula y contabiliza la cuota mensual en paralelo para el libro NIIF y el libro Fiscal.', 'Proyecta los activos elegibles del periodo, genera los comprobantes en firme y permite reversión cronológica LIFO.')}
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2.5 py-1 rounded-full text-xxs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 flex items-center gap-1.5">
+            <i class="fas fa-scale-balanced text-indigo-600"></i>
+            <span>${esc(policyLabel)} · ${esc(refLabel)} · ${esc(roundLabel)}</span>
+          </span>
+          ${canConfigureOrRevertAssets() ? `
+            <button type="button" class="btn btn-outline btn-sm" id="btn-depr-config">
+              <i class="fas fa-sliders mr-1.5 text-indigo-600"></i>Configuración
+            </button>
+          ` : ''}
         </div>
       </div>
       
-      <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end text-xs">
-        <div class="form-group">
-          <label class="form-label text-xxs font-bold text-gray-500">Periodo a Depreciar</label>
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end text-xs">
+        <div class="form-group md:col-span-3">
+          <label class="form-label text-xxs font-bold text-gray-500 flex items-center">
+            Periodo a Depreciar
+            ${infoTip('Periodo a Depreciar', 'Mes contable (AAAA-MM) que se va a proyectar o contabilizar.', 'Los comprobantes se registran con fecha del último día calendario del mes elegido.')}
+          </label>
           <input id="depr-month" type="month" class="form-input" value="${currentMonthDefault}">
         </div>
-        <div class="form-group">
-          <label class="form-label text-xxs font-bold text-gray-500">Tipo de Comprobante <span class="text-indigo-600">*</span></label>
+        <div class="form-group md:col-span-4">
+          <label class="form-label text-xxs font-bold text-gray-500 flex items-center">
+            Tipo de Comprobante <span class="text-indigo-600 ml-0.5">*</span>
+            ${infoTip('Tipo de Comprobante', 'Documento contable bajo el cual se asentarán los comprobantes NIIF y Fiscal.', 'Puede definir el tipo predeterminado desde el botón Configuración.')}
+          </label>
           <select id="depr-tx-type" class="form-input text-xs font-semibold">
             ${txTypeOptions}
           </select>
         </div>
-        <div class="form-group flex gap-2">
-          <button class="btn btn-primary w-full" id="btn-depr-proj"><i class="fas fa-search-plus mr-1.5"></i>Proyectar Cálculo</button>
-          <button class="btn btn-secondary w-full" id="btn-depr-post" disabled><i class="fas fa-floppy-disk mr-1.5"></i>Procesar y Contabilizar</button>
-        </div>
-        <div class="form-group">
-          <span class="text-xxs text-gray-400 leading-normal block">Calcula las cuotas mensuales respetando vidas útiles, valores residuales y topes fiscales, y genera los comprobantes bajo el tipo seleccionado.</span>
+        <div class="form-group md:col-span-5 flex items-center gap-2">
+          <button class="btn btn-primary flex-1" id="btn-depr-proj"><i class="fas fa-search-plus mr-1.5"></i>Proyectar Cálculo</button>
+          ${infoTip('Proyectar Cálculo', 'Simula las cuotas del periodo sin afectar la contabilidad.', 'Evalúa qué activos aplican según fecha, política vigente y saldo restante, mostrando aparte los omitidos.')}
+          <button class="btn btn-secondary flex-1" id="btn-depr-post" disabled><i class="fas fa-floppy-disk mr-1.5"></i>Procesar y Contabilizar</button>
+          ${infoTip('Procesar y Contabilizar', 'Asienta en el libro diario los comprobantes NIIF y Fiscal del periodo.', 'Actualiza la depreciación acumulada de cada activo elegible y bloquea el periodo contra duplicidades.')}
         </div>
       </div>
     </div>
@@ -3764,6 +4193,12 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
       <p class="text-xs text-gray-400 text-center py-20"><i class="fas fa-calendar-check text-gray-300 text-3xl block mb-3"></i>Seleccione el periodo y presione Proyectar Cálculo.</p>
     </div>
   `;
+
+  $('#btn-depr-config')?.addEventListener('click', () => {
+    openFixedAssetsConfigModal(async () => {
+      await renderSubTabDepreciacion(c);
+    });
+  });
 
   let activeAssetsForDepr: any[] = [];
   let currentDeprStatus: any = null;
@@ -3776,10 +4211,11 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
     output.innerHTML = `<div class="p-12 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Analizando activos y estado contable del periodo ${month}...</div>`;
 
     try {
-      const [rawAssets, categories, deprStatus] = await Promise.all([
+      const [rawAssets, categories, deprStatus, activeCfg] = await Promise.all([
         pb.listAll('niif_assets', { filter: 'status="active" || status="in_repair"', expand: 'category_id' }),
         pb.listAll('niif_asset_categories', { filter: 'active=true' }),
-        checkDepreciationStatus(month)
+        checkDepreciationStatus(month),
+        getFixedAssetsConfig(true)
       ]);
 
       currentDeprStatus = deprStatus;
@@ -3796,12 +4232,12 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
       // Evaluar elegibilidad cronológica y normativa de cada activo para el periodo seleccionado
       const evaluatedList = allDepreciableAssets.map((a: any) => ({
         asset: a,
-        evalRes: evaluateAssetDepreciationForPeriod(a, month)
+        evalRes: evaluateAssetDepreciationForPeriod(a, month, activeCfg)
       }));
 
       // Si el periodo ya está contabilizado o desincronizado, incluir en la vista principal tanto los elegibles como los que ya quedaron marcados con last_depreciation_period === month
       const eligibleItems = evaluatedList.filter(({ asset, evalRes }) => {
-        if ((deprStatus.state === 'posted' || deprStatus.state === 'desync_unsupported') && asset.last_depreciation_period === month && evalRes.reasonCode === 'already_depreciated_period') {
+        if ((deprStatus.state === 'posted' || deprStatus.state === 'desync_unsupported') && asset.last_depreciation_period === month && evalRes.reasonCode === 'already_closed_period') {
           return true;
         }
         return evalRes.eligible;
@@ -3890,7 +4326,7 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
                 </thead>
                 <tbody>
                   ${excludedItems.map(({ asset: a, evalRes }) => {
-                    const badgeCls = evalRes.reasonCode === 'future_purchase' || evalRes.reasonCode === 'purchase_month_wait_next'
+                    const badgeCls = evalRes.reasonCode === 'future_purchase' || evalRes.reasonCode === 'same_month_purchase'
                       ? 'badge-purple'
                       : (evalRes.reasonCode === 'fully_depreciated' ? 'badge-blue' : 'badge-gray');
                     return `
@@ -3898,7 +4334,7 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
                         <td><strong>${esc(a.code)}</strong></td>
                         <td>${esc(a.name)}</td>
                         <td class="font-mono text-gray-600">${esc(a.purchase_date || a.start_service_date || '—')}</td>
-                        <td class="font-mono font-bold text-indigo-900">${esc(evalRes.firstDepreciationPeriod || '—')}</td>
+                        <td class="font-mono font-bold text-indigo-900">${esc(evalRes.firstEligiblePeriod || '—')}</td>
                         <td>${formatCOP(a.cost)}</td>
                         <td>
                           <span class="badge ${badgeCls} text-xxs font-semibold mr-1.5">Omitido</span>
@@ -3973,12 +4409,14 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
                   : 'Para corregir o recalcular este periodo, puede levantar la liquidación: anulará los comprobantes contables y restaurará los saldos.'}
               </div>
               <div>
-                <button class="btn btn-sm ${deprStatus.hasSubsequentPosted ? 'btn-secondary opacity-50 cursor-not-allowed' : 'btn-danger'}" 
-                        id="btn-depr-revert" 
-                        ${deprStatus.hasSubsequentPosted ? 'disabled' : ''} 
-                        data-month="${month}">
-                  <i class="fas fa-undo-alt mr-1.5"></i>Levantar Liquidación del Periodo
-                </button>
+                ${canConfigureOrRevertAssets() ? `
+                  <button class="btn btn-sm ${deprStatus.hasSubsequentPosted ? 'btn-secondary opacity-50 cursor-not-allowed' : 'btn-danger'}" 
+                          id="btn-depr-revert" 
+                          ${deprStatus.hasSubsequentPosted ? 'disabled' : ''} 
+                          data-month="${month}">
+                    <i class="fas fa-undo-alt mr-1.5"></i>Levantar Liquidación del Periodo
+                  </button>
+                ` : `<span class="text-xxs text-amber-700 font-semibold">Requiere rol Contador/Admin para revertir</span>`}
               </div>
             </div>
           </div>
@@ -4031,9 +4469,30 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
         stateBadge = `<span class="badge badge-green"><i class="fas fa-check mr-1"></i>${eligibleItems.length} activo(s) listo(s) para procesar</span>`;
       }
 
+      // Detectar salto cronológico de periodos abiertos anteriores
+      const skippedGapItems = eligibleItems.filter(({ asset: a }) => {
+        const lp = String(a.last_depreciation_period || '').trim();
+        if (lp && /^\d{4}-\d{2}$/.test(lp)) {
+          return getNextPeriod(lp) < month;
+        }
+        const fp = getAssetFirstDepreciationPeriod(a, activeCfg);
+        return Boolean(fp && fp < month && Number(a.accumulated_depreciation_niif || 0) === 0);
+      });
+
+      const gapBannerHtml = (deprStatus.state === 'available' && skippedGapItems.length > 0) ? `
+        <div class="p-3.5 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
+          <i class="fas fa-calendar-exclamation text-amber-600 mt-0.5 text-sm"></i>
+          <div>
+            <strong class="block text-amber-900">Control Cronológico: ${skippedGapItems.length} activo(s) tienen periodos anteriores sin liquidar</strong>
+            <span class="text-xxs text-amber-800">Si contabiliza ${esc(month)} directamente, los meses previos quedarán cerrados sin causarse. Se recomienda liquidar mes a mes en orden cronológico.</span>
+          </div>
+        </div>
+      ` : '';
+
       output.innerHTML = `
         <div class="space-y-4">
           ${statusCard}
+          ${gapBannerHtml}
           <div class="flex flex-wrap justify-between items-center gap-2 pb-3 border-b" style="border-color:#EEF0F5">
             <div>
               <h5 class="text-xs font-bold text-gray-800">Proyección de Depreciación para el Periodo: ${month}</h5>
@@ -4126,10 +4585,10 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
             try {
               const prevPeriod = getPreviousPeriod(month);
               for (const a of (deprStatus.desyncAssets || [])) {
-                const acqPeriod = extractAssetAcquisitionPeriod(a);
-                const isBoughtInOrAfterMonth = acqPeriod && month <= acqPeriod;
+                const firstPeriod = getAssetFirstDepreciationPeriod(a, activeCfg);
+                const isBoughtAfterMonth = firstPeriod && month < firstPeriod;
 
-                if (isBoughtInOrAfterMonth) {
+                if (isBoughtAfterMonth) {
                   await pb.update('niif_assets', a.id, {
                     accumulated_depreciation_niif: 0,
                     accumulated_depreciation_fiscal: 0,
@@ -4142,13 +4601,14 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
                   const minInitNIIF = Number(a.initial_depreciation_niif || 0);
                   const minInitFiscal = Number(a.initial_depreciation_fiscal || 0);
 
-                  const newAccumNIIF = Math.max(minInitNIIF, Number(a.accumulated_depreciation_niif || 0) - Math.round(nominalNIIF));
-                  const newAccumFiscal = Math.max(minInitFiscal, Number(a.accumulated_depreciation_fiscal || 0) - Math.round(nominalFiscal));
+                  const newAccumNIIF = Math.max(minInitNIIF, Number(a.accumulated_depreciation_niif || 0) - roundByDeprPolicy(nominalNIIF, activeCfg.rounding_mode));
+                  const newAccumFiscal = Math.max(minInitFiscal, Number(a.accumulated_depreciation_fiscal || 0) - roundByDeprPolicy(nominalFiscal, activeCfg.rounding_mode));
+                  const restoredPeriod = (firstPeriod && firstPeriod === month) ? '' : prevPeriod;
 
                   await pb.update('niif_assets', a.id, {
                     accumulated_depreciation_niif: newAccumNIIF,
                     accumulated_depreciation_fiscal: newAccumFiscal,
-                    last_depreciation_period: prevPeriod
+                    last_depreciation_period: restoredPeriod
                   });
                 }
               }
@@ -4192,6 +4652,10 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
 
       // Handler para Levantar / Reversar Liquidación
       $('#btn-depr-revert')?.addEventListener('click', () => {
+        if (!canConfigureOrRevertAssets()) {
+          showToast('Solo usuarios con rol Contador o Administrador pueden levantar liquidaciones contables.', 'error');
+          return;
+        }
         if (deprStatus.hasSubsequentPosted) {
           showToast(`No es posible levantar el periodo ${month}. Por integridad contable LIFO, debe levantar primero los periodos posteriores.`, 'warning', 5000);
           return;
@@ -4241,7 +4705,7 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
                 if (!wasDepreciatedInMonth) continue;
 
                 // Además verificar que el activo no sea de compra futura respecto al mes revertido
-                const firstPeriod = getAssetFirstDepreciationPeriod(a);
+                const firstPeriod = getAssetFirstDepreciationPeriod(a, activeCfg);
                 if (firstPeriod && month < firstPeriod && a.last_depreciation_period !== month && !ev) {
                   continue;
                 }
@@ -4251,14 +4715,14 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
                 const lifeFiscal = isImm ? 1 : (a.useful_life_fiscal || 1);
                 const resVal = isImm ? 0 : (a.residual_value || 0);
 
-                const evalFallback = evaluateAssetDepreciationForPeriod(a, month);
+                const evalFallback = evaluateAssetDepreciationForPeriod(a, month, activeCfg);
                 let revertNIIF = evalFallback.deprNIIF || Math.round(((a.cost || 0) - resVal) / lifeNIIF);
                 let revertFiscal = evalFallback.deprFiscal || Math.round((a.cost || 0) / lifeFiscal);
                 let restoredPeriod = fallbackPrevPeriod;
 
                 // Si el evento guardó metadatos exactos [DEPR_META:niif=...;fiscal=...;prevPeriod=...], usarlos
                 if (ev && typeof ev.description === 'string') {
-                  const metaMatch = ev.description.match(/\[DEPR_META:niif=(\d+);fiscal=(\d+);prevPeriod=([^\]]*)\]/);
+                  const metaMatch = ev.description.match(/\[DEPR_META:niif=([\d.]+);fiscal=([\d.]+);prevPeriod=([^\]]*)\]/);
                   if (metaMatch) {
                     revertNIIF = Number(metaMatch[1]);
                     revertFiscal = Number(metaMatch[2]);
@@ -4352,13 +4816,27 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
         postBtn.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i>Procesando...`;
 
         try {
-          const [categories, rawAssets] = await Promise.all([
+          // Revalidación en tiempo real contra el servidor para evitar condición de carrera (doble corrida)
+          const freshStatus = await checkDepreciationStatus(month);
+          if (freshStatus.state === 'posted') {
+            showToast(`El periodo ${month} ya fue contabilizado por otra sesión. Recargando proyección...`, 'error', 6000);
+            $('#btn-depr-proj')?.click();
+            return;
+          }
+          if (freshStatus.state === 'desync_unsupported' || freshStatus.state === 'inconsistent') {
+            showToast(`Se detectó una inconsistencia en el periodo ${month}. Subsánela antes de contabilizar.`, 'warning', 6000);
+            $('#btn-depr-proj')?.click();
+            return;
+          }
+
+          const [categories, rawAssets, activeCfg] = await Promise.all([
             pb.listAll('niif_asset_categories'),
-            pb.listAll('niif_assets', { filter: 'status="active" || status="in_repair"', expand: 'category_id' })
+            pb.listAll('niif_assets', { filter: 'status="active" || status="in_repair"', expand: 'category_id' }),
+            getFixedAssetsConfig(true)
           ]);
           const eligibleList = rawAssets
             .filter((a: any) => a.is_depreciable !== false)
-            .map((a: any) => ({ asset: a, evalRes: evaluateAssetDepreciationForPeriod(a, month) }))
+            .map((a: any) => ({ asset: a, evalRes: evaluateAssetDepreciationForPeriod(a, month, activeCfg) }))
             .filter(({ evalRes }) => evalRes.eligible);
 
           activeAssetsForDepr = eligibleList.map(x => x.asset);
@@ -4367,6 +4845,7 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
           const unmappedCats = new Set<string>();
           const niifLines: any[] = [];
           const fiscalLines: any[] = [];
+          const postedAssetIds = new Set<string>();
           const formatCOP = (window as any).fmt || ((n: number) => `$ ${n.toLocaleString('es-CO')}`);
 
           eligibleList.forEach(({ asset: a, evalRes }) => {
@@ -4378,19 +4857,20 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
 
             if (!cat.account_depr_expense_id || !cat.account_depr_accum_id) {
               unmappedCats.add(`${cat.code} - ${cat.name}`);
+              return;
             }
 
             const deprNIIF = evalRes.deprNIIF;
             const deprFiscal = evalRes.deprFiscal;
             const isImm = Boolean(a.is_immediate_depreciation);
             const modeTag = isImm ? ' [Depr. Inmediata ≤50 UVT]' : '';
-
             const assetThirdPartyId = a.provider_id || null;
 
-            if (deprNIIF > 0 && cat.account_depr_expense_id && cat.account_depr_accum_id) {
+            if (deprNIIF > 0) {
+              const niifAmt = roundByDeprPolicy(deprNIIF, activeCfg.rounding_mode);
               niifLines.push({
                 account_id: cat.account_depr_expense_id,
-                debit: Math.round(deprNIIF),
+                debit: niifAmt,
                 credit: 0,
                 description: `Depr. contable NIIF mes ${month} de activo ${a.code}${modeTag}`,
                 cost_center_id: a.cost_center_id || null,
@@ -4400,18 +4880,20 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
               niifLines.push({
                 account_id: cat.account_depr_accum_id,
                 debit: 0,
-                credit: Math.round(deprNIIF),
+                credit: niifAmt,
                 description: `Depr. acum. contable NIIF mes ${month} de activo ${a.code}${modeTag}`,
                 cost_center_id: a.cost_center_id || null,
                 third_party_id: assetThirdPartyId,
                 line_order: niifLines.length + 1
               });
+              postedAssetIds.add(a.id);
             }
 
-            if (deprFiscal > 0 && cat.account_depr_expense_id && cat.account_depr_accum_id) {
+            if (deprFiscal > 0) {
+              const fiscalAmt = roundByDeprPolicy(deprFiscal, activeCfg.rounding_mode);
               fiscalLines.push({
                 account_id: cat.account_depr_expense_id,
-                debit: Math.round(deprFiscal),
+                debit: fiscalAmt,
                 credit: 0,
                 description: `Depr. tributaria fiscal mes ${month} de activo ${a.code}${modeTag}`,
                 cost_center_id: a.cost_center_id || null,
@@ -4421,17 +4903,21 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
               fiscalLines.push({
                 account_id: cat.account_depr_accum_id,
                 debit: 0,
-                credit: Math.round(deprFiscal),
+                credit: fiscalAmt,
                 description: `Depr. acum. fiscal mes ${month} de activo ${a.code}${modeTag}`,
                 cost_center_id: a.cost_center_id || null,
                 third_party_id: assetThirdPartyId,
                 line_order: fiscalLines.length + 1
               });
+              postedAssetIds.add(a.id);
             }
           });
 
           if (unmappedCats.size > 0) {
-            showToast(`Categorías sin cuentas PUC de depreciación: ${[...unmappedCats].join(', ')}. Configure las cuentas en la pestaña Categorías.`, 'warning', 6000);
+            showToast(`Contabilización detenida: las siguientes categorías no tienen cuentas PUC de depreciación: ${[...unmappedCats].join(', ')}.`, 'error', 7000);
+            postBtn.disabled = false;
+            postBtn.innerHTML = `<i class="fas fa-floppy-disk mr-1.5"></i>Procesar y Contabilizar`;
+            return;
           }
 
           if (niifLines.length === 0 && fiscalLines.length === 0) {
@@ -4446,73 +4932,110 @@ async function renderSubTabDepreciacion(c: HTMLElement) {
           const txPostingDate = `${month}-${String(lastDayVal).padStart(2, '0')}`;
 
           let txNIIFId = "";
-          if (niifLines.length > 0) {
-            const txDataNIIF = {
-              tx_type_id: selectedTxTypeId,
-              number: 'AUTO',
-              date: txPostingDate,
-              description: `Causación Depreciación Contable NIIF - Periodo ${month}`,
-              book_type: 'niif',
-              cross_enabled: true,
-              cross_type: 'DEPRE_MENSUAL_NIIF',
-              cross_number: month,
-              idempotency_key: `depre_niif_${month}_${Date.now()}`
-            };
-            const createdTxNIIF = await API.createTransaction(txDataNIIF, niifLines);
-            txNIIFId = createdTxNIIF.id;
-          }
-
           let txFiscalId = "";
-          if (fiscalLines.length > 0) {
-            const txDataFiscal = {
-              tx_type_id: selectedTxTypeId,
-              number: 'AUTO',
-              date: txPostingDate,
-              description: `Causación Depreciación Tributaria Fiscal - Periodo ${month}`,
-              book_type: 'local',
-              cross_enabled: true,
-              cross_type: 'DEPRE_MENSUAL_FISCAL',
-              cross_number: month,
-              idempotency_key: `depre_fiscal_${month}_${Date.now()}`
-            };
-            const createdTxFiscal = await API.createTransaction(txDataFiscal, fiscalLines);
-            txFiscalId = createdTxFiscal.id;
-          }
+          const updatedAssetsBackup: Array<{ id: string; prevNIIF: number; prevFiscal: number; prevPeriod: string; eventId?: string }> = [];
 
-          for (const { asset: a, evalRes } of eligibleList) {
-            const isImm = Boolean(a.is_immediate_depreciation);
-            const resVal = isImm ? 0 : (a.residual_value || 0);
-            const maxNIIF = Math.max(0, (a.cost || 0) - resVal);
-            const maxFiscal = a.cost || 0;
-            const prevAccumNIIF = Number(a.accumulated_depreciation_niif || a.initial_depreciation_niif || 0);
-            const prevAccumFiscal = Number(a.accumulated_depreciation_fiscal || a.initial_depreciation_fiscal || 0);
-
-            const deprNIIF = evalRes.deprNIIF;
-            const deprFiscal = evalRes.deprFiscal;
-
-            // Actualizar acumulados persistentes y último periodo en la ficha del activo
-            const newAccumNIIF = Math.min(maxNIIF, prevAccumNIIF + Math.round(deprNIIF));
-            const newAccumFiscal = Math.min(maxFiscal, prevAccumFiscal + Math.round(deprFiscal));
-
-            if (deprNIIF > 0 || deprFiscal > 0) {
-              const metaStr = `[DEPR_META:niif=${Math.round(deprNIIF)};fiscal=${Math.round(deprFiscal)};prevPeriod=${a.last_depreciation_period || ''}]`;
-              await pb.create('niif_asset_events', {
-                asset_id: a.id,
-                event_type: 'mejora',
-                date: todayStr(),
-                description: `Depreciación mensual procesada para el periodo ${month}${isImm ? ' (Depreciación Inmediata ≤50 UVT)' : ''}. Cuota NIIF: ${formatCOP(deprNIIF)} | Fiscal: ${formatCOP(deprFiscal)}. ${metaStr}`,
-                amount: Math.round(deprNIIF),
-                previous_value: prevAccumNIIF,
-                new_value: newAccumNIIF,
-                transaction_id: txNIIFId || txFiscalId || ''
-              });
+          try {
+            if (niifLines.length > 0) {
+              const txDataNIIF = {
+                tx_type_id: selectedTxTypeId,
+                number: 'AUTO',
+                date: txPostingDate,
+                description: `Causación Depreciación Contable NIIF - Periodo ${month}`,
+                book_type: 'niif',
+                cross_enabled: true,
+                cross_type: 'DEPRE_MENSUAL_NIIF',
+                cross_number: month,
+                idempotency_key: `depre_niif_${month}_${txPostingDate}_${niifLines.length}`
+              };
+              const createdTxNIIF = await API.createTransaction(txDataNIIF, niifLines);
+              txNIIFId = createdTxNIIF.id;
             }
 
-            await pb.update('niif_assets', a.id, {
-              accumulated_depreciation_niif: newAccumNIIF,
-              accumulated_depreciation_fiscal: newAccumFiscal,
-              last_depreciation_period: month
-            });
+            if (fiscalLines.length > 0) {
+              const txDataFiscal = {
+                tx_type_id: selectedTxTypeId,
+                number: 'AUTO',
+                date: txPostingDate,
+                description: `Causación Depreciación Tributaria Fiscal - Periodo ${month}`,
+                book_type: 'local',
+                cross_enabled: true,
+                cross_type: 'DEPRE_MENSUAL_FISCAL',
+                cross_number: month,
+                idempotency_key: `depre_fiscal_${month}_${txPostingDate}_${fiscalLines.length}`
+              };
+              const createdTxFiscal = await API.createTransaction(txDataFiscal, fiscalLines);
+              txFiscalId = createdTxFiscal.id;
+            }
+
+            for (const { asset: a, evalRes } of eligibleList) {
+              if (!postedAssetIds.has(a.id)) continue;
+
+              const isImm = Boolean(a.is_immediate_depreciation);
+              const resVal = isImm ? 0 : (a.residual_value || 0);
+              const maxNIIF = Math.max(0, (a.cost || 0) - resVal);
+              const maxFiscal = a.cost || 0;
+              const prevAccumNIIF = Number(a.accumulated_depreciation_niif || a.initial_depreciation_niif || 0);
+              const prevAccumFiscal = Number(a.accumulated_depreciation_fiscal || a.initial_depreciation_fiscal || 0);
+
+              const deprNIIF = roundByDeprPolicy(evalRes.deprNIIF, activeCfg.rounding_mode);
+              const deprFiscal = roundByDeprPolicy(evalRes.deprFiscal, activeCfg.rounding_mode);
+
+              const newAccumNIIF = Math.min(maxNIIF, roundByDeprPolicy(prevAccumNIIF + deprNIIF, activeCfg.rounding_mode));
+              const newAccumFiscal = Math.min(maxFiscal, roundByDeprPolicy(prevAccumFiscal + deprFiscal, activeCfg.rounding_mode));
+
+              let createdEventId = '';
+              if (deprNIIF > 0 || deprFiscal > 0) {
+                const metaStr = `[DEPR_META:niif=${deprNIIF};fiscal=${deprFiscal};prevPeriod=${a.last_depreciation_period || ''}]`;
+                const evRec = await pb.create('niif_asset_events', {
+                  asset_id: a.id,
+                  event_type: 'mejora',
+                  date: todayStr(),
+                  description: `Depreciación mensual procesada para el periodo ${month}${isImm ? ' (Depreciación Inmediata ≤50 UVT)' : ''}. Cuota NIIF: ${formatCOP(deprNIIF)} | Fiscal: ${formatCOP(deprFiscal)}. ${metaStr}`,
+                  amount: deprNIIF,
+                  previous_value: prevAccumNIIF,
+                  new_value: newAccumNIIF,
+                  transaction_id: txNIIFId || txFiscalId || ''
+                });
+                createdEventId = evRec?.id || '';
+              }
+
+              await pb.update('niif_assets', a.id, {
+                accumulated_depreciation_niif: newAccumNIIF,
+                accumulated_depreciation_fiscal: newAccumFiscal,
+                last_depreciation_period: month
+              });
+
+              updatedAssetsBackup.push({
+                id: a.id,
+                prevNIIF: prevAccumNIIF,
+                prevFiscal: prevAccumFiscal,
+                prevPeriod: a.last_depreciation_period || '',
+                eventId: createdEventId
+              });
+            }
+          } catch (atomicErr: any) {
+            // Rollback compensatorio automático para garantizar atomicidad contable
+            console.error('[Depreciation Atomic Rollback]', atomicErr);
+            if (txNIIFId) {
+              try { await API.voidTransaction(txNIIFId, `Rollback automático por falla en corrida ${month}`); } catch (_) {}
+            }
+            if (txFiscalId) {
+              try { await API.voidTransaction(txFiscalId, `Rollback automático por falla en corrida ${month}`); } catch (_) {}
+            }
+            for (const b of updatedAssetsBackup) {
+              try {
+                await pb.update('niif_assets', b.id, {
+                  accumulated_depreciation_niif: b.prevNIIF,
+                  accumulated_depreciation_fiscal: b.prevFiscal,
+                  last_depreciation_period: b.prevPeriod
+                });
+              } catch (_) {}
+              if (b.eventId) {
+                try { await pb.delete('niif_asset_events', b.eventId); } catch (_) {}
+              }
+            }
+            throw new Error(`Falla en contabilización (rollback aplicado automáticamente): ${atomicErr.message}`);
           }
 
           await API.logAudit('CREATE', 'Depreciation Run', month, `Corrió depreciación mensual del periodo ${month}`);
@@ -4961,14 +5484,8 @@ async function renderTabImpuestoDiferido(c: HTMLElement) {
             </thead>
             <tbody>
               ${assets.length ? assets.map(a => {
-                // Cálculo simplificado: asumimos 1 año de depreciación transcurrida
-                // Base NIIF = Costo - 12 meses de depreciación NIIF
-                const deprNIIF = (a.cost - (a.residual_value || 0)) / a.useful_life_niif * 12;
-                const baseNIIF = Math.max(0, a.cost - deprNIIF);
-                
-                // Base Fiscal = Costo - 12 meses de depreciación Fiscal
-                const deprFiscal = a.cost / a.useful_life_fiscal * 12;
-                const baseFiscal = Math.max(0, a.cost - deprFiscal);
+                // Base real en libros (NIIF vs Fiscal) protegida contra división por cero
+                const { netNIIF: baseNIIF, netFiscal: baseFiscal } = getAssetBookBalances(a);
 
                 const difference = baseNIIF - baseFiscal;
                 const isTaxable = difference > 0; // Si base NIIF > base Fiscal en activo -> Impuesto diferido Pasivo

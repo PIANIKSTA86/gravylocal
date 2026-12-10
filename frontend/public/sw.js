@@ -4,7 +4,7 @@
  * Los datos dinámicos (API) siempre van a la red.
  */
 
-const CACHE_NAME = 'gravy-v2-assets-v8';
+const CACHE_NAME = 'gravy-v2-assets-v11';
 
 // Activos estáticos a cachear al instalar
 const PRECACHE_URLS = [
@@ -52,7 +52,28 @@ self.addEventListener('fetch', event => {
     return; // No interceptamos
   }
 
-  // JS/CSS/HTML → network first para evitar archivos obsoletos tras deploy
+  // Activos con hash inmutable de Vite (/assets/*-HASH.js|css|mjs) → cache-first para evitar saltos por el túnel
+  if (
+    url.pathname.startsWith('/assets/') &&
+    /-[A-Za-z0-9_-]{6,}\.(js|mjs|css)$/i.test(url.pathname) &&
+    event.request.method === 'GET'
+  ) {
+    event.respondWith(
+      caches.match(event.request).then(cached => {
+        if (cached) return cached;
+        return fetch(event.request).then(response => {
+          if (response.ok) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // JS/CSS/HTML sin hash → network first para evitar archivos obsoletos tras deploy
   if (
     event.request.destination === 'script' ||
     event.request.destination === 'style'  ||

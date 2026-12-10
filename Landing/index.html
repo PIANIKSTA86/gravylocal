@@ -4,72 +4,69 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#7C3AED">
-  <meta name="description" content="GRAVY v2.0 · ERP Comercial y Contable Offline-First para Colombia. Cajas POS en red local LAN a milisegundos, inventarios PEPS, compras sugeridas, facturación DIAN UBL 2.1 y NIIF.">
-  <meta name="keywords" content="POS offline, ERP colombia, facturacion electronica DIAN, POS electronico resolucion 165, inventario PEPS, compra sugerida, software contable local, copropiedades ley 675">
+  <meta name="description" content="GRAVY · Ecosistema ERP Comercial, POS Offline-First, Importaciones, Nómina, Copropiedades, Inmobiliarias, Apps Móviles y cumplimiento DIAN 360° en Colombia.">
+  <meta name="keywords" content="ERP Colombia, POS offline, facturación electrónica DIAN, RADIAN, POS Res 165, importaciones CIF, nómina electrónica, copropiedades Ley 675, inmobiliarias, app vendedores">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://gravy-ms.com/">
-  <meta property="og:title" content="GRAVY v2.0 · ERP Comercial y Contable Offline-First">
-  <meta property="og:description" content="El ERP y POS que nunca se detiene. Vende en milisegundos en red local sin depender de internet y sincroniza con la DIAN.">
+  <meta property="og:url" content="https://cloud.gravy-ms.com">
+  <meta property="og:title" content="GRAVY · El ERP Modular que Nunca se Detiene">
+  <meta property="og:description" content="Gestión comercial, POS en red local, importaciones, nómina, copropiedades, inmobiliarias, apps móviles y cumplimiento DIAN 360°.">
   <meta property="og:image" content="./gravy-logo.png">
 
-  <!-- Twitter -->
-  <meta property="twitter:card" content="summary_large_image">
-  <meta property="twitter:title" content="GRAVY v2.0 · ERP Comercial y Contabilidad Inteligente">
-  <meta property="twitter:description" content="Cajas POS ultra-rápidas en red local, inventarios PEPS y facturación DIAN en una sola plataforma.">
+  <title>GRAVY · ERP Modular Offline-First, Apps Móviles &amp; DIAN 360° | Colombia</title>
 
-  <title>GRAVY · ERP Comercial y Contable Offline-First | POS en Red LAN & DIAN Colombia</title>
-
-  <!-- Tipografía Editorial Híbrida: Fraunces (Editorial Aleluya) + Plus Jakarta Sans (UI) -->
+  <!-- Tipografía Limpia Geométrica estilo Nubank: Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;0,9..144,800;1,9..144,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
   <!-- Font Awesome 6 Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
-  <!-- Hoja de Estilos Principal -->
+  <!-- Estilos Principales -->
   <link rel="stylesheet" href="./style.css">
 
-  <!-- Favicon Oficial Tri-cromático -->
   <link rel="icon" href="./gravy-logo.png" type="image/png">
 </head>
 <body>
 
   <!-- =====================================================================
-       HEADER & NAVEGACIÓN PRINCIPAL
+       HEADER STICKY MINIMALISTA
        ===================================================================== -->
   <header class="header" id="header">
     <div class="container nav-container">
       <a href="#inicio" class="brand" aria-label="Inicio GRAVY">
-        <div class="brand-capsule">
-          <img src="./gravy-logo.png" alt="GRAVY Logo Oficial" class="logo-img">
-        </div>
-        <div class="brand-title-wrap">
-          <span class="brand-name">GRAVY</span>
-          <span class="brand-tagline">ERP & POS Sin Pausas</span>
-        </div>
+        <img src="./gravy-logo.png" alt="GRAVY Logo" class="logo-img">
+        <span class="brand-name">GRAVY</span>
       </a>
 
-      <nav class="nav-menu" id="nav-menu">
-        <a href="#inicio"       class="nav-link active">Inicio</a>
-        <a href="#beneficios"   class="nav-link">Beneficios</a>
-        <a href="#vitrina"      class="nav-link">Vitrina de Software</a>
-        <a href="#modulos"      class="nav-link">20+ Módulos</a>
-        <a href="#diagnostico"  class="nav-link">Diagnóstico Express</a>
-        <a href="#faq"          class="nav-link">FAQ</a>
+      <nav class="nav-menu" id="nav-menu" aria-label="Navegación principal">
+        <div class="nav-dropdown" id="nav-modules-dropdown">
+          <button type="button" class="nav-link nav-dropdown-trigger" id="nav-modules-btn" aria-expanded="false" aria-controls="nav-modules-menu">
+            Módulos <i class="fas fa-chevron-down"></i>
+          </button>
+          <div class="nav-dropdown-menu" id="nav-modules-menu" role="menu">
+            <a href="#comercial" class="nav-dropdown-item" role="menuitem">Comercial &amp; POS</a>
+            <a href="#importacion-logistica" class="nav-dropdown-item" role="menuitem">Importación y Logística</a>
+            <a href="#copropiedades" class="nav-dropdown-item" role="menuitem">Copropiedades (Ley 675)</a>
+            <a href="#inmobiliarias" class="nav-dropdown-item" role="menuitem">Inmobiliarias</a>
+            <a href="#nomina" class="nav-dropdown-item" role="menuitem">Nómina y Talento</a>
+          </div>
+        </div>
+        <a href="#apps" class="nav-link">Apps Móviles</a>
+        <a href="#dian" class="nav-link">DIAN 360°</a>
+        <a href="#faq" class="nav-link">FAQ</a>
       </nav>
 
       <div class="nav-actions">
-        <!-- Acceso directo a plataforma cloud de clientes -->
-        <a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer" class="btn btn-login" id="btn-header-login" title="Acceso al sistema para empresas registradas">
-          <i class="fas fa-arrow-right-to-bracket"></i> Iniciar Sesión
+        <a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">
+          Iniciar Sesión
         </a>
         <a href="#diagnostico" class="btn btn-primary btn-sm">
           Solicitar Demo
         </a>
-        <button class="nav-toggle" id="nav-toggle" aria-label="Abrir menú de navegación">
+        <button class="nav-toggle" id="nav-toggle" aria-label="Abrir menú" aria-expanded="false">
           <i class="fas fa-bars"></i>
         </button>
       </div>
@@ -79,801 +76,836 @@
   <main>
 
     <!-- =====================================================================
-         1. HERO SECTION (ASIMÉTRICA 60/40 — RETAIL & OFFLINE-FIRST)
+         1. HERO DE ALTO CONTRASTE (ESTILO NUBANK)
          ===================================================================== -->
-    <section class="hero-section" id="inicio">
-      <div class="container">
-        <div class="hero-grid">
-
-          <!-- Columna Izquierda: Mensaje Comercial Contundente -->
-          <div class="hero-content">
-            <div class="hero-badge-group">
-              <span class="live-pill blue">
-                <i class="fas fa-network-wired"></i> 100% Offline-First en Red LAN
-              </span>
-              <span class="live-pill purple">
-                <span class="pulse-dot purple"></span> Core v2.0 Enterprise
-              </span>
-              <span class="live-pill teal">
-                <i class="fas fa-file-invoice"></i> DIAN UBL 2.1 & Res. 165
-              </span>
-            </div>
-
-            <h1 class="hero-title">
-              El ERP que <span class="hero-title-accent-purple">nunca se detiene</span>. Vende en 1 segundo sin depender de internet.
-            </h1>
-
-            <p class="hero-subtitle">
-              Punto de venta ultra-rápido en red local, inventarios PEPS multi-bodega con compras sugeridas y sincronización automática con la DIAN al regresar la conexión.
-            </p>
-
-            <!-- Tira de 3 Pilares Operativos Ultra-Concisos -->
-            <div class="hero-benefits-strip">
-              <div class="hero-benefit-item">
-                <div class="hero-benefit-header">
-                  <div class="hero-benefit-icon blue">
-                    <i class="fas fa-bolt"></i>
-                  </div>
-                  <span class="hero-benefit-title">1.2s en Caja</span>
-                </div>
-                <p class="hero-benefit-desc">Venta continua en red LAN: cero filas si tu internet falla.</p>
-              </div>
-
-              <div class="hero-benefit-item">
-                <div class="hero-benefit-header">
-                  <div class="hero-benefit-icon purple">
-                    <i class="fas fa-boxes-stacked"></i>
-                  </div>
-                  <span class="hero-benefit-title">Inventario PEPS</span>
-                </div>
-                <p class="hero-benefit-desc">Algoritmo que calcula el pedido óptimo y evita agotados.</p>
-              </div>
-
-              <div class="hero-benefit-item">
-                <div class="hero-benefit-header">
-                  <div class="hero-benefit-icon teal">
-                    <i class="fas fa-shield-halved"></i>
-                  </div>
-                  <span class="hero-benefit-title">100% DIAN</span>
-                </div>
-                <p class="hero-benefit-desc">UBL 2.1, POS Res. 165 y nómina integrados a tu PUC.</p>
-              </div>
-            </div>
-
-            <!-- Botonera de Acción Primaria -->
-            <div class="hero-cta-group">
-              <a href="#diagnostico" class="btn btn-primary btn-lg">
-                <i class="fas fa-wand-magic-sparkles"></i> Iniciar Diagnóstico y Cotización
-              </a>
-              <a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-lg">
-                <i class="fas fa-arrow-right-to-bracket"></i> Acceso a Empresas
-              </a>
-            </div>
-
-            <!-- Notas de Confianza Táctiles -->
-            <div class="hero-trust-notes">
-              <span><i class="fas fa-circle-check"></i> 102 colecciones transaccionales en servidor local</span>
-              <span><i class="fas fa-circle-check"></i> Sin cobros ocultos por usuario</span>
-              <span><i class="fas fa-circle-check"></i> Soporte especializado en Colombia</span>
-            </div>
+    <section class="hero" id="inicio">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="hero-eyebrow">ERP &amp; POS en Red Local · Colombia</span>
+          <h1 class="hero-title">
+            Tu negocio abierto. Aunque se caiga internet.
+          </h1>
+          <p class="hero-subtitle">
+            Cobra en 1.2 segundos en red local. Controla inventarios, importaciones, nómina, copropiedades, inmobiliarias y DIAN desde un mismo lugar.
+          </p>
+          <div class="hero-cta-row">
+            <a href="#diagnostico" class="btn btn-white btn-lg">
+              Ver demo en vivo <i class="fas fa-arrow-right"></i>
+            </a>
+            <a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer" class="btn btn-outline-white btn-lg">
+              Iniciar Sesión
+            </a>
           </div>
-
-          <!-- Columna Derecha: Mockup Real con Badges Vivos -->
-          <div class="hero-mockup-pane">
-            <div class="mockup-frame">
-              <div class="mockup-topbar">
-                <div class="mockup-dots">
-                  <span class="mockup-dot red"></span>
-                  <span class="mockup-dot yellow"></span>
-                  <span class="mockup-dot green"></span>
-                </div>
-                <div class="mockup-address">
-                  <i class="fas fa-lock"></i> cloud.gravy-ms.com/dashboard
-                </div>
-                <div class="mockup-status-indicator">
-                  <span class="pulse-dot green"></span> Servidor LAN Activo
-                </div>
-              </div>
-
-              <div class="mockup-screen-wrap">
-                <img src="./screenshots/Captura%20de%20pantalla%202026-06-21%20003845.png" alt="Dashboard Principal GRAVY ERP" loading="eager">
-
-                <!-- Badge Flotante 1: Velocidad POS -->
-                <div class="mockup-floating-badge badge-pos">
-                  <div class="mockup-badge-icon green">
-                    <i class="fas fa-cash-register"></i>
-                  </div>
-                  <div>
-                    <div class="mockup-badge-label">Velocidad POS Local</div>
-                    <div class="mockup-badge-value">1.2 seg / Transacción</div>
-                  </div>
-                </div>
-
-                <!-- Badge Flotante 2: Estado DIAN -->
-                <div class="mockup-floating-badge badge-dian">
-                  <div class="mockup-badge-icon blue">
-                    <i class="fas fa-file-circle-check"></i>
-                  </div>
-                  <div>
-                    <div class="mockup-badge-label">DIAN UBL 2.1</div>
-                    <div class="mockup-badge-value">Sincronizado 100%</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-        </div>
-      </div>
-    </section>
-
-    <!-- =====================================================================
-         2. MARQUEE DE SECTORES EMPRESARIALES
-         ===================================================================== -->
-    <section class="sectors-marquee-section" aria-label="Sectores empresariales que operan con GRAVY">
-      <div class="marquee-label">Diseñado para la infraestructura operativa real de Colombia</div>
-      <div class="marquee-container">
-        <div class="marquee-track">
-          <div class="marquee-item"><i class="fas fa-cash-register"></i> Supermercados & Retail POS</div>
-          <div class="marquee-item"><i class="fas fa-boxes-packing"></i> Mayoristas y Distribuidoras</div>
-          <div class="marquee-item"><i class="fas fa-building"></i> Copropiedades & PH Ley 675</div>
-          <div class="marquee-item"><i class="fas fa-ship"></i> Importadoras con Costeo CIF</div>
-          <div class="marquee-item"><i class="fas fa-house-chimney"></i> Inmobiliarias y Arriendos</div>
-          <div class="marquee-item"><i class="fas fa-utensils"></i> Restaurantes & Gastronomía</div>
-          <div class="marquee-item"><i class="fas fa-hammer"></i> Ferreterías y Materiales</div>
-          <div class="marquee-item"><i class="fas fa-paw"></i> Clínicas Veterinarias & Spa Canino</div>
-
-          <!-- Duplicado exacto para ciclo continuo infinito -->
-          <div class="marquee-item"><i class="fas fa-cash-register"></i> Supermercados & Retail POS</div>
-          <div class="marquee-item"><i class="fas fa-boxes-packing"></i> Mayoristas y Distribuidoras</div>
-          <div class="marquee-item"><i class="fas fa-building"></i> Copropiedades & PH Ley 675</div>
-          <div class="marquee-item"><i class="fas fa-ship"></i> Importadoras con Costeo CIF</div>
-          <div class="marquee-item"><i class="fas fa-house-chimney"></i> Inmobiliarias y Arriendos</div>
-          <div class="marquee-item"><i class="fas fa-utensils"></i> Restaurantes & Gastronomía</div>
-          <div class="marquee-item"><i class="fas fa-hammer"></i> Ferreterías y Materiales</div>
-          <div class="marquee-item"><i class="fas fa-paw"></i> Clínicas Veterinarias & Spa Canino</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- =====================================================================
-         3. BENEFICIOS OPERATIVOS (POR QUÉ GRAVY)
-         ===================================================================== -->
-    <section class="section" id="beneficios">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-tag purple">Rendimiento Operativo</span>
-          <h2 class="section-title">Tu negocio no puede frenar por una caída de internet</h2>
-          <p class="section-subtitle">
-            Combina la velocidad instantánea de tu red local con la seguridad y acceso remoto desde la nube.
+          <p class="hero-footnote">
+            Tus datos en tu propio servidor · Acceso remoto cifrado
           </p>
         </div>
 
-        <div class="benefits-grid">
-          <!-- Tarjeta 1: Offline-First en LAN -->
-          <div class="benefit-card card-blue">
-            <div class="benefit-icon-badge blue">
-              <i class="fas fa-wifi"></i>
+        <div class="hero-visual">
+          <div class="hero-frame" id="hero-carousel" aria-roledescription="carrusel" aria-label="Presentación de módulos GRAVY">
+            <div class="frame-bar">
+              <span class="frame-dot"></span>
+              <span class="frame-dot"></span>
+              <span class="frame-dot"></span>
+              <span class="frame-module-pill" id="hero-slide-module">Comercial &amp; POS</span>
+              <span class="frame-title" id="hero-slide-title">Dashboard Financiero</span>
             </div>
-            <h3>Cero Paradas en Red LAN</h3>
-            <p>
-              Tus cajas y bodegas operan sin interrupciones aunque tu proveedor de internet colapse.
-            </p>
-            <ul class="benefit-feature-list">
-              <li><i class="fas fa-check"></i> Cobro instantáneo en milisegundos sin latencia.</li>
-              <li><i class="fas fa-check"></i> Cero filas o pérdida de ventas por caída de red.</li>
-              <li><i class="fas fa-check"></i> Cola de contingencia DIAN con sincronización automática.</li>
-            </ul>
-          </div>
-
-          <!-- Tarjeta 2: Soberanía de Datos y Reducción de Costos -->
-          <div class="benefit-card card-purple">
-            <div class="benefit-icon-badge purple">
-              <i class="fas fa-database"></i>
+            <div class="hero-slide-viewport" id="hero-slide-trigger" role="button" tabindex="0" aria-label="Ampliar pantalla actual">
+              <img id="hero-slide-img" src="./screenshots/comercial-dashboard.webp" alt="Dashboard Financiero GRAVY" class="frame-img" decoding="async">
+              <span class="frame-zoom-hint"><i class="fas fa-expand"></i> Ampliar</span>
             </div>
-            <h3>Soberanía Total de tus Datos</h3>
-            <p>
-              102 tablas en PocketBase en tu servidor local. Eres dueño absoluto de tu información.
-            </p>
-            <ul class="benefit-feature-list">
-              <li><i class="fas fa-check"></i> Sin cobros abusivos ni tarifas por usuario adicional.</li>
-              <li><i class="fas fa-check"></i> Respaldos automáticos e instantáneos en 1 clic.</li>
-              <li><i class="fas fa-check"></i> Acceso remoto cifrado de grado bancario vía Cloudflare.</li>
-            </ul>
-          </div>
-
-          <!-- Tarjeta 3: Ecosistema Integral 20+ Módulos -->
-          <div class="benefit-card card-teal">
-            <div class="benefit-icon-badge teal">
-              <i class="fas fa-diagram-project"></i>
+            <div class="hero-carousel-footer">
+              <div class="hero-carousel-dots" id="hero-carousel-dots" role="tablist" aria-label="Seleccionar pantalla"></div>
+              <div class="hero-carousel-controls">
+                <button type="button" class="hero-ctrl-btn" id="hero-prev" aria-label="Pantalla anterior"><i class="fas fa-chevron-left"></i></button>
+                <button type="button" class="hero-ctrl-btn" id="hero-next" aria-label="Siguiente pantalla"><i class="fas fa-chevron-right"></i></button>
+              </div>
             </div>
-            <h3>Ecosistema Comercial & DIAN</h3>
-            <p>
-              Todo conectado en tiempo real: desde la caja registradora hasta el asiento contable NIIF.
-            </p>
-            <ul class="benefit-feature-list">
-              <li><i class="fas fa-check"></i> Comprobante contable automático en cada venta o compra.</li>
-              <li><i class="fas fa-check"></i> Facturación electrónica UBL 2.1, POS Res. 165 y nómina.</li>
-              <li><i class="fas fa-check"></i> Control estricto de roles y permisos de usuarios (RBAC).</li>
-            </ul>
           </div>
         </div>
       </div>
     </section>
 
     <!-- =====================================================================
-         4. VITRINA INTERACTIVA DE SOFTWARE (SHOWCASE DE PANTALLAS REALES)
+         2. CORE COMERCIAL (CATÁLOGOS, FACTURACIÓN Y POS)
          ===================================================================== -->
-    <section class="showcase-section" id="vitrina">
+    <section class="section section-white" id="comercial">
       <div class="container">
-        <div class="section-head">
-          <span class="section-tag teal">Experiencia Visual Real</span>
-          <h2 class="section-title">Software real probado en el terreno operativo</h2>
-          <p class="section-subtitle">
-            Explora las pantallas reales de GRAVY y descubre cómo tus equipos de venta, bodega y contabilidad trabajan de forma integrada.
+        <div class="split-layout">
+          <div class="split-copy">
+            <span class="eyebrow">Comercial &amp; POS</span>
+            <h2 class="section-title">Cobra en 1.2 segundos. Cero filas en caja.</h2>
+            <p class="section-lead">
+              Catálogos, inventarios PEPS y facturación contable conectados al instante.
+            </p>
+
+            <div class="feature-stack">
+              <div class="feature-row">
+                <div class="feature-icon"><i class="fas fa-cash-register"></i></div>
+                <div>
+                  <h3>POS en red local</h3>
+                  <p>Cobra sin internet, haz arqueos ciegos y sincroniza con la DIAN al volver.</p>
+                </div>
+              </div>
+              <div class="feature-row">
+                <div class="feature-icon"><i class="fas fa-boxes-stacked"></i></div>
+                <div>
+                  <h3>Inventarios PEPS multi-bodega</h3>
+                  <p>Kardex en vivo, lotes y compras sugeridas para evitar agotados.</p>
+                </div>
+              </div>
+              <div class="feature-row">
+                <div class="feature-icon"><i class="fas fa-file-invoice-dollar"></i></div>
+                <div>
+                  <h3>Contabilidad al PUC</h3>
+                  <p>Cada factura mueve inventario y genera su asiento NIIF automáticamente.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="split-media">
+            <div class="media-card" data-lightbox="./screenshots/comercial-facturacion.webp" data-caption="Ventas y Facturación Comercial integrada a Kardex y NIIF" role="button" tabindex="0">
+              <img src="./screenshots/comercial-facturacion.webp" alt="Módulo de Ventas y Facturación Comercial GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Facturación Comercial &amp; Kardex</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         3. IMPORTACIÓN Y LOGÍSTICA (IMAGEN IZQUIERDA · TARJETAS DERECHA)
+         ===================================================================== -->
+    <section class="section section-subtle" id="importacion-logistica">
+      <div class="container">
+        <div class="split-layout split-layout--reverse">
+          <div class="split-copy">
+            <span class="eyebrow">Comercio Exterior &amp; Flota</span>
+            <h2 class="section-title">Importación y Logística sin puntos ciegos.</h2>
+            <p class="section-lead">
+              Simula costos CIF en origen y controla cada entrega en ruta.
+            </p>
+
+            <div class="compact-cards-stack">
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-calculator"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Simulador &amp; Preliquidación</h3>
+                    <span class="dian-code">CIF / TRM</span>
+                  </div>
+                  <p>Evalúa TRM, fletes USD, contenedores y costos landed antes de comprar.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="imp-simulador" aria-label="Detalle Simulador y Preliquidación">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-ship"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Tránsito, Aduana &amp; Costeo</h3>
+                    <span class="dian-code">B/L · DIAN</span>
+                  </div>
+                  <p>Embarques, ETA, nacionalización y prorrateo de aranceles al Kardex.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="imp-transito" aria-label="Detalle Tránsito y Costeo">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-boxes-packing"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Embalaje &amp; Control de Flota</h3>
+                    <span class="dian-code">Bodega &amp; Carga</span>
+                  </div>
+                  <p>Alistamiento, peso despachado en kg y asignación de vehículos.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="log-flota" aria-label="Detalle Embalaje y Flota">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-truck-fast"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Rutas &amp; Monitoreo de Entregas</h3>
+                    <span class="dian-code">Despachos</span>
+                  </div>
+                  <p>Planificador masivo de rutas y App Móvil Rutas de Despacho.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="log-rutas" aria-label="Detalle Rutas y Entregas">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+            </div>
+          </div>
+
+          <div class="split-media split-media-stack">
+            <div class="media-card" data-lightbox="./screenshots/importaciones-gestion.webp" data-caption="Gestión de Importaciones — Control de embarques, FOB y nacionalización" role="button" tabindex="0">
+              <img src="./screenshots/importaciones-gestion.webp" alt="Pantalla Gestión de Importaciones GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Gestión de Importaciones</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+            <div class="media-card" data-lightbox="./screenshots/logistica-despachos.webp" data-caption="Logística y Despachos — Planificación de entregas y control de flota" role="button" tabindex="0">
+              <img src="./screenshots/logistica-despachos.webp" alt="Pantalla Logística y Despachos GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Logística y Despachos</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         4. COPROPIEDADES LEY 675 (TARJETAS IZQUIERDA · IMAGEN DERECHA)
+         ===================================================================== -->
+    <section class="section section-white" id="copropiedades">
+      <div class="container">
+        <div class="split-layout">
+          <div class="split-copy">
+            <span class="eyebrow">Propiedad Horizontal · Ley 675</span>
+            <h2 class="section-title">Copropiedades claras para todos.</h2>
+            <p class="section-lead">
+              Expensas, presupuesto y asambleas de tu conjunto en un solo lugar.
+            </p>
+
+            <div class="compact-cards-stack">
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-city"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Facturación Masiva &amp; Cartera PH</h3>
+                    <span class="dian-code">Coeficientes · Mora</span>
+                  </div>
+                  <p>Expensas mensuales por coeficiente, intereses de mora y recibos de caja.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="ph-cartera" aria-label="Detalle Facturación y Cartera PH">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-chart-pie"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Presupuesto &amp; Imprevistos</h3>
+                    <span class="dian-code">Ejecución · Bancos</span>
+                  </div>
+                  <p>Presupuesto anual aprobado, ejecución por rubro y fondo de imprevistos.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="ph-presupuesto" aria-label="Detalle Presupuesto PH">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-comments"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>PQRs, Reservas &amp; Votaciones</h3>
+                    <span class="dian-code">Ley 1755 · Asambleas</span>
+                  </div>
+                  <p>Alertas legales de PQRs, reservas de zonas comunes y votaciones en vivo.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="ph-comunidad" aria-label="Detalle PQRs y Votaciones">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-folder-open"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Gestión Documental &amp; Cartelera</h3>
+                    <span class="dian-code">App Propietarios</span>
+                  </div>
+                  <p>Comunicados, actas y estados financieros directos a la App de Propietarios.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="ph-documental" aria-label="Detalle Gestión Documental PH">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+            </div>
+          </div>
+
+          <div class="split-media split-media-stack">
+            <div class="media-card" data-lightbox="./screenshots/copropiedades-presupuesto.webp" data-caption="Presupuesto PH Ley 675 — Control anual y ejecución presupuestal" role="button" tabindex="0">
+              <img src="./screenshots/copropiedades-presupuesto.webp" alt="Pantalla Presupuesto PH GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Presupuesto PH (Ley 675)</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+            <div class="media-card" data-lightbox="./screenshots/copropiedades-pqrs.webp" data-caption="PQRs y Cartelera PH — Trazabilidad legal y comunicación con residentes" role="button" tabindex="0">
+              <img src="./screenshots/copropiedades-pqrs.webp" alt="Pantalla PQRs Copropiedades GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>PQRs &amp; Gestión Comunitaria</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         5. INMOBILIARIAS (IMAGEN IZQUIERDA · TARJETAS DERECHA)
+         ===================================================================== -->
+    <section class="section section-subtle" id="inmobiliarias">
+      <div class="container">
+        <div class="split-layout split-layout--reverse">
+          <div class="split-copy">
+            <span class="eyebrow">Arriendos &amp; Mandatos</span>
+            <h2 class="section-title">Inmobiliarias al día, sin hojas de cálculo.</h2>
+            <p class="section-lead">
+              Contratos, cánones, mandatos y reparaciones conectados a tu contabilidad.
+            </p>
+
+            <div class="compact-cards-stack">
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-house-chimney-window"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Inmuebles &amp; Expedientes</h3>
+                    <span class="dian-code">Inventario</span>
+                  </div>
+                  <p>Ficha completa, propietarios asociados, ocupación y archivos digitales.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="inm-inmuebles" aria-label="Detalle Inmuebles y Expedientes">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-file-contract"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Contratos de Arrendamiento</h3>
+                    <span class="dian-code">IPC · Garantías</span>
+                  </div>
+                  <p>Vigencias, reajustes automáticos por IPC, pólizas y alertas.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="inm-contratos" aria-label="Detalle Contratos de Arrendamiento">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-money-bill-transfer"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Liquidación Mensual &amp; Mandatos</h3>
+                    <span class="dian-code">Cánones · Mandatos</span>
+                  </div>
+                  <p>Cánones, IVA, comisión inmobiliaria, neto a dueños y facturación DIAN.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="inm-liquidacion" aria-label="Detalle Liquidación y Mandatos">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-subtle">
+                <div class="compact-card-icon"><i class="fas fa-screwdriver-wrench"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Mantenimientos de Inmuebles</h3>
+                    <span class="dian-code">Órdenes · Costos</span>
+                  </div>
+                  <p>Órdenes con técnicos, costos e imputación directa a dueño o inquilino.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="inm-mantenimientos" aria-label="Detalle Mantenimientos de Inmuebles">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+            </div>
+          </div>
+
+          <div class="split-media split-media-stack">
+            <div class="media-card" data-lightbox="./screenshots/inmobiliarias-liquidacion.webp" data-caption="Liquidación de Arrendamiento — Cánones, IVA, comisiones y neto a propietarios" role="button" tabindex="0">
+              <img src="./screenshots/inmobiliarias-liquidacion.webp" alt="Pantalla Liquidación de Arrendamiento GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Liquidación de Arrendamiento</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+            <div class="media-card" data-lightbox="./screenshots/inmobiliarias-mantenimientos.webp" data-caption="Mantenimientos de Inmuebles — Órdenes, técnicos y control de costos" role="button" tabindex="0">
+              <img src="./screenshots/inmobiliarias-mantenimientos.webp" alt="Pantalla Mantenimientos de Inmuebles GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Mantenimientos de Inmuebles</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         6. NÓMINA Y TALENTO (TARJETAS IZQUIERDA · IMAGEN DERECHA)
+         ===================================================================== -->
+    <section class="section section-white" id="nomina">
+      <div class="container">
+        <div class="split-layout">
+          <div class="split-copy">
+            <span class="eyebrow">Talento Humano · CST / Ley 2101</span>
+            <h2 class="section-title">Nómina y Talento sin reprocesos.</h2>
+            <p class="section-lead">
+              Del reloj huellero a la Nómina Electrónica DIAN en minutos.
+            </p>
+
+            <div class="compact-cards-stack">
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-clock"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Control de Asistencia &amp; Turnos</h3>
+                    <span class="dian-code">Huellero · Ley 2101</span>
+                  </div>
+                  <p>Marcaciones biométricas, horas extras (HED/HEN) y recargos automáticos.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="nom-asistencia" aria-label="Detalle Control de Asistencia">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-users-gear"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Empleados, Contratos &amp; Vacaciones</h3>
+                    <span class="dian-code">CST · Novedades</span>
+                  </div>
+                  <p>Hojas de vida, contratos, incapacidades, licencias y libro de vacaciones.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="nom-contratos" aria-label="Detalle Empleados y Contratos">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-shirt"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Distribución de Dotaciones</h3>
+                    <span class="dian-code">CST Art. 230</span>
+                  </div>
+                  <p>Prorrateo masivo de dotaciones entre empleados elegibles (≤ 2 SMMLV).</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="nom-dotacion" aria-label="Detalle Distribución de Dotaciones">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+
+              <article class="compact-card card-on-white">
+                <div class="compact-card-icon"><i class="fas fa-file-invoice-dollar"></i></div>
+                <div class="compact-card-body">
+                  <div class="compact-card-top">
+                    <h3>Liquidación, PILA &amp; Nómina DIAN</h3>
+                    <span class="dian-code">CUNE · PILA</span>
+                  </div>
+                  <p>Liquidación periódica/definitiva, revisión PILA y emisión de CUNE.</p>
+                </div>
+                <button type="button" class="compact-card-btn" data-module-modal="nom-liquidacion" aria-label="Detalle Liquidación y Nómina DIAN">
+                  Detalle <i class="fas fa-arrow-right"></i>
+                </button>
+              </article>
+            </div>
+          </div>
+
+          <div class="split-media split-media-stack">
+            <div class="media-card" data-lightbox="./screenshots/nomina-asistencia.webp" data-caption="Control de Asistencia — Pre-liquidación CST / Ley 2101 e importador de huelleros" role="button" tabindex="0">
+              <img src="./screenshots/nomina-asistencia.webp" alt="Pantalla Control de Asistencia GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Control de Asistencia &amp; Turnos</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+            <div class="media-card" data-lightbox="./screenshots/nomina-electronica.webp" data-caption="Nómina Electrónica DIAN — Generación de CUNE individual y planilla PILA" role="button" tabindex="0">
+              <img src="./screenshots/nomina-electronica.webp" alt="Pantalla Nómina Electrónica DIAN GRAVY" loading="lazy" decoding="async">
+              <div class="media-caption">
+                <span>Nómina Electrónica DIAN</span>
+                <i class="fas fa-magnifying-glass-plus"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         4. APPS MÓVILES (SPLIT ASIMÉTRICO CON MOCKUP VISUAL)
+         ===================================================================== -->
+    <section class="section section-dark" id="apps">
+      <div class="container">
+        <div class="split-layout apps-split">
+          <div class="split-copy">
+            <span class="eyebrow eyebrow-light">Apps Móviles</span>
+            <h2 class="section-title text-white">Tu operación en el celular de tu equipo.</h2>
+            <p class="section-lead text-light-muted">
+              Tres apps conectadas en vivo con GRAVY para vender, administrar y entregar fuera de la oficina.
+            </p>
+
+            <div class="dark-stack">
+              <article class="dark-compact-card">
+                <div class="dark-compact-icon"><i class="fas fa-mobile-screen-button"></i></div>
+                <div>
+                  <div class="compact-card-top">
+                    <h3>App Vendedores</h3>
+                    <span class="app-badge">Comercial</span>
+                  </div>
+                  <p>Pedidos en campo, stock real por bodega y cartera por cliente.</p>
+                </div>
+              </article>
+
+              <article class="dark-compact-card">
+                <div class="dark-compact-icon"><i class="fas fa-house-user"></i></div>
+                <div>
+                  <div class="compact-card-top">
+                    <h3>App Propietarios</h3>
+                    <span class="app-badge">Ley 675</span>
+                  </div>
+                  <p>Estados de cuenta, reservas, PQRs y votaciones de asamblea.</p>
+                </div>
+              </article>
+
+              <article class="dark-compact-card">
+                <div class="dark-compact-icon"><i class="fas fa-truck-fast"></i></div>
+                <div>
+                  <div class="compact-card-top">
+                    <h3>App Rutas de Despacho</h3>
+                    <span class="app-badge">Logística</span>
+                  </div>
+                  <p>Hoja de ruta por vehículo y entrega confirmada en destino.</p>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <div class="split-media apps-visual">
+            <img src="./screenshots/apps-movil.webp" alt="Suite de Apps Móviles GRAVY para Vendedores, Propietarios y Rutas de Despacho" class="apps-phone-img" loading="lazy" decoding="async">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         5. DIAN 360° (FICHAS VISUALES CON DETALLE PARA CONTADORES)
+         ===================================================================== -->
+    <section class="section section-white" id="dian">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">DIAN 360°</span>
+          <h2 class="section-title">Todo lo que pide la DIAN, en un solo lugar.</h2>
+          <p class="section-lead">
+            Transmite y contabiliza al PUC sin doble digitación.
           </p>
         </div>
 
-        <!-- Botones Selectores de Pestañas -->
-        <div class="showcase-tabs">
-          <button class="showcase-tab active" data-tab="pos">
-            <i class="fas fa-cash-register"></i> Terminal POS y Caja
-          </button>
-          <button class="showcase-tab" data-tab="inventario">
-            <i class="fas fa-boxes-stacked"></i> Inventarios & Bodega
-          </button>
-          <button class="showcase-tab" data-tab="contabilidad">
-            <i class="fas fa-file-invoice-dollar"></i> Contabilidad & DIAN
-          </button>
-          <button class="showcase-tab" data-tab="copropiedades">
-            <i class="fas fa-building"></i> Copropiedades Ley 675
-          </button>
-        </div>
+        <div class="dian-grid">
+          <article class="dian-card">
+            <div class="dian-card-head">
+              <span class="dian-code">UBL 2.1</span>
+              <i class="fas fa-file-invoice"></i>
+            </div>
+            <h3>Facturación Estándar</h3>
+            <p>Validación previa, CUFE y notas.</p>
+            <button class="dian-detail-btn" data-dian-modal="estandar">Detalle técnico <i class="fas fa-arrow-right"></i></button>
+          </article>
 
-        <!-- Paneles de Contenido -->
-        <div class="showcase-panels">
+          <article class="dian-card">
+            <div class="dian-card-head">
+              <span class="dian-code">Res. 000165</span>
+              <i class="fas fa-receipt"></i>
+            </div>
+            <h3>POS Electrónico</h3>
+            <p>CUDE, QR y cola sin internet.</p>
+            <button class="dian-detail-btn" data-dian-modal="pos">Detalle técnico <i class="fas fa-arrow-right"></i></button>
+          </article>
 
-          <!-- Panel 1: POS -->
-          <div class="showcase-panel active" id="tab-panel-pos">
-            <div class="showcase-desc">
-              <span class="showcase-badge"><i class="fas fa-bolt"></i> 1.2 Segundos / Venta</span>
-              <h3 class="showcase-title">Punto de Venta POS de Alta Velocidad</h3>
-              <p class="showcase-text">
-                Terminal táctil optimizado para alta rotación: lectura instantánea de código de barras, cobro rápido y tickets en red local.
-              </p>
-              <ul class="showcase-points">
-                <li><i class="fas fa-circle-check"></i> Venta continua en contingencia si se desconecta internet.</li>
-                <li><i class="fas fa-circle-check"></i> Arqueos y cierres ciegos para prevenir descuadres de dinero.</li>
-                <li><i class="fas fa-circle-check"></i> Efectivo, datáfono, transferencias y créditos integrados.</li>
-              </ul>
+          <article class="dian-card">
+            <div class="dian-card-head">
+              <span class="dian-code">RADIAN</span>
+              <i class="fas fa-envelope-circle-check"></i>
             </div>
-            <div class="showcase-display">
-              <div class="showcase-display-bar">
-                <span><i class="fas fa-window-maximize"></i> Terminal POS — GRAVY Core</span>
-                <span style="color:var(--brand-teal);"><i class="fas fa-circle"></i> Red LAN Activa</span>
-              </div>
-              <img src="./screenshots/Captura%20de%20pantalla%202026-06-21%20011748.png" alt="Pantalla de Terminal POS GRAVY" class="showcase-display-img" loading="lazy">
-            </div>
-          </div>
+            <h3>Acuses de Recibo</h3>
+            <p>Recibe XML y emite eventos 030–033.</p>
+            <button class="dian-detail-btn" data-dian-modal="radian">Detalle técnico <i class="fas fa-arrow-right"></i></button>
+          </article>
 
-          <!-- Panel 2: Inventario -->
-          <div class="showcase-panel" id="tab-panel-inventario">
-            <div class="showcase-desc">
-              <span class="showcase-badge"><i class="fas fa-calculator"></i> Cero Agotados en Góndola</span>
-              <h3 class="showcase-title">Inventarios PEPS & Compras Sugeridas</h3>
-              <p class="showcase-text">
-                Kardex valorizado en tiempo real. El algoritmo predice tu demanda histórica y te dice con exactitud qué pedir a tus proveedores.
-              </p>
-              <ul class="showcase-points">
-                <li><i class="fas fa-circle-check"></i> Orden de compra algorítmica por rotación y tiempo de entrega.</li>
-                <li><i class="fas fa-circle-check"></i> Alertas tempranas de stock mínimo y productos por vencer.</li>
-                <li><i class="fas fa-circle-check"></i> Costeo CIF para importaciones con prorrateo de fletes y aranceles.</li>
-              </ul>
+          <article class="dian-card">
+            <div class="dian-card-head">
+              <span class="dian-code">Mandatos</span>
+              <i class="fas fa-handshake"></i>
             </div>
-            <div class="showcase-display">
-              <div class="showcase-display-bar">
-                <span><i class="fas fa-window-maximize"></i> Control de Inventarios & Bodega</span>
-                <span style="color:var(--brand-teal);"><i class="fas fa-circle"></i> En Línea</span>
-              </div>
-              <img src="./screenshots/Captura%20de%20pantalla%202026-06-21%20004539.png" alt="Gestión de Inventarios y Bodega" class="showcase-display-img" loading="lazy">
-            </div>
-          </div>
+            <h3>Mandatos</h3>
+            <p>Separa ingresos propios y de dueños.</p>
+            <button class="dian-detail-btn" data-dian-modal="mandatos">Detalle técnico <i class="fas fa-arrow-right"></i></button>
+          </article>
 
-          <!-- Panel 3: Contabilidad -->
-          <div class="showcase-panel" id="tab-panel-contabilidad">
-            <div class="showcase-desc">
-              <span class="showcase-badge"><i class="fas fa-scale-balanced"></i> Normativa DIAN sin Errores</span>
-              <h3 class="showcase-title">Contabilidad NIIF & Transmisión DIAN</h3>
-              <p class="showcase-text">
-                Cada movimiento operativo genera su comprobante contable al PUC. Facturación y nómina electrónica transmitidas sin doble trabajo.
-              </p>
-              <ul class="showcase-points">
-                <li><i class="fas fa-circle-check"></i> Facturación UBL 2.1 y POS Electrónico Res. 000165.</li>
-                <li><i class="fas fa-circle-check"></i> Documento Soporte DSE y Nómina con emisión de CUNE.</li>
-                <li><i class="fas fa-circle-check"></i> Exportación directa a medios magnéticos y formatos de exógena.</li>
-              </ul>
+          <article class="dian-card">
+            <div class="dian-card-head">
+              <span class="dian-code">Sector Salud</span>
+              <i class="fas fa-notes-medical"></i>
             </div>
-            <div class="showcase-display">
-              <div class="showcase-display-bar">
-                <span><i class="fas fa-window-maximize"></i> Asiento Contable y Facturación DIAN</span>
-                <span style="color:var(--brand-teal);"><i class="fas fa-circle"></i> En Línea</span>
-              </div>
-              <img src="./screenshots/Captura%20de%20pantalla%202026-06-21%20004920.png" alt="Asiento Contable y Facturación DIAN" class="showcase-display-img" loading="lazy">
-            </div>
-          </div>
+            <h3>Facturación Salud</h3>
+            <p>Campos clínicos y soporte RIPS.</p>
+            <button class="dian-detail-btn" data-dian-modal="salud">Detalle técnico <i class="fas fa-arrow-right"></i></button>
+          </article>
 
-          <!-- Panel 4: Copropiedades -->
-          <div class="showcase-panel" id="tab-panel-copropiedades">
-            <div class="showcase-desc">
-              <span class="showcase-badge"><i class="fas fa-building-user"></i> Especializado Ley 675</span>
-              <h3 class="showcase-title">Administración de Propiedad Horizontal</h3>
-              <p class="showcase-text">
-                Solución integral para conjuntos y edificios: facturación masiva de expensas por coeficiente, mora automática y estados de cuenta.
-              </p>
-              <ul class="showcase-points">
-                <li><i class="fas fa-circle-check"></i> Cobro y recibos de caja para pagos de administración.</li>
-                <li><i class="fas fa-circle-check"></i> Conciliación bancaria y fondo de imprevistos legal.</li>
-                <li><i class="fas fa-circle-check"></i> Registro de residentes, parqueaderos y control de asambleas.</li>
-              </ul>
+          <article class="dian-card">
+            <div class="dian-card-head">
+              <span class="dian-code">DSE / NDS</span>
+              <i class="fas fa-file-signature"></i>
             </div>
-            <div class="showcase-display">
-              <div class="showcase-display-bar">
-                <span><i class="fas fa-window-maximize"></i> Gestión de Copropiedades y Residencias</span>
-                <span style="color:var(--brand-teal);"><i class="fas fa-circle"></i> En Línea</span>
-              </div>
-              <img src="./screenshots/Captura%20de%20pantalla%202026-06-21%20004325.png" alt="Gestión de Copropiedades y Residencias" class="showcase-display-img" loading="lazy">
-            </div>
-          </div>
+            <h3>Documento Soporte</h3>
+            <p>Compras a no obligados con CUDS.</p>
+            <button class="dian-detail-btn" data-dian-modal="dse">Detalle técnico <i class="fas fa-arrow-right"></i></button>
+          </article>
 
+          <article class="dian-card">
+            <div class="dian-card-head">
+              <span class="dian-code">CUNE</span>
+              <i class="fas fa-id-card-clip"></i>
+            </div>
+            <h3>Nómina Electrónica</h3>
+            <p>Envío mensual individual por empleado.</p>
+            <button class="dian-detail-btn" data-dian-modal="nomina">Detalle técnico <i class="fas fa-arrow-right"></i></button>
+          </article>
         </div>
       </div>
     </section>
 
     <!-- =====================================================================
-         5. CATÁLOGO INTERACTIVO DE 20+ MÓDULOS
+         6. DIAGNÓSTICO EXPRESS (WIZARD MODULAR)
          ===================================================================== -->
-    <section class="modules-section" id="modulos">
+    <section class="section section-purple" id="diagnostico">
       <div class="container">
-        <div class="section-head">
-          <span class="section-tag blue">Ecosistema Completo</span>
-          <h2 class="section-title">20+ Módulos especializados listos para operar</h2>
-          <p class="section-subtitle">
-            Todo lo que requiere tu negocio centralizado en una única plataforma modular que crece con tu operación.
-          </p>
-        </div>
-
-        <div class="modules-filter-bar">
-          <button class="filter-btn active" data-filter="all">Todos los Módulos</button>
-          <button class="filter-btn" data-filter="comercial">Comercial & Retail</button>
-          <button class="filter-btn" data-filter="contable">Contabilidad & Tributario</button>
-          <button class="filter-btn" data-filter="operativo">Inventarios & Logística</button>
-          <button class="filter-btn" data-filter="sectorial">Sectoriales</button>
-        </div>
-
-        <div class="modules-grid" id="modules-container">
-
-          <!-- 1. POS Multi-caja -->
-          <div class="module-card" data-category="comercial">
-            <div class="module-card-head">
-              <div class="module-icon-wrap teal"><i class="fas fa-cash-register"></i></div>
-              <h4 class="module-card-title">Terminal POS Multi-Caja</h4>
-            </div>
-            <p class="module-card-desc">Punto de venta táctil de alta velocidad, arqueos ciegos, códigos de barras e integración directa con básculas y lectores.</p>
-            <div class="module-tags">
-              <span class="module-tag">Offline-First</span>
-              <span class="module-tag">Multi-caja</span>
-            </div>
-          </div>
-
-          <!-- 2. Facturación Electrónica DIAN -->
-          <div class="module-card" data-category="contable">
-            <div class="module-card-head">
-              <div class="module-icon-wrap blue"><i class="fas fa-file-invoice"></i></div>
-              <h4 class="module-card-title">Facturación DIAN UBL 2.1</h4>
-            </div>
-            <p class="module-card-desc">Emisión y transmisión directa de facturas electrónicas, notas débito y crédito con validación previa de la DIAN.</p>
-            <div class="module-tags">
-              <span class="module-tag">UBL 2.1</span>
-              <span class="module-tag">CUFE Automático</span>
-            </div>
-          </div>
-
-          <!-- 3. Inventarios PEPS -->
-          <div class="module-card" data-category="operativo">
-            <div class="module-card-head">
-              <div class="module-icon-wrap purple"><i class="fas fa-boxes-stacked"></i></div>
-              <h4 class="module-card-title">Inventarios PEPS Multi-Bodega</h4>
-            </div>
-            <p class="module-card-desc">Kardex valorizado en tiempo real, traslados entre sucursales, control de mermas y ajustes de inventario auditados.</p>
-            <div class="module-tags">
-              <span class="module-tag">PEPS / FIFO</span>
-              <span class="module-tag">Multi-bodega</span>
-            </div>
-          </div>
-
-          <!-- 4. Algoritmo de Compra Sugerida -->
-          <div class="module-card" data-category="operativo">
-            <div class="module-card-head">
-              <div class="module-icon-wrap teal"><i class="fas fa-cart-arrow-down"></i></div>
-              <h4 class="module-card-title">Compra Sugerida Algorítmica</h4>
-            </div>
-            <p class="module-card-desc">Calcula automáticamente el pedido óptimo a proveedores analizando rotación, stock de seguridad y tiempo de entrega.</p>
-            <div class="module-tags">
-              <span class="module-tag">Stock Óptimo</span>
-              <span class="module-tag">Cero Agotados</span>
-            </div>
-          </div>
-
-          <!-- 5. Contabilidad NIIF y PUC -->
-          <div class="module-card" data-category="contable">
-            <div class="module-card-head">
-              <div class="module-icon-wrap purple"><i class="fas fa-book"></i></div>
-              <h4 class="module-card-title">Contabilidad General NIIF</h4>
-            </div>
-            <p class="module-card-desc">Libros oficiales, balance de prueba, estado de resultados y balances comparativos con automatización por PUC.</p>
-            <div class="module-tags">
-              <span class="module-tag">NIIF Pymes</span>
-              <span class="module-tag">Asientos Automáticos</span>
-            </div>
-          </div>
-
-          <!-- 6. Nómina Electrónica -->
-          <div class="module-card" data-category="contable">
-            <div class="module-card-head">
-              <div class="module-icon-wrap blue"><i class="fas fa-user-tie"></i></div>
-              <h4 class="module-card-title">Nómina Electrónica DIAN</h4>
-            </div>
-            <p class="module-card-desc">Liquidación de devengados, deducciones, seguridad social y parafiscales con generación del XML y CUNE.</p>
-            <div class="module-tags">
-              <span class="module-tag">CUNE</span>
-              <span class="module-tag">Transmisión DIAN</span>
-            </div>
-          </div>
-
-          <!-- 7. Copropiedades Ley 675 -->
-          <div class="module-card" data-category="sectorial">
-            <div class="module-card-head">
-              <div class="module-icon-wrap purple"><i class="fas fa-building"></i></div>
-              <h4 class="module-card-title">Copropiedades & PH Ley 675</h4>
-            </div>
-            <p class="module-card-desc">Gestión integral de conjuntos residenciales y edificios comerciales, cuotas por coeficiente, intereses y paz y salvos.</p>
-            <div class="module-tags">
-              <span class="module-tag">Ley 675</span>
-              <span class="module-tag">Expensas Comunes</span>
-            </div>
-          </div>
-
-          <!-- 8. Importaciones con Costeo CIF -->
-          <div class="module-card" data-category="operativo">
-            <div class="module-card-head">
-              <div class="module-icon-wrap teal"><i class="fas fa-ship"></i></div>
-              <h4 class="module-card-title">Importaciones y Costeo CIF</h4>
-            </div>
-            <p class="module-card-desc">Liquidación aduanera con prorrateo de aranceles, seguros y fletes para costeo real de cada unidad importada.</p>
-            <div class="module-tags">
-              <span class="module-tag">Costeo CIF</span>
-              <span class="module-tag">Aranceles</span>
-            </div>
-          </div>
-
-          <!-- 9. Activos Fijos con Código QR -->
-          <div class="module-card" data-category="operativo">
-            <div class="module-card-head">
-              <div class="module-icon-wrap blue"><i class="fas fa-qrcode"></i></div>
-              <h4 class="module-card-title">Activos Fijos & Placas QR</h4>
-            </div>
-            <p class="module-card-desc">Registro físico de maquinaria y equipos con placas QR imprimibles, depreciación NIIF y control de asignaciones.</p>
-            <div class="module-tags">
-              <span class="module-tag">Placas QR</span>
-              <span class="module-tag">Depreciación NIIF</span>
-            </div>
-          </div>
-
-          <!-- 10. Documento Soporte DSE -->
-          <div class="module-card" data-category="contable">
-            <div class="module-card-head">
-              <div class="module-icon-wrap purple"><i class="fas fa-receipt"></i></div>
-              <h4 class="module-card-title">Documento Soporte (DSE)</h4>
-            </div>
-            <p class="module-card-desc">Emisión electrónica de documentos soporte en adquisiciones efectuadas a sujetos no obligados a expedir factura.</p>
-            <div class="module-tags">
-              <span class="module-tag">DSE Electrónico</span>
-              <span class="module-tag">Resolución DIAN</span>
-            </div>
-          </div>
-
-          <!-- 11. Inmobiliarias y Arriendos -->
-          <div class="module-card" data-category="sectorial">
-            <div class="module-card-head">
-              <div class="module-icon-wrap teal"><i class="fas fa-house-chimney"></i></div>
-              <h4 class="module-card-title">Inmobiliarias y Cánones</h4>
-            </div>
-            <p class="module-card-desc">Administración de contratos de arrendamiento, dispersión de pagos a propietarios y facturación automática mensual.</p>
-            <div class="module-tags">
-              <span class="module-tag">Contratos</span>
-              <span class="module-tag">Dispersión</span>
-            </div>
-          </div>
-
-          <!-- 12. Spa Canino y Veterinarias -->
-          <div class="module-card" data-category="sectorial">
-            <div class="module-card-head">
-              <div class="module-icon-wrap blue"><i class="fas fa-paw"></i></div>
-              <h4 class="module-card-title">Veterinarias & Spa Canino</h4>
-            </div>
-            <p class="module-card-desc">Agendamiento de citas para peluquería, historial clínico de mascotas y facturación de servicios y productos.</p>
-            <div class="module-tags">
-              <span class="module-tag">Agenda de Citas</span>
-              <span class="module-tag">Historia Clínica</span>
-            </div>
-          </div>
-
-        </div>
-      </div>
-    </section>
-
-    <!-- =====================================================================
-         6. WIZARD INTERACTIVO DE DIAGNÓSTICO Y COTIZACIÓN (LEAD FUNNEL)
-         ===================================================================== -->
-    <section class="wizard-section" id="diagnostico">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-tag purple">Cotizador Inteligente</span>
-          <h2 class="section-title">Diagnóstico Express para tu Empresa</h2>
-          <p class="section-subtitle">
-            Selecciona tu tipo de negocio y necesidades clave para recibir una recomendación exacta con demostración guiada.
+        <div class="section-header">
+          <span class="eyebrow eyebrow-light">Demo en vivo</span>
+          <h2 class="section-title text-white">Cuéntanos qué manejas en 3 pasos.</h2>
+          <p class="section-lead text-light-muted">
+            Te preparamos una demo enfocada en tus módulos por WhatsApp.
           </p>
         </div>
 
         <div class="wizard-card" id="wizard-app">
+          <div class="wizard-steps-bar">
+            <div class="wizard-step-pill active" id="wizard-node-1">1. Tu Negocio</div>
+            <div class="wizard-step-pill" id="wizard-node-2">2. Módulos y Apps</div>
+            <div class="wizard-step-pill" id="wizard-node-3">3. Contacto</div>
+          </div>
 
-          <!-- Barra de Pasos -->
-          <div class="wizard-progress-bar">
-            <div class="wizard-step-node active" id="wizard-node-1">
-              <div class="step-circle">1</div>
-              <span class="step-label">Tu Negocio</span>
+          <!-- Paso 1 -->
+          <div class="wizard-panel active" id="step-1">
+            <h3 class="wizard-q">¿Cuál es tu actividad principal?</h3>
+            <div class="wizard-options">
+              <button type="button" class="wizard-opt" data-wizard-sector="Comercio Retail & POS">
+                <i class="fas fa-cash-register"></i>
+                <span>Comercio Retail &amp; POS</span>
+              </button>
+              <button type="button" class="wizard-opt" data-wizard-sector="Mayorista / Distribuidora">
+                <i class="fas fa-boxes-stacked"></i>
+                <span>Mayorista &amp; Distribución</span>
+              </button>
+              <button type="button" class="wizard-opt" data-wizard-sector="Importadora">
+                <i class="fas fa-ship"></i>
+                <span>Importadora</span>
+              </button>
+              <button type="button" class="wizard-opt" data-wizard-sector="Copropiedad (Ley 675)">
+                <i class="fas fa-building"></i>
+                <span>Copropiedad (Ley 675)</span>
+              </button>
+              <button type="button" class="wizard-opt" data-wizard-sector="Inmobiliaria">
+                <i class="fas fa-key"></i>
+                <span>Inmobiliaria</span>
+              </button>
+              <button type="button" class="wizard-opt" data-wizard-sector="Servicios / Sector Salud">
+                <i class="fas fa-notes-medical"></i>
+                <span>Servicios / Salud</span>
+              </button>
             </div>
-            <div class="wizard-step-node" id="wizard-node-2">
-              <div class="step-circle">2</div>
-              <span class="step-label">Tus Retos</span>
-            </div>
-            <div class="wizard-step-node" id="wizard-node-3">
-              <div class="step-circle">3</div>
-              <span class="step-label">Contacto & Demo</span>
+            <div class="wizard-actions end">
+              <button type="button" class="btn btn-primary" id="btn-next-1" disabled>Continuar <i class="fas fa-arrow-right"></i></button>
             </div>
           </div>
 
-          <!-- Paso 1: Tipo de Negocio -->
-          <div class="wizard-step-content active" id="step-1">
-            <div class="wizard-step-head">
-              <h3 class="wizard-step-title">¿Cuál es el modelo principal de tu empresa?</h3>
-              <p class="wizard-step-desc">Selecciona la opción que mejor represente tu actividad económica habitual.</p>
+          <!-- Paso 2 -->
+          <div class="wizard-panel" id="step-2">
+            <h3 class="wizard-q">Selecciona los módulos, apps o frentes DIAN de interés (puedes elegir varios):</h3>
+            <div class="wizard-chips">
+              <button type="button" class="wizard-chip" data-addon="Facturación & POS Offline">Facturación &amp; POS Offline</button>
+              <button type="button" class="wizard-chip" data-addon="Importaciones CIF">Importaciones CIF</button>
+              <button type="button" class="wizard-chip" data-addon="Nómina & RRHH">Nómina &amp; RRHH</button>
+              <button type="button" class="wizard-chip" data-addon="Copropiedades Ley 675">Copropiedades Ley 675</button>
+              <button type="button" class="wizard-chip" data-addon="Inmobiliarias & Mandatos">Inmobiliarias &amp; Mandatos</button>
+              <button type="button" class="wizard-chip" data-addon="Logística & Despachos">Logística &amp; Despachos</button>
+              <button type="button" class="wizard-chip" data-addon="App Vendedores">App Vendedores</button>
+              <button type="button" class="wizard-chip" data-addon="App Propietarios">App Propietarios</button>
+              <button type="button" class="wizard-chip" data-addon="App Rutas de Despacho">App Rutas de Despacho</button>
+              <button type="button" class="wizard-chip" data-addon="Ecosistema DIAN 360° (RADIAN / DSE / Salud)">Ecosistema DIAN 360°</button>
             </div>
-
-            <div class="wizard-options-grid">
-              <div class="wizard-option-card" data-wizard-type="sector" data-value="Retail / Punto de Venta">
-                <i class="fas fa-cash-register wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Comercio Retail & Supermercados</h4>
-                  <p>Cajas POS rápidas, facturación masiva y control de góndola.</p>
-                </div>
-              </div>
-
-              <div class="wizard-option-card" data-wizard-type="sector" data-value="Distribución y Mayorista">
-                <i class="fas fa-truck-ramp-box wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Mayoristas & Distribución</h4>
-                  <p>Múltiples bodegas, listas de precios y compras por volumen.</p>
-                </div>
-              </div>
-
-              <div class="wizard-option-card" data-wizard-type="sector" data-value="Propiedad Horizontal (PH)">
-                <i class="fas fa-building wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Copropiedades & Propiedad Horizontal</h4>
-                  <p>Edificios y conjuntos bajo Ley 675, expensas y mora.</p>
-                </div>
-              </div>
-
-              <div class="wizard-option-card" data-wizard-type="sector" data-value="Importadora o Empresa Especializada">
-                <i class="fas fa-globe-americas wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Importadora o Servicios Generales</h4>
-                  <p>Costeo CIF, contabilidad NIIF y control de cartera.</p>
-                </div>
-              </div>
-            </div>
-
-            <div class="wizard-footer">
-              <span style="font-size:13px;color:var(--text-muted);"><i class="fas fa-lock"></i> Datos protegidos</span>
-              <button class="btn btn-primary" id="btn-next-step-1" disabled>
-                Siguiente Paso <i class="fas fa-arrow-right"></i>
-              </button>
+            <div class="wizard-actions">
+              <button type="button" class="btn btn-ghost" id="btn-prev-2"><i class="fas fa-arrow-left"></i> Atrás</button>
+              <button type="button" class="btn btn-primary" id="btn-next-2">Continuar <i class="fas fa-arrow-right"></i></button>
             </div>
           </div>
 
-          <!-- Paso 2: Desafíos Operativos -->
-          <div class="wizard-step-content" id="step-2">
-            <div class="wizard-step-head">
-              <h3 class="wizard-step-title">¿Qué dificultad te gustaría resolver primero?</h3>
-              <p class="wizard-step-desc">Elige el problema más urgente en tu operación diaria.</p>
-            </div>
-
-            <div class="wizard-options-grid">
-              <div class="wizard-option-card" data-wizard-type="challenge" data-value="Caídas de internet en caja POS">
-                <i class="fas fa-wifi-slash wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Caídas de internet que bloquean la venta</h4>
-                  <p>Filas largas y pérdidas cuando el proveedor de internet se cae.</p>
+          <!-- Paso 3 -->
+          <div class="wizard-panel" id="step-3">
+            <h3 class="wizard-q">¿A quién enviamos la propuesta y demo personalizada?</h3>
+            <form id="wizard-form" class="wizard-form" novalidate>
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="w-name">Nombre completo *</label>
+                  <input type="text" id="w-name" placeholder="Ej: Laura Gómez" required>
+                </div>
+                <div class="form-field">
+                  <label for="w-phone">WhatsApp *</label>
+                  <input type="tel" id="w-phone" placeholder="Ej: 310 123 4567" required>
+                </div>
+                <div class="form-field">
+                  <label for="w-company">Empresa / Copropiedad</label>
+                  <input type="text" id="w-company" placeholder="Ej: Comercializadora Andina SAS">
+                </div>
+                <div class="form-field">
+                  <label for="w-city">Ciudad</label>
+                  <input type="text" id="w-city" placeholder="Ej: Bogotá, Cali, Medellín...">
                 </div>
               </div>
-
-              <div class="wizard-option-card" data-wizard-type="challenge" data-value="Descuadre de inventario y agotados">
-                <i class="fas fa-dolly wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Descuadres de stock o productos agotados</h4>
-                  <p>Dificultad para saber qué pedir y cuándo a los proveedores.</p>
-                </div>
-              </div>
-
-              <div class="wizard-option-card" data-wizard-type="challenge" data-value="Complejidad DIAN y facturación">
-                <i class="fas fa-file-invoice-dollar wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Sanciones o fricción con la DIAN</h4>
-                  <p>Facturación electrónica, POS Res. 165 o nómina compleja.</p>
-                </div>
-              </div>
-
-              <div class="wizard-option-card" data-wizard-type="challenge" data-value="Software actual lento o costoso">
-                <i class="fas fa-money-bill-wave wizard-option-icon"></i>
-                <div class="wizard-option-text">
-                  <h4>Cobros excesivos de suscripción mensual</h4>
-                  <p>Sistemas en la nube lentos que suben precios arbitrariamente.</p>
-                </div>
-              </div>
-            </div>
-
-            <div class="wizard-footer">
-              <button class="btn btn-outline" id="btn-prev-step-2">
-                <i class="fas fa-arrow-left"></i> Anterior
-              </button>
-              <button class="btn btn-primary" id="btn-next-step-2" disabled>
-                Siguiente Paso <i class="fas fa-arrow-right"></i>
-              </button>
-            </div>
-          </div>
-
-          <!-- Paso 3: Agendamiento y WhatsApp -->
-          <div class="wizard-step-content" id="step-3">
-            <div class="wizard-step-head">
-              <h3 class="wizard-step-title">¡Diagnóstico listo! ¿A dónde enviamos tu propuesta?</h3>
-              <p class="wizard-step-desc">Un asesor contable y técnico te presentará la solución personalizada.</p>
-            </div>
-
-            <form id="wizard-lead-form" onsubmit="return false;">
-              <div class="wizard-form-grid">
-                <div class="form-group">
-                  <label class="form-label" for="wizard-name">Nombre y Apellido *</label>
-                  <input type="text" id="wizard-name" class="form-input" placeholder="Ej: Carlos Rodríguez" required>
-                </div>
-
-                <div class="form-group">
-                  <label class="form-label" for="wizard-phone">WhatsApp / Teléfono *</label>
-                  <input type="tel" id="wizard-phone" class="form-input" placeholder="Ej: 310 123 4567" required>
-                </div>
-
-                <div class="form-group">
-                  <label class="form-label" for="wizard-company">Nombre de tu Empresa / Negocio</label>
-                  <input type="text" id="wizard-company" class="form-input" placeholder="Ej: Distribuidora Los Andes">
-                </div>
-
-                <div class="form-group">
-                  <label class="form-label" for="wizard-city">Ciudad / Municipio</label>
-                  <input type="text" id="wizard-city" class="form-input" placeholder="Ej: Bogotá, Medellín, Cali...">
-                </div>
-              </div>
-
-              <div class="wizard-footer">
-                <button type="button" class="btn btn-outline" id="btn-prev-step-3">
-                  <i class="fas fa-arrow-left"></i> Cambiar Opciones
-                </button>
-                <button type="submit" class="btn btn-teal btn-lg" id="btn-submit-wizard">
-                  <i class="fab fa-whatsapp"></i> Enviar por WhatsApp a un Asesor
+              <div class="wizard-actions">
+                <button type="button" class="btn btn-ghost" id="btn-prev-3"><i class="fas fa-arrow-left"></i> Atrás</button>
+                <button type="submit" class="btn btn-whatsapp btn-lg">
+                  <i class="fab fa-whatsapp"></i> Enviar solicitud por WhatsApp
                 </button>
               </div>
             </form>
           </div>
-
         </div>
       </div>
     </section>
 
     <!-- =====================================================================
-         7. PREGUNTAS FRECUENTES (FAQ)
+         8. PREGUNTAS FRECUENTES (FAQ)
          ===================================================================== -->
-    <section class="faq-section" id="faq">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-tag teal">Respuestas Claras</span>
-          <h2 class="section-title">Preguntas Frecuentes</h2>
-          <p class="section-subtitle">
-            Transparencia técnica y operativa sobre cómo opera GRAVY en tu infraestructura.
-          </p>
+    <section class="section section-white" id="faq">
+      <div class="container faq-container">
+        <div class="section-header">
+          <span class="eyebrow">Transparencia</span>
+          <h2 class="section-title">Preguntas frecuentes</h2>
         </div>
 
         <div class="faq-list">
-
           <div class="faq-item">
             <button class="faq-trigger" aria-expanded="false">
-              <span>¿Qué significa que GRAVY sea 100% Offline-First en Red LAN?</span>
-              <i class="fas fa-chevron-down"></i>
+              <span>¿Cómo opera GRAVY sin internet en cajas y bodegas?</span>
+              <i class="fas fa-plus"></i>
             </button>
-            <div class="faq-content">
-              Significa que el motor de base de datos y la aplicación residen en un equipo de tu red local. Las cajas registradoras, computadores de contabilidad y bodegas se comunican a través del switch o router local sin pasar por internet. Si se cae Claro, Tigo o Movistar, tu negocio sigue facturando y cobrando a velocidad de milisegundos.
+            <div class="faq-body">
+              El motor y la base de datos residen en tu servidor local. Las cajas POS y estaciones de trabajo se comunican por tu red LAN a velocidad de milisegundos. Si internet se cae, sigues vendiendo y GRAVY sincroniza con la DIAN automáticamente cuando regresa la conexión.
             </div>
           </div>
 
           <div class="faq-item">
             <button class="faq-trigger" aria-expanded="false">
-              <span>¿Cómo se transmiten las facturas electrónicas a la DIAN si no hay internet?</span>
-              <i class="fas fa-chevron-down"></i>
+              <span>¿Puedo acceder remotamente desde fuera de la empresa?</span>
+              <i class="fas fa-plus"></i>
             </button>
-            <div class="faq-content">
-              GRAVY implementa una cola transaccional de contingencia bajo la normativa de la DIAN. Cuando internet se interrumpe, el sistema emite el documento equivalente o factura bajo modo contingencia. En el momento en que se restablece la conectividad, GRAVY transmite en segundo plano de manera automática sin requerir intervención manual del cajero.
+            <div class="faq-body">
+              Sí. Los gerentes, administradores y contadores pueden ingresar desde cualquier lugar de forma cifrada a través de <a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer">cloud.gravy-ms.com</a> sin abrir puertos en el router.
             </div>
           </div>
 
           <div class="faq-item">
             <button class="faq-trigger" aria-expanded="false">
-              <span>¿Puedo acceder a GRAVY desde fuera de la empresa o desde mi casa?</span>
-              <i class="fas fa-chevron-down"></i>
+              <span>¿Cubre todo el ambiente electrónico de la DIAN?</span>
+              <i class="fas fa-plus"></i>
             </button>
-            <div class="faq-content">
-              Sí. A través de nuestra integración nativa con Cloudflare Tunnels (acceso seguro vía <code>cloud.gravy-ms.com</code>), los administradores, gerentes y contadores pueden conectarse desde cualquier navegador de forma cifrada sin necesidad de abrir puertos peligrosos en el router ni contratar IP pública fija.
+            <div class="faq-body">
+              Sí. Incluye Facturación Electrónica UBL 2.1, Documento Equivalente POS (Res. 000165), Buzón RADIAN y Acuses de Recibo (030, 032, 033), Facturación de Mandatos, Facturación Sector Salud, Documento Soporte Electrónico (DSE) y Nómina Electrónica (CUNE).
             </div>
           </div>
 
           <div class="faq-item">
             <button class="faq-trigger" aria-expanded="false">
-              <span>¿Cumple con la Resolución DIAN 000165 para POS electrónico?</span>
-              <i class="fas fa-chevron-down"></i>
+              <span>¿Puedo empezar con Comercial/POS y luego activar Importaciones o Apps Móviles?</span>
+              <i class="fas fa-plus"></i>
             </button>
-            <div class="faq-content">
-              Totalmente. GRAVY está adaptado al calendario de implementación del documento equivalente electrónico POS (Resolución 000165 de 2023 y 000008 de 2024), permitiendo la expedición con código QR, CUDE y transmisión en tiempo real a la DIAN.
+            <div class="faq-body">
+              Totalmente. GRAVY es modular: puedes iniciar con Comercial &amp; POS y activar progresivamente Importaciones, Nómina, Copropiedades, Inmobiliarias o las Apps Móviles de Vendedores, Propietarios y Rutas de Despacho.
             </div>
           </div>
 
           <div class="faq-item">
             <button class="faq-trigger" aria-expanded="false">
-              <span>¿Cómo funciona el algoritmo de Compra Sugerida?</span>
-              <i class="fas fa-chevron-down"></i>
+              <span>¿Cómo funciona el Simulador de Importaciones y el costeo CIF?</span>
+              <i class="fas fa-plus"></i>
             </button>
-            <div class="faq-content">
-              El módulo evalúa el historial de ventas por producto en los últimos 30 a 90 días, los días de entrega del proveedor (lead time), el inventario actual y el stock mínimo de seguridad. Con esa información genera una orden de compra recomendada para evitar sobre-stock y nunca quedar sin productos clave.
+            <div class="faq-body">
+              Antes de comprar, puedes usar el Simulador de Preliquidación (aislado de la contabilidad) para proyectar TRM, fletes en USD, contenedores y gastos aduaneros. Una vez aprobada la importación, GRAVY controla el tránsito (B/L o AWB, ETA), nacionalización y prorratea automáticamente fletes, seguros y aranceles sobre el costo unitario del inventario PEPS.
             </div>
           </div>
 
-        </div>
-      </div>
-    </section>
+          <div class="faq-item">
+            <button class="faq-trigger" aria-expanded="false">
+              <span>¿Cómo se integran Logística y la App Móvil Rutas de Despacho?</span>
+              <i class="fas fa-plus"></i>
+            </button>
+            <div class="faq-body">
+              Desde el módulo de Logística gestionas el embalaje, el peso despachado en kg y la asignación masiva de rutas por vehículo. Tus conductores reciben la hoja de ruta en la App Móvil Rutas de Despacho, registran la confirmación digital de entrega y el tablero de control se actualiza en tiempo real.
+            </div>
+          </div>
 
-    <!-- =====================================================================
-         8. BANNER FINAL DE CONVERSIÓN
-         ===================================================================== -->
-    <section class="final-cta-section">
-      <div class="container">
-        <div class="final-cta-inner">
-          <h2>Toma el control total de tu operación hoy mismo</h2>
-          <p>
-            Únete a empresas, mayoristas y conjuntos residenciales en Colombia que ya operan con total independencia de caídas de internet.
-          </p>
-          <div style="display:flex; justify-content:center; gap:16px; flex-wrap:wrap;">
-            <a href="#diagnostico" class="btn btn-primary btn-lg">
-              <i class="fas fa-calendar-check"></i> Agendar Demostración Personalizada
-            </a>
-            <a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-lg" style="background:transparent;color:#FFFFFF;border-color:rgba(255,255,255,0.3);">
-              <i class="fas fa-arrow-right-to-bracket"></i> Acceso a Empresas Registradas
-            </a>
+          <div class="faq-item">
+            <button class="faq-trigger" aria-expanded="false">
+              <span>¿Qué incluye Copropiedades (Ley 675) y cómo se conecta con la App de Propietarios?</span>
+              <i class="fas fa-plus"></i>
+            </button>
+            <div class="faq-body">
+              Incluye facturación masiva de expensas por coeficiente, intereses de mora, presupuesto anual, fondo de imprevistos, PQRs (Ley 1755), reservas de zonas comunes, votaciones y cartelera documental. Toda la información publicada se sincroniza con la App Móvil Propietarios para que los residentes consulten estados de cuenta, voten en asambleas y radiquen PQRs desde su celular.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-trigger" aria-expanded="false">
+              <span>¿Cómo maneja el módulo de Inmobiliarias los contratos, liquidaciones y mandatos DIAN?</span>
+              <i class="fas fa-plus"></i>
+            </button>
+            <div class="faq-body">
+              Centraliza el inventario de inmuebles, expedientes digitales, contratos con reajuste automático por IPC y órdenes de mantenimiento. Cada mes liquida masivamente cánones, IVA, comisiones inmobiliarias y neto a pagar a propietarios, integrándose con Facturación Electrónica de Mandatos para separar ingresos propios de ingresos para terceros.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-trigger" aria-expanded="false">
+              <span>¿La Nómina cumple con la Ley 2101, huelleros biométricos y Nómina Electrónica DIAN?</span>
+              <i class="fas fa-plus"></i>
+            </button>
+            <div class="faq-body">
+              Sí. Puedes importar marcaciones de relojes huelleros, calcular automáticamente horas extras (HED/HEN), dominicales y recargos bajo la jornada laboral de la Ley 2101, gestionar vacaciones y distribución de dotaciones (CST Art. 230), revisar planilla PILA y transmitir la Nómina Electrónica Individual con CUNE ante la DIAN.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-trigger" aria-expanded="false">
+              <span>¿Qué pueden hacer los asesores comerciales con la App Móvil Vendedores?</span>
+              <i class="fas fa-plus"></i>
+            </button>
+            <div class="faq-body">
+              Los vendedores en campo consultan el catálogo con precios y existencias reales por bodega, levantan cotizaciones y pedidos directamente en el cliente, revisan saldos de cartera vencida y cumplen el cronograma de visitas asignado desde el planificador de rutas.
+            </div>
           </div>
         </div>
       </div>
@@ -882,61 +914,100 @@
   </main>
 
   <!-- =====================================================================
-       FOOTER CORPORATIVO
+       FOOTER MINIMALISTA OSCURO
        ===================================================================== -->
   <footer class="footer">
     <div class="container">
       <div class="footer-grid">
         <div>
-          <div class="footer-brand-title">GRAVY v2.0</div>
-          <p class="footer-brand-desc">
-            Plataforma contable inteligente y ERP Offline-First de alto rendimiento para el sector comercial, retail y empresarial en Colombia.
+          <div class="footer-brand">GRAVY</div>
+          <p class="footer-desc">
+            Ecosistema ERP Comercial, Contable y Móvil Offline-First para empresas, importadoras, copropiedades e inmobiliarias en Colombia.
           </p>
         </div>
 
         <div>
-          <h5 class="footer-col-title">Plataforma</h5>
-          <ul class="footer-links">
-            <li><a href="#inicio">Inicio</a></li>
-            <li><a href="#beneficios">Beneficios LAN</a></li>
-            <li><a href="#vitrina">Vitrina de Software</a></li>
-            <li><a href="#modulos">Catálogo 20+ Módulos</a></li>
-            <li><a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer">Acceso a la Nube</a></li>
+          <h5>Ecosistema</h5>
+          <ul>
+            <li><a href="#comercial">Comercial &amp; POS</a></li>
+            <li><a href="#importacion-logistica">Importación y Logística</a></li>
+            <li><a href="#copropiedades">Copropiedades (Ley 675)</a></li>
+            <li><a href="#inmobiliarias">Inmobiliarias</a></li>
+            <li><a href="#nomina">Nómina y Talento</a></li>
+            <li><a href="#apps">Apps Móviles</a></li>
           </ul>
         </div>
 
         <div>
-          <h5 class="footer-col-title">Normativa & Fiscal</h5>
-          <ul class="footer-links">
-            <li><a href="#faq">Resolución DIAN 000165</a></li>
-            <li><a href="#faq">Facturación UBL 2.1</a></li>
-            <li><a href="#faq">NIIF para Pymes</a></li>
-            <li><a href="#faq">Propiedad Horizontal Ley 675</a></li>
-            <li><a href="#faq">Información Exógena</a></li>
+          <h5>Cumplimiento DIAN</h5>
+          <ul>
+            <li><a href="#dian">Facturación UBL 2.1 &amp; POS Res. 165</a></li>
+            <li><a href="#dian">Acuses RADIAN &amp; DSE</a></li>
+            <li><a href="#dian">Mandatos &amp; Sector Salud</a></li>
+            <li><a href="#dian">Nómina Electrónica</a></li>
           </ul>
         </div>
 
         <div>
-          <h5 class="footer-col-title">Atención & Soporte</h5>
-          <ul class="footer-links">
-            <li><a href="#diagnostico"><i class="fab fa-whatsapp"></i> Soporte por WhatsApp</a></li>
-            <li><a href="mailto:soporte@gravy-ms.com"><i class="fas fa-envelope"></i> soporte@gravy-ms.com</a></li>
-            <li><span style="font-size:13px;color:#CBD5E1;"><i class="fas fa-location-dot"></i> Colombia</span></li>
+          <h5>Acceso y Contacto</h5>
+          <ul>
+            <li><a href="https://cloud.gravy-ms.com" target="_blank" rel="noopener noreferrer">Iniciar Sesión (cloud.gravy-ms.com)</a></li>
+            <li><a href="#diagnostico">Solicitar Demo</a></li>
+            <li><a href="mailto:soporte@gravy-ms.com">soporte@gravy-ms.com</a></li>
+            <li>Colombia</li>
           </ul>
         </div>
       </div>
 
       <div class="footer-bottom">
-        <div>&copy; 2026 GRAVY Technologies. Todos los derechos reservados.</div>
-        <div style="display:flex;gap:16px;">
-          <a href="#" style="color:#94A3B8;">Términos de Servicio</a>
-          <a href="#" style="color:#94A3B8;">Política de Privacidad</a>
-        </div>
+        <span>&copy; 2026 GRAVY Technologies. Todos los derechos reservados.</span>
+        <span>Normativa DIAN &amp; NIIF Colombia</span>
       </div>
     </div>
   </footer>
 
-  <!-- Script Principal con la Lógica Interactiva del Wizard y Vitrina -->
+  <!-- =====================================================================
+       BOTÓN FLOTANTE DE WHATSAPP COMERCIAL
+       ===================================================================== -->
+  <a
+    href="https://wa.me/573233273136?text=Hola%20equipo%20GRAVY%2C%20quisiera%20informaci%C3%B3n%20comercial%20y%20una%20demo."
+    target="_blank"
+    rel="noopener noreferrer"
+    class="whatsapp-float"
+    aria-label="Contactar por WhatsApp comercial"
+    title="Hablar con un asesor comercial por WhatsApp"
+  >
+    <i class="fab fa-whatsapp"></i>
+    <span class="whatsapp-float-label">Asesoría</span>
+  </a>
+
+  <!-- =====================================================================
+       MODAL TÉCNICO DIAN PARA CONTADORES
+       ===================================================================== -->
+  <div class="modal-backdrop" id="dian-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="dian-modal-title">
+    <div class="modal-box">
+      <button class="modal-close" id="dian-modal-close" aria-label="Cerrar modal"><i class="fas fa-xmark"></i></button>
+      <span class="eyebrow" id="dian-modal-badge">Normativa DIAN</span>
+      <h3 id="dian-modal-title">Título</h3>
+      <p class="modal-summary" id="dian-modal-summary"></p>
+      <div class="modal-specs" id="dian-modal-specs"></div>
+      <div class="modal-footer">
+        <a href="#diagnostico" class="btn btn-primary" id="dian-modal-cta">Solicitar Demo Contable</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       LIGHTBOX PARA VISOR DE PANTALLAS
+       ===================================================================== -->
+  <div class="lightbox-backdrop" id="lightbox" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-label="Visor de pantalla ampliada">
+    <button class="lightbox-close" id="lightbox-close" aria-label="Cerrar visor"><i class="fas fa-xmark"></i></button>
+    <div class="lightbox-content">
+      <img id="lightbox-img" src="" alt="Vista ampliada de GRAVY">
+      <p id="lightbox-caption"></p>
+    </div>
+  </div>
+
   <script src="./script.js"></script>
 </body>
 </html>

@@ -24,13 +24,16 @@ onBootstrap((e) => {
   // Regla para colecciones administrativas/contables (sin cajero)
   const writeRuleAdmin = "@request.auth.collectionName = 'users' && (@request.auth.role = 'superadmin' || @request.auth.role = 'administrador' || @request.auth.role = 'admin' || @request.auth.role = 'contador' || @request.auth.role = 'auxiliar')";
 
-  // Regla para colecciones de operación POS (cajero y vendedor incluidos)
+  // Regla para colecciones de operación POS / Móvil comercial (cajero y vendedor incluidos)
   const writeRulePOS = "@request.auth.collectionName = 'users' && (@request.auth.role = 'superadmin' || @request.auth.role = 'administrador' || @request.auth.role = 'admin' || @request.auth.role = 'contador' || @request.auth.role = 'auxiliar' || @request.auth.role = 'cajero' || @request.auth.role = 'vendedor')";
+
+  // Regla para operaciones logísticas móviles (incluye conductor y vendedor además de admin/auxiliar)
+  const writeRuleLogistics = "@request.auth.collectionName = 'users' && (@request.auth.role = 'superadmin' || @request.auth.role = 'administrador' || @request.auth.role = 'admin' || @request.auth.role = 'contador' || @request.auth.role = 'auxiliar' || @request.auth.role = 'conductor' || @request.auth.role = 'vendedor')";
 
   const deleteRuleHeader = "@request.auth.collectionName = 'users' && (@request.auth.role = 'superadmin' || @request.auth.role = 'administrador' || @request.auth.role = 'admin' || @request.auth.role = 'contador')";
   const deleteRuleLine = "@request.auth.collectionName = 'users' && (@request.auth.role = 'superadmin' || @request.auth.role = 'administrador' || @request.auth.role = 'admin' || @request.auth.role = 'contador' || @request.auth.role = 'auxiliar')";
 
-  // Colecciones de operación POS: cajero debe poder crear/actualizar
+  // Colecciones de operación POS y preventa móvil: cajero y vendedor pueden crear/actualizar
   const posCollections = [
     "pos_shifts",
     "invoices",
@@ -44,12 +47,20 @@ onBootstrap((e) => {
     "inventory_pallets",
     "sales_orders",
     "sales_order_lines",
+    "quotations",
+    "quotation_lines",
+    "third_parties",
+  ];
+
+  // Colecciones de logística en ruta: conductor y vendedor pueden actualizar entregas/evidencias
+  const logisticsCollections = [
+    "logistica_deliveries",
+    "logistica_delivery_lines",
   ];
 
   // Colecciones administrativas/contables: sin cajero
   const adminCollections = [
     "settings",
-    "third_parties",
     "products",
     "warehouses",
     "accounts",
@@ -121,6 +132,7 @@ onBootstrap((e) => {
   }
 
   applyRules(posCollections, writeRulePOS);
+  applyRules(logisticsCollections, writeRuleLogistics);
   applyRules(adminCollections, writeRuleAdmin);
 
   // Parche para permitir a usuarios logueados consultar la lista de usuarios (necesario para expansiones de cajero en POS)

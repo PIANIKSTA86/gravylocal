@@ -3,6 +3,11 @@
  */
 'use strict';
 
+import {
+  renderImportLandedConsolidatedReport,
+  renderImportThirdPartyPortfolioReport,
+} from './reportes-importaciones';
+
 let REPORT_STATE = {
   accounts: null,
   saldos: null,
@@ -154,18 +159,31 @@ function initThirdSearch(inputEl: HTMLInputElement, hiddenEl: HTMLInputElement, 
 }
 
 async function renderReportes(c) {
-  REPORT_STATE.accounts = null;
-  REPORT_STATE.saldos = null;
-  REPORT_STATE.transactions = null;
-  REPORT_STATE.txLines = null;
-  REPORT_STATE.thirdParties = null;
-  REPORT_STATE.portfolioCache = {};
+  const currentBase = pb.baseUrl || '';
+  const nowTs = Date.now();
+  const cacheExpired = (nowTs - ((REPORT_STATE as any).cachedAt || 0)) > 60000;
+  if ((REPORT_STATE as any).cachedBaseUrl !== currentBase || cacheExpired) {
+    REPORT_STATE.accounts = null;
+    REPORT_STATE.saldos = null;
+    REPORT_STATE.transactions = null;
+    REPORT_STATE.txLines = null;
+    REPORT_STATE.thirdParties = null;
+    REPORT_STATE.portfolioCache = {};
+    (REPORT_STATE as any).cachedBaseUrl = currentBase;
+    (REPORT_STATE as any).cachedAt = nowTs;
+  }
 
   c.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Módulo de Reportes</h3>
-        <p class="text-sm" style="color:#6B7280">Selecciona el reporte a generar. Se cargan bajo demanda.</p>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Reportes Financieros y Tributarios',
+          normative: 'NIIF · Libro Local Fiscal · DIAN',
+          whatIs: 'Centro de generación de estados financieros, libros auxiliares, cartera, impuestos e inventarios.',
+          purpose: 'Consultar cifras bajo demanda comparando Libro NIIF vs Libro Local Fiscal.',
+          howItWorks: 'Elige el libro contable en la cabecera, selecciona el reporte deseado y define el rango de fechas.',
+        })}
       </div>
       <div class="flex items-center gap-2 bg-white px-3.5 py-1.5 rounded-xl border shadow-sm" style="border-color:#E2E8F0">
         <label for="global-report-book-type" class="text-xs font-bold text-gray-700 flex items-center gap-1.5">
@@ -265,6 +283,17 @@ async function renderReportes(c) {
         ${reportCard('nom-novedades', 'Historial de Novedades y Horas Extras', 'Registro detallado de horas extras, recargos nocturnos, incapacidades y licencias tramitadas.')}
         ${reportCard('nom-dian', 'Auditoría Nómina Electrónica DIAN', 'Consolidado de volantes emitidos, consecutivos, estados DIAN, CUNEs y respuestas de validación.')}
       </div>
+    </div>
+
+    <!-- Categoría 7: Importaciones y Comercio Exterior -->
+    <div class="mb-6">
+      <h4 class="text-sm font-semibold mb-3 flex items-center gap-2" style="color:#7C3AED; border-bottom: 2px solid #E5E7EB; padding-bottom: 6px;">
+        <i class="fas fa-ship"></i> Importaciones y Comercio Exterior
+      </h4>
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" id="report-cards-imports">
+        ${reportCard('imp-landed-consolidado', 'Consolidado Anual / Rango de Costo Landed y TRM', 'Evaluación de costos FOB, fletes, aduana, gastos locales, factor de nacionalización y desviación TRM.')}
+        ${reportCard('imp-cartera-terceros', 'Cartera y Ejecución de Pagos por Tercero (Imp.)', 'Seguimiento de obligaciones causadas, pagos realizados, vencimientos y saldos por proveedor y agente.')}
+      </div>
     </div>`;
 
   const REPORT_LAUNCHERS: Record<string, () => void> = {
@@ -302,6 +331,8 @@ async function renderReportes(c) {
     'inv-precios': () => launchReportModal('Lista de Precios Vigentes', () => renderInventoryPreciosReport()),
     'inv-alertas': () => launchReportModal('Alertas de Stock Mínimo y Máximo', () => renderInventoryAlertasReport()),
     'inv-rotacion': () => launchReportModal('Análisis de Rotación de Inventarios', () => renderInventoryRotacionReport()),
+    'imp-landed-consolidado': () => launchReportModal('Consolidado de Costo Landed y Desviación TRM', () => renderImportLandedConsolidatedReport()),
+    'imp-cartera-terceros': () => launchReportModal('Estado de Cartera y Pagos por Tercero (Importaciones)', () => renderImportThirdPartyPortfolioReport()),
   };
 
   c.addEventListener('click', (ev: MouseEvent) => {
@@ -1088,31 +1119,56 @@ async function renderInventoryComparativoReport() {
   const host = getReportViewHost();
   if (!host) return;
 
+  const firstDay = (window as any).getColombiaFirstDayOfMonth
+    ? (window as any).getColombiaFirstDayOfMonth()
+    : todayStr().slice(0, 8) + '01';
+  const today = todayStr();
+
   host.innerHTML = `
     <div class="space-y-4 text-left">
-      <div class="bg-gray-50 border border-gray-200 rounded-xl p-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
-            <div class="flex items-center gap-2">
-              <i class="fas fa-search text-gray-400 text-xs"></i>
-              <input type="text" id="rep-comp-search" class="form-input text-xs w-64" placeholder="Buscar por código o producto...">
-            </div>
-            <label class="flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
-              <input type="checkbox" id="rep-comp-hide-zero" class="w-4 h-4 text-blue-600 rounded" checked>
-              <span>Ocultar referencias con stock 0 total</span>
+      <div class="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1">
+              <i class="fas fa-calendar-day mr-1 text-blue-600"></i>Fecha Desde
             </label>
+            <input type="date" id="rep-comp-start" class="form-input text-xs w-full font-medium" value="${firstDay}">
           </div>
-          <div class="flex items-center gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1">
+              <i class="fas fa-calendar-check mr-1 text-emerald-600"></i>Fecha Hasta (Corte)
+            </label>
+            <input type="date" id="rep-comp-end" class="form-input text-xs w-full font-medium" value="${today}">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1">Buscar Producto</label>
+            <div class="relative">
+              <i class="fas fa-search text-gray-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input type="text" id="rep-comp-search" class="form-input text-xs w-full pl-8" placeholder="Código o nombre...">
+            </div>
+          </div>
+          <div class="flex items-center gap-2 justify-end">
             <button type="button" id="btn-gen-comp" class="btn btn-primary text-xs px-4 py-2 flex items-center gap-1.5">
-              <i class="fas fa-arrows-rotate"></i> Actualizar
+              <i class="fas fa-arrows-rotate"></i> Consultar
             </button>
-            <button type="button" id="btn-exp-comp" class="btn btn-outline text-xs px-4 py-2 flex items-center gap-1.5" disabled>
-              <i class="fas fa-file-excel text-emerald-600"></i> Exportar Excel
+            <button type="button" id="btn-exp-comp" class="btn btn-outline text-xs px-3 py-2 flex items-center gap-1.5" disabled>
+              <i class="fas fa-file-excel text-emerald-600"></i> Excel
             </button>
-            <button type="button" id="btn-print-comp" class="btn btn-outline text-xs px-4 py-2 flex items-center gap-1.5" disabled>
+            <button type="button" id="btn-print-comp" class="btn btn-outline text-xs px-3 py-2 flex items-center gap-1.5" disabled>
               <i class="fas fa-print text-blue-600"></i> Imprimir
             </button>
           </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-5 pt-2 border-t border-gray-200 text-xs text-gray-700">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="rep-comp-hide-zero" class="w-4 h-4 text-blue-600 rounded" checked>
+            <span>Ocultar referencias con stock 0</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="rep-comp-show-variation" class="w-4 h-4 text-blue-600 rounded" checked>
+            <span>Mostrar Saldo Inicial (Desde) y Variación del período</span>
+          </label>
         </div>
       </div>
 
@@ -1127,7 +1183,13 @@ async function renderInventoryComparativoReport() {
 
   let cachedCompProducts: any[] = [];
   let cachedWarehouses: any[] = [];
-  let cachedStockMap = new Map();
+  let lastRangeLabel = `${firstDay} al ${today}`;
+
+  const getPrevDayStr = (dateStr: string): string => {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) - 1));
+    return dt.toISOString().slice(0, 10);
+  };
 
   const executeComparativo = async () => {
     const resultsContainer = $('#rep-comp-results');
@@ -1137,39 +1199,78 @@ async function renderInventoryComparativoReport() {
 
     if (!resultsContainer) return;
 
-    if (genBtn) {
-      genBtn.disabled = true;
-      genBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1.5"></i>Cargando...';
+    const startDate = (getInputVal('rep-comp-start') || firstDay).slice(0, 10);
+    const endDate = (getInputVal('rep-comp-end') || today).slice(0, 10);
+
+    if (startDate > endDate) {
+      if (typeof showToast === 'function') {
+        showToast('La fecha "Desde" no puede ser mayor que la fecha "Hasta".', 'warning');
+      }
+      return;
     }
 
+    lastRangeLabel = `${startDate} al ${endDate}`;
+
+    if (genBtn) {
+      genBtn.disabled = true;
+      genBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1.5"></i>Consultando...';
+    }
+
+    resultsContainer.innerHTML = `
+      <div class="p-12 text-center text-gray-500">
+        <i class="fas fa-spinner fa-spin text-3xl text-blue-600 mb-3"></i>
+        <p class="text-xs">Calculando existencias por bodega del ${esc(startDate)} al ${esc(endDate)}...</p>
+      </div>
+    `;
+
     try {
-      const [products, warehouses, stock] = await Promise.all([
+      const isEndTodayOrFuture = endDate >= todayStr();
+      const prevStartDate = getPrevDayStr(startDate);
+
+      const [products, warehouses, endStock, startStock] = await Promise.all([
         pb.listAll('products', { filter: 'active=true && type="BIEN"', sort: 'code' }),
         API.getWarehouses(false),
-        API.getInventoryStock()
+        isEndTodayOrFuture ? API.getInventoryStock() : API.getInventoryStockAsOf({ asOfDate: endDate }),
+        API.getInventoryStockAsOf({ asOfDate: prevStartDate })
       ]);
 
-      cachedWarehouses = warehouses.filter((w: any) => w.active);
-      cachedStockMap = new Map();
-      for (const s of stock) {
-        cachedStockMap.set(`${s.product_id}_${s.warehouse_id}`, Number(s.qty_on_hand || 0));
+      cachedWarehouses = (warehouses || []).filter((w: any) => w.active);
+
+      const endStockMap = new Map<string, number>();
+      for (const s of (endStock || [])) {
+        endStockMap.set(`${s.product_id}_${s.warehouse_id}`, Number(s.qty_on_hand || 0));
+      }
+
+      const startStockMap = new Map<string, number>();
+      for (const s of (startStock || [])) {
+        startStockMap.set(`${s.product_id}_${s.warehouse_id}`, Number(s.qty_on_hand || 0));
       }
 
       cachedCompProducts = products.map((p: any) => {
         let total = 0;
+        let startTotal = 0;
         const whQuantities: Record<string, number> = {};
+        const whStartQuantities: Record<string, number> = {};
+
         cachedWarehouses.forEach((w: any) => {
-          const qty = cachedStockMap.get(`${p.id}_${w.id}`) || 0;
+          const qty = endStockMap.get(`${p.id}_${w.id}`) || 0;
+          const startQty = startStockMap.get(`${p.id}_${w.id}`) || 0;
           whQuantities[w.id] = qty;
+          whStartQuantities[w.id] = startQty;
           total += qty;
+          startTotal += startQty;
         });
+
         return {
           id: p.id,
           code: p.code || '',
           name: p.name || '',
           unit: p.unit || '—',
           whQuantities,
-          total
+          whStartQuantities,
+          startTotal,
+          total,
+          variation: total - startTotal
         };
       });
 
@@ -1182,38 +1283,52 @@ async function renderInventoryComparativoReport() {
     } finally {
       if (genBtn) {
         genBtn.disabled = false;
-        genBtn.innerHTML = '<i class="fas fa-arrows-rotate"></i> Actualizar';
+        genBtn.innerHTML = '<i class="fas fa-arrows-rotate"></i> Consultar';
       }
     }
+  };
+
+  const getFilteredCompList = () => {
+    const term = (getInputVal('rep-comp-search') || '').toLowerCase().trim();
+    const hideZero = ($('#rep-comp-hide-zero') as HTMLInputElement)?.checked ?? true;
+    const showVar = ($('#rep-comp-show-variation') as HTMLInputElement)?.checked ?? true;
+
+    let list = cachedCompProducts;
+    if (hideZero) {
+      list = list.filter(p => showVar ? (p.total !== 0 || p.startTotal !== 0) : p.total > 0);
+    }
+    if (term) {
+      list = list.filter(p => p.code.toLowerCase().includes(term) || p.name.toLowerCase().includes(term));
+    }
+    return list;
   };
 
   const renderCompTable = () => {
     const resultsContainer = $('#rep-comp-results');
     if (!resultsContainer) return;
 
-    const term = (getInputVal('rep-comp-search') || '').toLowerCase().trim();
-    const hideZero = ($('#rep-comp-hide-zero') as HTMLInputElement)?.checked ?? true;
-
-    let list = cachedCompProducts;
-    if (hideZero) {
-      list = list.filter(p => p.total > 0);
-    }
-    if (term) {
-      list = list.filter(p => p.code.toLowerCase().includes(term) || p.name.toLowerCase().includes(term));
-    }
+    const showVar = ($('#rep-comp-show-variation') as HTMLInputElement)?.checked ?? true;
+    const list = getFilteredCompList();
 
     const whTotals: Record<string, number> = {};
     cachedWarehouses.forEach(w => { whTotals[w.id] = 0; });
+    let grandStartTotal = 0;
     let grandTotal = 0;
 
     list.forEach(p => {
       cachedWarehouses.forEach(w => {
         whTotals[w.id] += (p.whQuantities[w.id] || 0);
       });
+      grandStartTotal += p.startTotal;
       grandTotal += p.total;
     });
+    const grandVariation = grandTotal - grandStartTotal;
 
     resultsContainer.innerHTML = `
+      <div class="flex items-center justify-between text-xs text-gray-500 mb-2 px-1">
+        <span><i class="fas fa-calendar-range mr-1 text-blue-600"></i>Período consultado: <strong class="text-gray-800">${esc(lastRangeLabel)}</strong></span>
+        <span>${list.length} referencia(s) listadas</span>
+      </div>
       <div class="border border-gray-200 rounded-xl overflow-x-auto shadow-sm max-h-[520px] overflow-y-auto">
         <table class="w-full text-xs data-table">
           <thead class="bg-gray-100 sticky top-0 z-10 border-b border-gray-200 text-gray-700">
@@ -1221,8 +1336,10 @@ async function renderInventoryComparativoReport() {
               <th class="p-2.5 text-left">Código</th>
               <th class="p-2.5 text-left min-w-[200px]">Producto</th>
               <th class="p-2.5 text-left">Unidad</th>
+              ${showVar ? `<th class="p-2.5 text-right font-semibold text-gray-600 bg-gray-50">Saldo Inicial</th>` : ''}
               ${cachedWarehouses.map(w => `<th class="p-2.5 text-right font-bold text-gray-800">${esc(w.name)}</th>`).join('')}
-              <th class="p-2.5 text-right font-extrabold text-blue-900 bg-blue-50/50">Total General</th>
+              <th class="p-2.5 text-right font-extrabold text-blue-900 bg-blue-50/50">Total Corte</th>
+              ${showVar ? `<th class="p-2.5 text-right font-bold text-gray-700 bg-amber-50/50">Variación</th>` : ''}
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
@@ -1231,21 +1348,29 @@ async function renderInventoryComparativoReport() {
                 <td class="p-2.5 font-mono text-blue-800 font-semibold">${esc(p.code)}</td>
                 <td class="p-2.5 font-medium text-gray-800">${esc(p.name)}</td>
                 <td class="p-2.5 text-gray-500">${esc(p.unit)}</td>
+                ${showVar ? `<td class="p-2.5 text-right text-gray-600 bg-gray-50/40">${fmtN(p.startTotal)}</td>` : ''}
                 ${cachedWarehouses.map(w => {
       const qty = p.whQuantities[w.id] || 0;
-      return `<td class="p-2.5 text-right ${qty > 0 ? 'font-semibold text-gray-800' : 'text-gray-300'}">${qty > 0 ? fmtN(qty) : '—'}</td>`;
+      const diffWh = qty - (p.whStartQuantities[w.id] || 0);
+      const diffBadge = (showVar && diffWh !== 0)
+        ? `<div class="text-[10px] ${diffWh > 0 ? 'text-emerald-600' : 'text-red-500'}">${diffWh > 0 ? '+' : ''}${fmtN(diffWh)}</div>`
+        : '';
+      return `<td class="p-2.5 text-right ${qty > 0 ? 'font-semibold text-gray-800' : 'text-gray-300'}">${qty !== 0 ? fmtN(qty) : '—'}${diffBadge}</td>`;
     }).join('')}
                 <td class="p-2.5 text-right font-bold text-blue-900 bg-blue-50/30">${fmtN(p.total)}</td>
+                ${showVar ? `<td class="p-2.5 text-right font-bold bg-amber-50/30 ${p.variation > 0 ? 'text-emerald-700' : (p.variation < 0 ? 'text-red-600' : 'text-gray-400')}">${p.variation > 0 ? '+' : ''}${fmtN(p.variation)}</td>` : ''}
               </tr>
             `).join('') : `
-              <tr><td colspan="${3 + cachedWarehouses.length + 1}" class="p-8 text-center text-gray-400">No hay referencias que coincidan con la búsqueda.</td></tr>
+              <tr><td colspan="${3 + cachedWarehouses.length + 1 + (showVar ? 2 : 0)}" class="p-8 text-center text-gray-400">No hay referencias que coincidan con la búsqueda.</td></tr>
             `}
           </tbody>
           <tfoot class="bg-gray-100 font-bold sticky bottom-0 border-t border-gray-300">
             <tr>
               <td colspan="3" class="p-2.5 text-gray-900">TOTALES POR BODEGA (${list.length} referencias)</td>
+              ${showVar ? `<td class="p-2.5 text-right font-bold text-gray-700">${fmtN(grandStartTotal)}</td>` : ''}
               ${cachedWarehouses.map(w => `<td class="p-2.5 text-right font-extrabold text-emerald-800">${fmtN(whTotals[w.id] || 0)}</td>`).join('')}
               <td class="p-2.5 text-right font-black text-blue-950 text-sm bg-blue-100/50">${fmtN(grandTotal)}</td>
+              ${showVar ? `<td class="p-2.5 text-right font-black ${grandVariation > 0 ? 'text-emerald-700' : (grandVariation < 0 ? 'text-red-600' : 'text-gray-600')} bg-amber-100/50">${grandVariation > 0 ? '+' : ''}${fmtN(grandVariation)}</td>` : ''}
             </tr>
           </tfoot>
         </table>
@@ -1256,14 +1381,12 @@ async function renderInventoryComparativoReport() {
   $('#btn-gen-comp')?.addEventListener('click', executeComparativo);
   $('#rep-comp-search')?.addEventListener('input', () => renderCompTable());
   $('#rep-comp-hide-zero')?.addEventListener('change', () => renderCompTable());
+  $('#rep-comp-show-variation')?.addEventListener('change', () => renderCompTable());
 
   $('#btn-exp-comp')?.addEventListener('click', () => {
     if (!cachedCompProducts.length) return;
-    const hideZero = ($('#rep-comp-hide-zero') as HTMLInputElement)?.checked ?? true;
-    const term = (getInputVal('rep-comp-search') || '').toLowerCase().trim();
-    let exportList = cachedCompProducts;
-    if (hideZero) exportList = exportList.filter(p => p.total > 0);
-    if (term) exportList = exportList.filter(p => p.code.toLowerCase().includes(term) || p.name.toLowerCase().includes(term));
+    const showVar = ($('#rep-comp-show-variation') as HTMLInputElement)?.checked ?? true;
+    const exportList = getFilteredCompList();
 
     const exportRows = exportList.map(p => {
       const r: any = {
@@ -1271,26 +1394,66 @@ async function renderInventoryComparativoReport() {
         producto: p.name,
         unidad: p.unit,
       };
+      if (showVar) r.saldo_inicial = p.startTotal;
       cachedWarehouses.forEach(w => {
         r[w.id] = p.whQuantities[w.id] || 0;
       });
       r.total = p.total;
+      if (showVar) r.variacion = p.variation;
       return r;
     });
 
-    const headers = [
+    const headers: Array<{ key: string; label: string }> = [
       { key: 'codigo', label: 'Código' },
       { key: 'producto', label: 'Producto' },
       { key: 'unidad', label: 'Unidad' },
-      ...cachedWarehouses.map(w => ({ key: w.id, label: w.name })),
-      { key: 'total', label: 'Total Existencia' }
     ];
+    if (showVar) headers.push({ key: 'saldo_inicial', label: 'Saldo Inicial' });
+    cachedWarehouses.forEach(w => headers.push({ key: w.id, label: w.name }));
+    headers.push({ key: 'total', label: 'Total Corte' });
+    if (showVar) headers.push({ key: 'variacion', label: 'Variación Período' });
 
-    exportToExcel(exportRows, headers, `Comparativo_Existencias_${todayStr()}`);
+    exportToExcel(exportRows, headers, `Comparativo_Existencias_${lastRangeLabel.replace(/\s+/g, '_')}`);
   });
 
   $('#btn-print-comp')?.addEventListener('click', () => {
-    if (typeof (window as any)._printReport === 'function') {
+    const list = getFilteredCompList();
+    if (!list.length) return;
+    const showVar = ($('#rep-comp-show-variation') as HTMLInputElement)?.checked ?? true;
+
+    let html = `
+      <p style="margin-bottom:10px;font-size:12px;color:#374151;"><strong>Período:</strong> ${esc(lastRangeLabel)}</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Código</th>
+            <th>Producto</th>
+            <th>Unidad</th>
+            ${showVar ? '<th class="text-right">Saldo Inicial</th>' : ''}
+            ${cachedWarehouses.map(w => `<th class="text-right">${esc(w.name)}</th>`).join('')}
+            <th class="text-right">Total Corte</th>
+            ${showVar ? '<th class="text-right">Variación</th>' : ''}
+          </tr>
+        </thead>
+        <tbody>
+          ${list.map(p => `
+            <tr>
+              <td style="font-family:monospace">${esc(p.code)}</td>
+              <td>${esc(p.name)}</td>
+              <td>${esc(p.unit)}</td>
+              ${showVar ? `<td class="text-right">${fmtN(p.startTotal)}</td>` : ''}
+              ${cachedWarehouses.map(w => `<td class="text-right">${(p.whQuantities[w.id] || 0) !== 0 ? fmtN(p.whQuantities[w.id]) : '—'}</td>`).join('')}
+              <td class="text-right" style="font-weight:bold">${fmtN(p.total)}</td>
+              ${showVar ? `<td class="text-right">${p.variation > 0 ? '+' : ''}${fmtN(p.variation)}</td>` : ''}
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+
+    if (typeof (window as any)._printHTMLReport === 'function') {
+      (window as any)._printHTMLReport('Reporte Comparativo de Existencias por Bodega', html);
+    } else if (typeof (window as any)._printReport === 'function') {
       (window as any)._printReport('comparativo');
     }
   });
@@ -3829,7 +3992,52 @@ async function renderTrialBalance() {
     try {
       const { accounts } = await ensureAccountsSaldos();
       const isPhActive = Boolean((window as any).ENABLED_MODULES?.has('copropiedades') || (window as any).ENABLED_MODULES?.has('full'));
-      const url = `/api/gravy/report-trial-balance?fromDate=${fromDate}&toDate=${toDate}&includeThird=${includeThird}${isPhActive && includeThird ? '&includeProperty=true' : ''}${accountPrefix ? `&accountPrefix=${encodeURIComponent(accountPrefix)}` : ''}${getScopeQueryParams()}`;
+
+      // Pre-cargar cuentas de cartera e ingreso parametrizadas en PH
+      const phTargetAccountIds = new Set<string>();
+      const phPropsMap = new Map<string, any>();
+      const phPropsByCode = new Map<string, any>();
+
+      if (isPhActive) {
+        try {
+          const props: any = await api.getPhProperties(false).catch(() => []);
+          const pList = Array.isArray(props) ? props : (props?.items || []);
+          for (const p of pList) {
+            if (p.id) phPropsMap.set(String(p.id).toLowerCase(), p);
+            if (p.code) phPropsByCode.set(String(p.code).toUpperCase().trim(), p);
+          }
+        } catch (_) {}
+
+        try {
+          const concepts = await api.getPhBillingConcepts(false).catch(() => []);
+          for (const c of concepts) {
+            if (c.account_id) phTargetAccountIds.add(c.account_id);
+            if (c.cxc_account_id) phTargetAccountIds.add(c.cxc_account_id);
+          }
+        } catch (_) {}
+        try {
+          const phCfgRaw = await getSettingFirst(['ph_config_v1'], '{}');
+          const phCfg = JSON.parse(phCfgRaw || '{}');
+          if (phCfg.cxc_code) {
+            const acc = accounts.find(a => a.code === phCfg.cxc_code);
+            if (acc) phTargetAccountIds.add(acc.id);
+          }
+          if (phCfg.income_code) {
+            const acc = accounts.find(a => a.code === phCfg.income_code);
+            if (acc) phTargetAccountIds.add(acc.id);
+          }
+          if (phCfg.late_fee_income_code) {
+            const acc = accounts.find(a => a.code === phCfg.late_fee_income_code);
+            if (acc) phTargetAccountIds.add(acc.id);
+          }
+        } catch (_) {}
+        accounts.filter(a => {
+          const c = String(a.code || '');
+          return c.startsWith('1345') || c.startsWith('4170') || c.startsWith('4210');
+        }).forEach(a => phTargetAccountIds.add(a.id));
+      }
+
+      const url = `/api/gravy/report-trial-balance?fromDate=${fromDate}&toDate=${toDate}&includeThird=${includeThird}${isPhActive ? '&includeProperty=true' : ''}${accountPrefix ? `&accountPrefix=${encodeURIComponent(accountPrefix)}` : ''}${getScopeQueryParams()}`;
       const data: any[] = await pb.send(url, { method: 'GET' });
 
       const accountById = new Map(accounts.map(a => [a.id, {
@@ -3846,6 +4054,7 @@ async function renderTrialBalance() {
         credit: 0,
         current: 0,
         third: new Map(),
+        towers: new Map(),
         children: [],
       }]));
 
@@ -3867,7 +4076,83 @@ async function renderTrialBalance() {
         acc.ownDebit += debit;
         acc.ownCredit += credit;
 
-        if (includeThird) {
+        if (isPhActive && phTargetAccountIds.has(acc.id)) {
+          let towerName = String(row.propertyTower || '').trim();
+          let propInfo: any = null;
+          if (row.propertyId) {
+            propInfo = phPropsMap.get(String(row.propertyId).toLowerCase());
+          }
+          if (!propInfo && row.propertyCode) {
+            propInfo = phPropsByCode.get(String(row.propertyCode).toUpperCase().trim());
+          }
+          if (!towerName && propInfo && propInfo.tower) {
+            towerName = String(propInfo.tower).trim();
+          }
+          if (!towerName && (row.propertyName || row.propertyCode)) {
+            const pMatch = String(row.propertyName || '').match(/Torre\s+([A-Za-z0-9]+)/i);
+            if (pMatch) {
+              towerName = `Torre ${pMatch[1].toUpperCase()}`;
+            }
+          }
+          if (!towerName) {
+            towerName = 'Sin Torre / General';
+          }
+
+          if (!acc.towers.has(towerName)) {
+            acc.towers.set(towerName, {
+              name: towerName,
+              prev: 0,
+              debit: 0,
+              credit: 0,
+              current: 0,
+              third: new Map(),
+            });
+          }
+          const tw = acc.towers.get(towerName);
+          tw.prev += prev;
+          tw.debit += debit;
+          tw.credit += credit;
+          tw.current = tw.prev + tw.debit - tw.credit;
+
+          if (includeThird) {
+            const thirdId = row.thirdPartyId || 'NO_TERCERO';
+            const thirdName = row.thirdPartyName || 'Sin tercero';
+            const doc = row.thirdPartyDoc || '';
+            const propId = (row.propertyId || '').trim();
+            const propCode = (row.propertyCode || '').trim();
+            const propName = (row.propertyName || '').trim();
+
+            const propKey = propId ? `__PROP_${propId}` : '';
+            const compositeKey = `${thirdId}${propKey}`;
+
+            let nameWithDoc = doc ? `${thirdName} (NIT: ${doc})` : thirdName;
+            if (propCode || propName) {
+              const propTag = propCode && propName
+                ? (propName.toLowerCase().includes(propCode.toLowerCase()) ? propName : `${propCode} - ${propName}`)
+                : (propCode || propName);
+              nameWithDoc = `[${propTag}] ${nameWithDoc}`;
+            }
+
+            if (!tw.third.has(compositeKey)) {
+              tw.third.set(compositeKey, {
+                id: compositeKey,
+                name: nameWithDoc,
+                propertyId: propId,
+                propertyCode: propCode,
+                propertyName: propName,
+                prev: 0,
+                debit: 0,
+                credit: 0,
+                current: 0,
+              });
+            }
+            const t = tw.third.get(compositeKey);
+            t.prev += prev;
+            t.debit += debit;
+            t.credit += credit;
+            t.current = t.prev + t.debit - t.credit;
+          }
+        } else if (includeThird) {
           const thirdId = row.thirdPartyId || 'NO_TERCERO';
           const thirdName = row.thirdPartyName || 'Sin tercero';
           const doc = row.thirdPartyDoc || '';
@@ -4006,7 +4291,71 @@ async function renderTrialBalance() {
       const displayRows = [];
       for (const r of rows) {
         displayRows.push({ ...r, thirdName: '' });
-        if (includeThird && r.node && r.node.third && r.node.third.size) {
+
+        const isTargetPhAcc = isPhActive && phTargetAccountIds.has(r.node?.id) && (r.level >= 5 || maxLevel >= 5 || r.node?.children?.length === 0);
+
+        if (isTargetPhAcc && r.node && r.node.towers && r.node.towers.size > 0) {
+          const sortedTowers = [...r.node.towers.values()].sort((a, b) => {
+            if (a.name === 'Sin Torre / General') return 1;
+            if (b.name === 'Sin Torre / General') return -1;
+            return a.name.localeCompare(b.name, undefined, { numeric: true });
+          });
+
+          for (const tw of sortedTowers) {
+            const hasTwActivity = Math.abs(tw.prev) > EPS || Math.abs(tw.debit) > EPS || Math.abs(tw.credit) > EPS || Math.abs(tw.current) > EPS;
+            if (!hasTwActivity) continue;
+
+            if (!includeThird) {
+              displayRows.push({
+                code: '',
+                account: tw.name,
+                level: r.level,
+                depth: r.depth + 1,
+                isGroup: false,
+                prev: tw.prev,
+                debit: tw.debit,
+                credit: tw.credit,
+                current: tw.current,
+                thirdName: '',
+                isTowerSubtotal: true,
+              });
+            } else {
+              displayRows.push({
+                code: '',
+                account: `Subtotal ${tw.name}`,
+                level: r.level,
+                depth: r.depth + 1,
+                isGroup: true,
+                prev: tw.prev,
+                debit: tw.debit,
+                credit: tw.credit,
+                current: tw.current,
+                thirdName: '',
+                isTowerSubtotal: true,
+              });
+
+              const thirdRows = [...tw.third.values()]
+                .filter(t => Math.abs(t.prev) > EPS || Math.abs(t.debit) > EPS || Math.abs(t.credit) > EPS || Math.abs(t.current) > EPS)
+                .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+              for (const t of thirdRows) {
+                displayRows.push({
+                  code: '',
+                  account: 'Detalle por tercero',
+                  level: r.level,
+                  depth: r.depth + 2,
+                  isGroup: false,
+                  prev: t.prev,
+                  debit: t.debit,
+                  credit: t.credit,
+                  current: t.current,
+                  thirdName: t.name,
+                  isThirdDetail: true,
+                });
+              }
+            }
+          }
+        } else if (includeThird && r.node && r.node.third && r.node.third.size) {
           const thirdRows = [...r.node.third.values()]
             .filter(t => Math.abs(t.prev) > EPS || Math.abs(t.debit) > EPS || Math.abs(t.credit) > EPS || Math.abs(t.current) > EPS)
             .sort((a, b) => a.name.localeCompare(b.name));
@@ -4128,14 +4477,16 @@ async function renderTrialBalance() {
               ? { text: fmtSignedAmount(-r.current).text, color: r.current <= 0 ? '#166534' : '#B91C1C' }
               : fmtPolarityAmount(r.current);
             return `
-                <tr>
-                  <td class="font-mono text-xs ${r.isGroup ? 'font-bold' : ''}">${esc(r.code)}</td>
-                  <td class="${r.isGroup ? 'font-bold' : ''}" style="padding-left:${8 + (r.depth * 18)}px">${esc(r.account)}</td>
+                <tr class="${r.isTowerSubtotal ? 'bg-purple-50/40' : ''}">
+                  <td class="font-mono text-xs ${r.isGroup || r.isTowerSubtotal ? 'font-bold' : ''}">${esc(r.code)}</td>
+                  <td class="${r.isGroup || r.isTowerSubtotal ? 'font-bold' : ''}" style="padding-left:${8 + (r.depth * 18)}px">
+                    ${r.isTowerSubtotal ? `<i class="fas fa-layer-group text-purple-600 mr-1.5 text-xs"></i><span class="text-purple-900">${esc(r.account)}</span>` : esc(r.account)}
+                  </td>
                   ${includeThird ? `<td class="${r.isThirdDetail ? 'font-medium' : ''}">${esc(r.thirdName || '—')}</td>` : ''}
-                  <td class="${r.isGroup ? 'font-bold' : ''}" style="color:${prev.color}">${prev.text}</td>
-                  <td class="${r.isGroup ? 'font-bold' : ''}" style="color:${debit.color}">${debit.text}</td>
-                  <td class="${r.isGroup ? 'font-bold' : ''}" style="color:${credit.color}">${credit.text}</td>
-                  <td class="${r.isGroup ? 'font-bold' : ''}" style="color:${current.color}">${current.text}</td>
+                  <td class="${r.isGroup || r.isTowerSubtotal ? 'font-bold' : ''}" style="color:${prev.color}">${prev.text}</td>
+                  <td class="${r.isGroup || r.isTowerSubtotal ? 'font-bold' : ''}" style="color:${debit.color}">${debit.text}</td>
+                  <td class="${r.isGroup || r.isTowerSubtotal ? 'font-bold' : ''}" style="color:${credit.color}">${credit.text}</td>
+                  <td class="${r.isGroup || r.isTowerSubtotal ? 'font-bold' : ''}" style="color:${current.color}">${current.text}</td>
                 </tr>`;
           }).join('')
           : `<tr><td colspan="${includeThird ? '7' : '6'}" class="text-center py-10" style="color:#9CA3AF">No hay datos para el lapso o cuenta seleccionada.</td></tr>`}
@@ -4520,7 +4871,14 @@ async function renderIncomeStatement() {
     return byAccount;
   };
 
-  const getPeriodBalances = (accounts, balNow, balCmp, kind) => {
+  const getPeriodBalances = (
+    accounts: any[],
+    balNow: Record<string, number>,
+    balCmp: Record<string, number>,
+    kind: string,
+    towersNow: Record<string, Record<string, number>> = {},
+    towersCmp: Record<string, Record<string, number>> = {}
+  ) => {
     const sectionAccounts = accounts.filter((a) => String(a.code || '').startsWith(kind));
     const nodeById = new Map(sectionAccounts.map((acc) => {
       const baseNow = Number(balNow[acc.id] || 0);
@@ -4537,33 +4895,45 @@ async function renderIncomeStatement() {
         ownCmp,
         now: 0,
         cmp: 0,
-        children: [],
+        twNow: { ...(towersNow[acc.id] || {}) },
+        twCmp: { ...(towersCmp[acc.id] || {}) },
+        children: [] as any[],
       }];
     }));
 
     const byCode = new Map();
     nodeById.forEach((n) => { if (n.code) byCode.set(n.code, n); });
-    const roots = [];
+    const roots: any[] = [];
     nodeById.forEach((n) => {
       const parent = n.parentCode ? byCode.get(n.parentCode) : null;
       if (parent) parent.children.push(n);
       else roots.push(n);
     });
-    const sortByCode = (a, b) => a.code.localeCompare(b.code);
+    const sortByCode = (a: any, b: any) => a.code.localeCompare(b.code);
     roots.sort(sortByCode);
     nodeById.forEach((n) => n.children.sort(sortByCode));
 
-    const calcNode = (n) => {
+    const calcNode = (n: any) => {
       let now = n.ownNow;
       let cmp = n.ownCmp;
+      const twNow = { ...n.twNow };
+      const twCmp = { ...n.twCmp };
       for (const c of n.children) {
         const sc = calcNode(c);
         now += sc.now;
         cmp += sc.cmp;
+        for (const [k, v] of Object.entries(sc.twNow || {})) {
+          twNow[k] = (twNow[k] || 0) + (Number(v) || 0);
+        }
+        for (const [k, v] of Object.entries(sc.twCmp || {})) {
+          twCmp[k] = (twCmp[k] || 0) + (Number(v) || 0);
+        }
       }
       n.now = now;
       n.cmp = cmp;
-      return { now, cmp };
+      n.twNow = twNow;
+      n.twCmp = twCmp;
+      return { now, cmp, twNow, twCmp };
     };
     roots.forEach((r) => calcNode(r));
 
@@ -4595,6 +4965,34 @@ async function renderIncomeStatement() {
 
     try {
       const { accounts } = await ensureAccountsSaldos();
+      const isPhActive = Boolean((window as any).ENABLED_MODULES?.has('copropiedades') || (window as any).ENABLED_MODULES?.has('full'));
+
+      const phTargetAccountIds = new Set<string>();
+      if (isPhActive) {
+        try {
+          const concepts = await api.getPhBillingConcepts(false).catch(() => []);
+          for (const c of concepts) {
+            if (c.account_id) phTargetAccountIds.add(c.account_id);
+            if (c.cxc_account_id) phTargetAccountIds.add(c.cxc_account_id);
+          }
+        } catch (_) {}
+        try {
+          const phCfgRaw = await getSettingFirst(['ph_config_v1'], '{}');
+          const phCfg = JSON.parse(phCfgRaw || '{}');
+          if (phCfg.income_code) {
+            const acc = accounts.find(a => a.code === phCfg.income_code);
+            if (acc) phTargetAccountIds.add(acc.id);
+          }
+          if (phCfg.late_fee_income_code) {
+            const acc = accounts.find(a => a.code === phCfg.late_fee_income_code);
+            if (acc) phTargetAccountIds.add(acc.id);
+          }
+        } catch (_) {}
+        accounts.filter(a => {
+          const c = String(a.code || '');
+          return c.startsWith('4170') || c.startsWith('4210');
+        }).forEach(a => phTargetAccountIds.add(a.id));
+      }
 
       let startNow = '';
       let startCmp = '';
@@ -4607,12 +5005,17 @@ async function renderIncomeStatement() {
         startCmp = `${compareMonth.slice(0, 4)}-01-01 00:00:00`;
       }
 
-      const [balNow, balCmp] = await Promise.all([
-        pb.send(`/api/gravy/report-balances?startDate=${startNow}&endDate=${reportDate}${getScopeQueryParams()}`, { method: 'GET' }),
-        pb.send(`/api/gravy/report-balances?startDate=${startCmp}&endDate=${compareDate}${getScopeQueryParams()}`, { method: 'GET' })
+      const [resNow, resCmp] = await Promise.all([
+        pb.send(`/api/gravy/report-balances?startDate=${startNow}&endDate=${reportDate}${isPhActive ? '&includeProperty=true' : ''}${getScopeQueryParams()}`, { method: 'GET' }),
+        pb.send(`/api/gravy/report-balances?startDate=${startCmp}&endDate=${compareDate}${isPhActive ? '&includeProperty=true' : ''}${getScopeQueryParams()}`, { method: 'GET' })
       ]);
 
-      const roots4 = getPeriodBalances(accounts, balNow, balCmp, '4');
+      const balNow = resNow?.saldos || resNow || {};
+      const towersNow = resNow?.towers || {};
+      const balCmp = resCmp?.saldos || resCmp || {};
+      const towersCmp = resCmp?.towers || {};
+
+      const roots4 = getPeriodBalances(accounts, balNow, balCmp, '4', towersNow, towersCmp);
       const roots5 = getPeriodBalances(accounts, balNow, balCmp, '5');
       const roots6 = getPeriodBalances(accounts, balNow, balCmp, '6');
       const roots7 = getPeriodBalances(accounts, balNow, balCmp, '7');
@@ -4623,16 +5026,17 @@ async function renderIncomeStatement() {
         return '';
       };
 
-      const buildRows = (roots) => {
+      const buildRows = (roots: any[]) => {
         const EPS = 0.0001;
-        const detail = [];
-        const visit = (node) => {
-          const childRows = [];
+        const detail: any[] = [];
+        const visit = (node: any) => {
+          const childRows: any[] = [];
           for (const c of node.children) childRows.push(...visit(c));
           const hasActivity = Math.abs(node.now) > EPS || Math.abs(node.cmp) > EPS;
           if (!hasActivity && !childRows.length) return [];
-          const rows = [];
-          if (Number(node.level || 1) <= maxLevel) {
+          const rows: any[] = [];
+          const isNodeVisible = Number(node.level || 1) <= maxLevel;
+          if (isNodeVisible) {
             rows.push({
               note: showNotes ? getErNoteNum(node.code) : '',
               label: node.name,
@@ -4641,6 +5045,40 @@ async function renderIncomeStatement() {
               now: node.now,
               cmp: node.cmp,
             });
+
+            // Subacumulación por torres para cuentas de ingresos en copropiedades
+            const isTargetIncome = isPhActive && (String(node.code || '').startsWith('4') || phTargetAccountIds.has(node.id));
+            if (isTargetIncome && (childRows.length === 0 || node.children.length === 0)) {
+              const twMapNow = node.twNow || {};
+              const twMapCmp = node.twCmp || {};
+              const twNames = Array.from(new Set([...Object.keys(twMapNow), ...Object.keys(twMapCmp)]));
+              if (twNames.length > 0) {
+                twNames.sort((a, b) => {
+                  if (a.includes('Sin Torre')) return 1;
+                  if (b.includes('Sin Torre')) return -1;
+                  return a.localeCompare(b, undefined, { numeric: true });
+                });
+
+                for (const tw of twNames) {
+                  // Ingresos (clase 4) son crédito en DB, por lo que para mostrar como positivo se invierte signo
+                  const rawTwNow = twMapNow[tw] || 0;
+                  const rawTwCmp = twMapCmp[tw] || 0;
+                  const valNow = -rawTwNow;
+                  const valCmp = -rawTwCmp;
+                  if (Math.abs(valNow) > EPS || Math.abs(valCmp) > EPS) {
+                    rows.push({
+                      note: '',
+                      label: tw,
+                      level: Number(node.level || 2) + 1,
+                      code: '',
+                      now: valNow,
+                      cmp: valCmp,
+                      isTowerSubtotal: true,
+                    });
+                  }
+                }
+              }
+            }
           }
           rows.push(...childRows);
           return rows;
@@ -4716,7 +5154,7 @@ async function renderIncomeStatement() {
         lastExportRows.push({ codigo: '', rubro: title, nota: '', actual: '', pctActual: '', comparativo: '', pctComparativo: '', varAbsoluta: '', varPorcentual: '', isBold: true, level: 1 });
         section.detail.forEach((r: any) => {
           const lvl = Number(r.level || 2);
-          const isMajorGroup = lvl <= 2;
+          const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
           const indent = '  '.repeat(Math.max(0, lvl - 2));
           const rowPctNow = calcFinancialPct(r.now, baseIngresosNow);
           const rowPctCmp = calcFinancialPct(r.cmp, baseIngresosCmp);
@@ -4724,7 +5162,7 @@ async function renderIncomeStatement() {
 
           lastExportRows.push({
             codigo: r.code || '',
-            rubro: `${indent}${r.label}`,
+            rubro: `${indent}${r.isTowerSubtotal ? '↳ ' : ''}${r.label}`,
             nota: r.note || '',
             actual: r.now,
             pctActual: rowPctNow.text,
@@ -4809,23 +5247,28 @@ async function renderIncomeStatement() {
 
         const renderSectionRows = (section: any) => {
           return section.detail
-            .filter((r: any) => Number(r.level || 2) <= maxLvl)
+            .filter((r: any) => r.isTowerSubtotal || Number(r.level || 2) <= maxLvl)
             .map((r: any) => {
               const lvl = Number(r.level || 2);
               const padding = 12 + Math.max(0, lvl - 2) * 16;
-              const isMajorGroup = lvl <= 2;
-              const titleClass = isMajorGroup ? 'font-bold text-gray-900' : 'font-normal text-gray-700';
-              const numClass = isMajorGroup ? 'font-bold' : 'font-normal';
+              const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
+              const titleClass = r.isTowerSubtotal ? 'font-medium text-purple-900' : (isMajorGroup ? 'font-bold text-gray-900' : 'font-normal text-gray-700');
+              const numClass = r.isTowerSubtotal ? 'font-medium text-purple-900' : (isMajorGroup ? 'font-bold' : 'font-normal');
+              const trBg = r.isTowerSubtotal ? 'bg-purple-50/40' : '';
 
               const pNow = calcFinancialPct(r.now, baseIngresosNow);
               const pCmp = calcFinancialPct(r.cmp, baseIngresosCmp);
               const hVar = calcHorizontalVariation(r.now, r.cmp);
 
+              const labelContent = r.isTowerSubtotal
+                ? `<i class="fas fa-layer-group text-purple-600 mr-1.5 text-xs"></i><span class="text-purple-900">${esc(r.label)}</span>`
+                : `<span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}`;
+
               if (mode === 'vertical') {
                 return `
-                <tr data-er-lvl="${lvl}">
+                <tr data-er-lvl="${lvl}" class="${trBg}">
                   <td style="padding-left:${padding}px" class="${titleClass}">
-                    <span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}
+                    ${labelContent}
                   </td>
                   ${showNotes ? `<td class="text-center font-normal text-gray-500">${esc(r.note)}</td>` : ''}
                   ${amountCell(r.now, numClass)}
@@ -4835,9 +5278,9 @@ async function renderIncomeStatement() {
                 </tr>`;
               } else if (mode === 'comparative') {
                 return `
-                <tr data-er-lvl="${lvl}">
+                <tr data-er-lvl="${lvl}" class="${trBg}">
                   <td style="padding-left:${padding}px" class="${titleClass}">
-                    <span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}
+                    ${labelContent}
                   </td>
                   ${showNotes ? `<td class="text-center font-normal text-gray-500">${esc(r.note)}</td>` : ''}
                   ${amountCell(r.now, numClass)}
@@ -4848,9 +5291,9 @@ async function renderIncomeStatement() {
               } else {
                 // 'all' o 'kpi'
                 return `
-                <tr data-er-lvl="${lvl}">
+                <tr data-er-lvl="${lvl}" class="${trBg}">
                   <td style="padding-left:${padding}px" class="${titleClass}">
-                    <span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}
+                    ${labelContent}
                   </td>
                   ${showNotes ? `<td class="text-center font-normal text-gray-500">${esc(r.note)}</td>` : ''}
                   ${amountCell(r.now, numClass)}
@@ -5212,15 +5655,19 @@ async function renderIncomeStatement() {
         body.push([{ content: sectionTitle, colSpan: showNotes ? 4 : 3, styles: { fontStyle: 'bold', textColor: [13, 33, 55], fillColor: [245, 245, 245] } }]);
         section.detail.forEach((r) => {
           const lvl = Number(r.level || 2);
-          const isMajorGroup = lvl <= 2;
+          const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
           const indentSpaces = '   '.repeat(Math.max(0, lvl - 2));
-          const labelContent = `${indentSpaces}${r.label}`;
-          const titleStyles = isMajorGroup
-            ? { fontStyle: 'bold', textColor: [13, 33, 55] }
-            : { fontStyle: 'normal', textColor: [70, 70, 70] };
-          const numStyles = isMajorGroup
-            ? { fontStyle: 'bold', textColor: [13, 33, 55] }
-            : { fontStyle: 'normal', textColor: [70, 70, 70] };
+          const labelContent = `${indentSpaces}${r.isTowerSubtotal ? '↳ ' : ''}${r.label}`;
+          const titleStyles = r.isTowerSubtotal
+            ? { fontStyle: 'italic', textColor: [100, 40, 140] }
+            : isMajorGroup
+              ? { fontStyle: 'bold', textColor: [13, 33, 55] }
+              : { fontStyle: 'normal', textColor: [70, 70, 70] };
+          const numStyles = r.isTowerSubtotal
+            ? { fontStyle: 'normal', textColor: [100, 40, 140] }
+            : isMajorGroup
+              ? { fontStyle: 'bold', textColor: [13, 33, 55] }
+              : { fontStyle: 'normal', textColor: [70, 70, 70] };
 
           if (showNotes) {
             body.push([
@@ -5470,7 +5917,19 @@ async function renderFinancialPosition() {
     return '';
   };
 
-  const groupSection = (accounts, balancesNow, balancesCmp, filterFn, kind, showNotes, maxLevel) => {
+  const groupSection = (
+    accounts: any[],
+    balancesNow: Record<string, number>,
+    balancesCmp: Record<string, number>,
+    filterFn: (acc: any) => boolean,
+    kind: string,
+    showNotes: boolean,
+    maxLevel: number,
+    towersNow: Record<string, Record<string, number>> = {},
+    towersCmp: Record<string, Record<string, number>> = {},
+    isPhActive = false,
+    phTargetAccountIds = new Set<string>()
+  ) => {
     const EPS = 0.0001;
     const sectionAccounts = accounts.filter(filterFn);
     const nodeById = new Map(sectionAccounts.map((acc) => [acc.id, {
@@ -5483,7 +5942,9 @@ async function renderFinancialPosition() {
       ownCmp: toAmount(balancesCmp[acc.id], kind),
       now: 0,
       cmp: 0,
-      children: [],
+      twNow: { ...(towersNow[acc.id] || {}) },
+      twCmp: { ...(towersCmp[acc.id] || {}) },
+      children: [] as any[],
     }]));
 
     const nodeByCode = new Map();
@@ -5491,34 +5952,44 @@ async function renderFinancialPosition() {
       if (node.code) nodeByCode.set(node.code, node);
     });
 
-    const roots = [];
+    const roots: any[] = [];
     nodeById.forEach((node) => {
       const parent = node.parentCode ? nodeByCode.get(node.parentCode) : null;
       if (parent) parent.children.push(node);
       else roots.push(node);
     });
 
-    const sortByCode = (a, b) => a.code.localeCompare(b.code);
+    const sortByCode = (a: any, b: any) => a.code.localeCompare(b.code);
     roots.sort(sortByCode);
     nodeById.forEach((node) => node.children.sort(sortByCode));
 
-    const calcNode = (node) => {
+    const calcNode = (node: any) => {
       let now = node.ownNow;
       let cmp = node.ownCmp;
+      const twNow = { ...node.twNow };
+      const twCmp = { ...node.twCmp };
       for (const child of node.children) {
         const c = calcNode(child);
         now += c.now;
         cmp += c.cmp;
+        for (const [k, v] of Object.entries(c.twNow || {})) {
+          twNow[k] = (twNow[k] || 0) + (Number(v) || 0);
+        }
+        for (const [k, v] of Object.entries(c.twCmp || {})) {
+          twCmp[k] = (twCmp[k] || 0) + (Number(v) || 0);
+        }
       }
       node.now = now;
       node.cmp = cmp;
-      return { now, cmp };
+      node.twNow = twNow;
+      node.twCmp = twCmp;
+      return { now, cmp, twNow, twCmp };
     };
 
     roots.forEach((root) => calcNode(root));
 
-    const buildVisibleRows = (node) => {
-      const childRows = [];
+    const buildVisibleRows = (node: any) => {
+      const childRows: any[] = [];
       for (const child of node.children) {
         childRows.push(...buildVisibleRows(child));
       }
@@ -5527,7 +5998,7 @@ async function renderFinancialPosition() {
       const visible = hasActivity || childRows.length > 0;
       if (!visible) return [];
 
-      const rows = [];
+      const rows: any[] = [];
       if (Number(node.level || 1) <= maxLevel) {
         rows.push({
           note: showNotes ? getEsfNoteNum(node.code) : '',
@@ -5537,6 +6008,39 @@ async function renderFinancialPosition() {
           now: node.now,
           cmp: node.cmp,
         });
+
+        // Subacumulación por torres para cuentas de cartera / copropiedades
+        const isTargetCartera = isPhActive && (String(node.code || '').startsWith('1345') || phTargetAccountIds.has(node.id));
+        if (isTargetCartera && (childRows.length === 0 || node.children.length === 0)) {
+          const twMapNow = node.twNow || {};
+          const twMapCmp = node.twCmp || {};
+          const twNames = Array.from(new Set([...Object.keys(twMapNow), ...Object.keys(twMapCmp)]));
+          if (twNames.length > 0) {
+            twNames.sort((a, b) => {
+              if (a.includes('Sin Torre')) return 1;
+              if (b.includes('Sin Torre')) return -1;
+              return a.localeCompare(b, undefined, { numeric: true });
+            });
+
+            for (const tw of twNames) {
+              const rawTwNow = twMapNow[tw] || 0;
+              const rawTwCmp = twMapCmp[tw] || 0;
+              const valNow = toAmount(rawTwNow, kind);
+              const valCmp = toAmount(rawTwCmp, kind);
+              if (Math.abs(valNow) > EPS || Math.abs(valCmp) > EPS) {
+                rows.push({
+                  note: '',
+                  label: tw,
+                  level: Number(node.level || 1) + 1,
+                  code: '',
+                  now: valNow,
+                  cmp: valCmp,
+                  isTowerSubtotal: true,
+                });
+              }
+            }
+          }
+        }
       }
 
       rows.push(...childRows);
@@ -5576,6 +6080,30 @@ async function renderFinancialPosition() {
 
     try {
       const { accounts } = await ensureAccountsSaldos();
+      const isPhActive = Boolean((window as any).ENABLED_MODULES?.has('copropiedades') || (window as any).ENABLED_MODULES?.has('full'));
+
+      const phTargetAccountIds = new Set<string>();
+      if (isPhActive) {
+        try {
+          const concepts = await api.getPhBillingConcepts(false).catch(() => []);
+          for (const c of concepts) {
+            if (c.account_id) phTargetAccountIds.add(c.account_id);
+            if (c.cxc_account_id) phTargetAccountIds.add(c.cxc_account_id);
+          }
+        } catch (_) {}
+        try {
+          const phCfgRaw = await getSettingFirst(['ph_config_v1'], '{}');
+          const phCfg = JSON.parse(phCfgRaw || '{}');
+          if (phCfg.cxc_code) {
+            const acc = accounts.find(a => a.code === phCfg.cxc_code);
+            if (acc) phTargetAccountIds.add(acc.id);
+          }
+        } catch (_) {}
+        accounts.filter(a => {
+          const c = String(a.code || '');
+          return c.startsWith('1345');
+        }).forEach(a => phTargetAccountIds.add(a.id));
+      }
 
       // Para el Estado de Situación Financiera (Balance General), las cuentas de Activos, Pasivos y Patrimonio
       // son reales y acumulativas por naturaleza. Por tanto, para obtener el saldo final correcto y cuadrado,
@@ -5583,13 +6111,18 @@ async function renderFinancialPosition() {
       const startNow = '';
       const startCmp = '';
 
-      const [balNow, balCmp] = await Promise.all([
-        pb.send(`/api/gravy/report-balances?startDate=${startNow}&endDate=${reportDate}${getScopeQueryParams()}`, { method: 'GET' }),
-        pb.send(`/api/gravy/report-balances?startDate=${startCmp}&endDate=${compareDate}${getScopeQueryParams()}`, { method: 'GET' })
+      const [resNow, resCmp] = await Promise.all([
+        pb.send(`/api/gravy/report-balances?startDate=${startNow}&endDate=${reportDate}${isPhActive ? '&includeProperty=true' : ''}${getScopeQueryParams()}`, { method: 'GET' }),
+        pb.send(`/api/gravy/report-balances?startDate=${startCmp}&endDate=${compareDate}${isPhActive ? '&includeProperty=true' : ''}${getScopeQueryParams()}`, { method: 'GET' })
       ]);
 
-      const actCorr = groupSection(accounts, balNow, balCmp, a => ['11', '12', '13', '14'].some(prefix => String(a.code || '').startsWith(prefix)), 'asset', showNotes, maxLevel);
-      const actNoCorr = groupSection(accounts, balNow, balCmp, a => String(a.code || '').startsWith('1') && !['11', '12', '13', '14'].some(prefix => String(a.code || '').startsWith(prefix)), 'asset', showNotes, maxLevel);
+      const balNow = resNow?.saldos || resNow || {};
+      const towersNow = resNow?.towers || {};
+      const balCmp = resCmp?.saldos || resCmp || {};
+      const towersCmp = resCmp?.towers || {};
+
+      const actCorr = groupSection(accounts, balNow, balCmp, a => ['11', '12', '13', '14'].some(prefix => String(a.code || '').startsWith(prefix)), 'asset', showNotes, maxLevel, towersNow, towersCmp, isPhActive, phTargetAccountIds);
+      const actNoCorr = groupSection(accounts, balNow, balCmp, a => String(a.code || '').startsWith('1') && !['11', '12', '13', '14'].some(prefix => String(a.code || '').startsWith(prefix)), 'asset', showNotes, maxLevel, towersNow, towersCmp, isPhActive, phTargetAccountIds);
       const pasCorr = groupSection(accounts, balNow, balCmp, a => ['21', '22', '23', '24', '25', '26', '28'].some(prefix => String(a.code || '').startsWith(prefix)), 'liability', showNotes, maxLevel);
       const pasNoCorr = groupSection(accounts, balNow, balCmp, a => String(a.code || '').startsWith('2') && !['21', '22', '23', '24', '25', '26', '28'].some(prefix => String(a.code || '').startsWith(prefix)), 'liability', showNotes, maxLevel);
       const patrimonio = groupSection(accounts, balNow, balCmp, a => String(a.code || '').startsWith('3'), 'equity', showNotes, maxLevel);
@@ -5699,7 +6232,7 @@ async function renderFinancialPosition() {
         lastExportRows.push({ codigo: '', rubro: title, nota: '', actual: '', pctActual: '', comparativo: '', pctComparativo: '', varAbsoluta: '', varPorcentual: '', isBold: true, level: 1 });
         section.detail.forEach((r: any) => {
           const lvl = Number(r.level || 2);
-          const isMajorGroup = lvl <= 2;
+          const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
           const indent = '  '.repeat(Math.max(0, lvl - 2));
           const rowPctNow = calcFinancialPct(r.now, baseNow);
           const rowPctCmp = calcFinancialPct(r.cmp, baseCmp);
@@ -5707,7 +6240,7 @@ async function renderFinancialPosition() {
 
           lastExportRows.push({
             codigo: r.code || '',
-            rubro: `${indent}${r.label}`,
+            rubro: `${indent}${r.isTowerSubtotal ? '↳ ' : ''}${r.label}`,
             nota: r.note || '',
             actual: r.now,
             pctActual: rowPctNow.text,
@@ -5776,7 +6309,7 @@ async function renderFinancialPosition() {
       lastExportRows.push({ codigo: '3', rubro: 'Patrimonio', nota: '', actual: '', pctActual: '', comparativo: '', pctComparativo: '', varAbsoluta: '', varPorcentual: '', isBold: true, level: 1 });
       patrimonio.detail.forEach((r: any) => {
         const lvl = Number(r.level || 2);
-        const isMajorGroup = lvl <= 2;
+        const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
         const indent = '  '.repeat(Math.max(0, lvl - 2));
         const rowPctNow = calcFinancialPct(r.now, basePyPNow);
         const rowPctCmp = calcFinancialPct(r.cmp, basePyPCmp);
@@ -5784,7 +6317,7 @@ async function renderFinancialPosition() {
 
         lastExportRows.push({
           codigo: r.code || '',
-          rubro: `${indent}${r.label}`,
+          rubro: `${indent}${r.isTowerSubtotal ? '↳ ' : ''}${r.label}`,
           nota: r.note || '',
           actual: r.now,
           pctActual: rowPctNow.text,
@@ -5867,23 +6400,28 @@ async function renderFinancialPosition() {
 
         const renderPosSectionRows = (section: any, baseNow: number, baseCmp: number, barColor = 'bg-blue-500') => {
           return section.detail
-            .filter((r: any) => Number(r.level || 2) <= maxLvl)
+            .filter((r: any) => r.isTowerSubtotal || Number(r.level || 2) <= maxLvl)
             .map((r: any) => {
               const lvl = Number(r.level || 2);
               const padding = 12 + Math.max(0, lvl - 2) * 16;
-              const isMajorGroup = lvl <= 2;
-              const titleClass = isMajorGroup ? 'font-bold text-gray-900' : 'font-normal text-gray-700';
-              const numClass = isMajorGroup ? 'font-bold' : 'font-normal';
+              const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
+              const titleClass = r.isTowerSubtotal ? 'font-medium text-purple-900' : (isMajorGroup ? 'font-bold text-gray-900' : 'font-normal text-gray-700');
+              const numClass = r.isTowerSubtotal ? 'font-medium text-purple-900' : (isMajorGroup ? 'font-bold' : 'font-normal');
+              const trBg = r.isTowerSubtotal ? 'bg-purple-50/40' : '';
 
               const pNow = calcFinancialPct(r.now, baseNow);
               const pCmp = calcFinancialPct(r.cmp, baseCmp);
               const hVar = calcHorizontalVariation(r.now, r.cmp);
 
+              const labelContent = r.isTowerSubtotal
+                ? `<i class="fas fa-layer-group text-purple-600 mr-1.5 text-xs"></i><span class="text-purple-900">${esc(r.label)}</span>`
+                : `<span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}`;
+
               if (mode === 'vertical') {
                 return `
-                <tr data-pos-lvl="${lvl}">
+                <tr data-pos-lvl="${lvl}" class="${trBg}">
                   <td style="padding-left:${padding}px" class="${titleClass}">
-                    <span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}
+                    ${labelContent}
                   </td>
                   ${showNotes ? `<td class="text-center font-normal text-gray-500">${esc(r.note)}</td>` : ''}
                   ${amountCell(r.now, numClass)}
@@ -5893,9 +6431,9 @@ async function renderFinancialPosition() {
                 </tr>`;
               } else if (mode === 'comparative') {
                 return `
-                <tr data-pos-lvl="${lvl}">
+                <tr data-pos-lvl="${lvl}" class="${trBg}">
                   <td style="padding-left:${padding}px" class="${titleClass}">
-                    <span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}
+                    ${labelContent}
                   </td>
                   ${showNotes ? `<td class="text-center font-normal text-gray-500">${esc(r.note)}</td>` : ''}
                   ${amountCell(r.now, numClass)}
@@ -5905,9 +6443,9 @@ async function renderFinancialPosition() {
                 </tr>`;
               } else {
                 return `
-                <tr data-pos-lvl="${lvl}">
+                <tr data-pos-lvl="${lvl}" class="${trBg}">
                   <td style="padding-left:${padding}px" class="${titleClass}">
-                    <span class="font-mono text-xxs text-gray-400 mr-1.5">${esc(r.code || '')}</span>${esc(r.label)}
+                    ${labelContent}
                   </td>
                   ${showNotes ? `<td class="text-center font-normal text-gray-500">${esc(r.note)}</td>` : ''}
                   ${amountCell(r.now, numClass)}
@@ -6294,15 +6832,19 @@ async function renderFinancialPosition() {
         body.push([{ content: sectionTitle, colSpan: showNotes ? 4 : 3, styles: { fontStyle: 'bold', textColor: [13, 33, 55], fillColor: [245, 245, 245] } }]);
         section.detail.forEach((r) => {
           const lvl = Number(r.level || 2);
-          const isMajorGroup = lvl <= 2;
+          const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
           const indentSpaces = '   '.repeat(Math.max(0, lvl - 2));
-          const labelContent = `${indentSpaces}${r.label}`;
-          const titleStyles = isMajorGroup
-            ? { fontStyle: 'bold', textColor: [13, 33, 55] }
-            : { fontStyle: 'normal', textColor: [70, 70, 70] };
-          const numStyles = isMajorGroup
-            ? { fontStyle: 'bold', textColor: [13, 33, 55] }
-            : { fontStyle: 'normal', textColor: [70, 70, 70] };
+          const labelContent = `${indentSpaces}${r.isTowerSubtotal ? '↳ ' : ''}${r.label}`;
+          const titleStyles = r.isTowerSubtotal
+            ? { fontStyle: 'italic', textColor: [100, 40, 140] }
+            : isMajorGroup
+              ? { fontStyle: 'bold', textColor: [13, 33, 55] }
+              : { fontStyle: 'normal', textColor: [70, 70, 70] };
+          const numStyles = r.isTowerSubtotal
+            ? { fontStyle: 'normal', textColor: [100, 40, 140] }
+            : isMajorGroup
+              ? { fontStyle: 'bold', textColor: [13, 33, 55] }
+              : { fontStyle: 'normal', textColor: [70, 70, 70] };
 
           if (showNotes) {
             body.push([
@@ -6334,15 +6876,19 @@ async function renderFinancialPosition() {
       body.push([{ content: 'Patrimonio', colSpan: showNotes ? 4 : 3, styles: { fontStyle: 'bold', textColor: [13, 33, 55], fillColor: [245, 245, 245] } }]);
       sections.patrimonio.detail.forEach((r) => {
         const lvl = Number(r.level || 2);
-        const isMajorGroup = lvl <= 2;
+        const isMajorGroup = lvl <= 2 && !r.isTowerSubtotal;
         const indentSpaces = '   '.repeat(Math.max(0, lvl - 2));
-        const labelContent = `${indentSpaces}${r.label}`;
-        const titleStyles = isMajorGroup
-          ? { fontStyle: 'bold', textColor: [13, 33, 55] }
-          : { fontStyle: 'normal', textColor: [70, 70, 70] };
-        const numStyles = isMajorGroup
-          ? { fontStyle: 'bold', textColor: [13, 33, 55] }
-          : { fontStyle: 'normal', textColor: [70, 70, 70] };
+        const labelContent = `${indentSpaces}${r.isTowerSubtotal ? '↳ ' : ''}${r.label}`;
+        const titleStyles = r.isTowerSubtotal
+          ? { fontStyle: 'italic', textColor: [100, 40, 140] }
+          : isMajorGroup
+            ? { fontStyle: 'bold', textColor: [13, 33, 55] }
+            : { fontStyle: 'normal', textColor: [70, 70, 70] };
+        const numStyles = r.isTowerSubtotal
+          ? { fontStyle: 'normal', textColor: [100, 40, 140] }
+          : isMajorGroup
+            ? { fontStyle: 'bold', textColor: [13, 33, 55] }
+            : { fontStyle: 'normal', textColor: [70, 70, 70] };
 
         if (showNotes) {
           body.push([
@@ -9118,6 +9664,7 @@ async function renderClientPaymentsHistory() {
             <option value="ALL">Todas las Facturas</option>
             <option value="PENDING">Con Saldo / En Mora</option>
             <option value="PAID">100% Pagadas / Saldadas</option>
+            <option value="A_FAVOR">Con Saldo a Favor</option>
           </select>
         </div>
       </div>
@@ -9271,11 +9818,16 @@ async function renderClientPaymentsHistory() {
             <span class="text-[10px] text-purple-600/80 font-medium">Devoluciones / Ajustes</span>
           </div>
 
-          <div class="bg-white p-3.5 rounded-xl border ${summary.total_pending > 0.5 ? 'border-rose-200 bg-rose-50/20' : 'border-emerald-200 bg-emerald-50/20'} shadow-sm col-span-2 md:col-span-1">
-            <p class="text-[11px] font-semibold ${summary.total_pending > 0.5 ? 'text-rose-700' : 'text-emerald-700'} uppercase tracking-wider">Saldo Pendiente</p>
-            <h4 class="text-base font-bold ${summary.total_pending > 0.5 ? 'text-rose-700' : 'text-emerald-700'} mt-1 font-mono">${fmt(summary.total_pending || 0)}</h4>
-            <span class="text-[10px] font-medium ${summary.total_pending > 0.5 ? 'text-rose-600' : 'text-emerald-600'}">
-              ${summary.total_pending > 0.5 ? `${summary.count_pending} pendientes` : 'Al día'}
+          <div class="bg-white p-3.5 rounded-xl border ${Math.abs(summary.total_pending || 0) > 0.5 ? 'border-rose-200 bg-rose-50/20' : 'border-emerald-200 bg-emerald-50/20'} shadow-sm col-span-2 md:col-span-1">
+            <p class="text-[11px] font-semibold ${Math.abs(summary.total_pending || 0) > 0.5 ? 'text-rose-700' : 'text-emerald-700'} uppercase tracking-wider">Saldo Pendiente</p>
+            <h4 class="text-base font-bold ${Math.abs(summary.total_pending || 0) > 0.5 ? 'text-rose-700' : 'text-emerald-700'} mt-1 font-mono">${fmt(summary.total_pending || 0)}</h4>
+            <span class="text-[10px] font-medium ${Math.abs(summary.total_pending || 0) > 0.5 ? 'text-rose-600' : 'text-emerald-600'}">
+              ${(() => {
+                const parts: string[] = [];
+                if ((summary.count_pending || 0) > 0) parts.push(`${summary.count_pending} pendientes`);
+                if ((summary.count_in_favor || 0) > 0) parts.push(`${summary.count_in_favor} a favor (-${fmt(summary.total_in_favor || 0)})`);
+                return parts.length ? parts.join(' · ') : 'Al día';
+              })()}
             </span>
           </div>
         </div>
@@ -9307,7 +9859,9 @@ async function renderClientPaymentsHistory() {
       } else {
         invoicesRowsHtml = invoices.map((inv: any, idx: number) => {
           let statusBadge = '';
-          if (inv.status_cartera === 'PAGADA') {
+          if (inv.status_cartera === 'A_FAVOR') {
+            statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800"><i class="fas fa-arrow-trend-down mr-1"></i>Saldo a Favor</span>';
+          } else if (inv.status_cartera === 'PAGADA') {
             statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800"><i class="fas fa-check mr-1"></i>Pagada</span>';
           } else if (inv.status_cartera === 'MORA') {
             statusBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800"><i class="fas fa-clock mr-1"></i>Mora ${inv.days_overdue}d</span>`;
@@ -9337,8 +9891,8 @@ async function renderClientPaymentsHistory() {
               <td class="py-2.5 px-3 text-right font-mono ${inv.total_payments > 0 ? 'text-emerald-700 font-bold' : 'text-gray-400'}">
                 ${inv.total_payments > 0 ? fmt(inv.total_payments) : '$0'}
               </td>
-              <td class="py-2.5 px-3 text-right font-mono font-bold ${inv.pending_balance > 0.5 ? 'text-rose-700' : 'text-emerald-700'}">
-                ${fmt(inv.pending_balance)}
+              <td class="py-2.5 px-3 text-right font-mono font-bold ${Math.abs(inv.pending_balance || 0) > 0.5 ? 'text-rose-700' : 'text-emerald-700'}">
+                ${(inv.pending_balance || 0) < -0.5 ? `-${fmt(Math.abs(inv.pending_balance))}` : fmt(inv.pending_balance)}
               </td>
               <td class="py-2 px-3 text-center whitespace-nowrap">
                 ${paymentsCount > 0 ? `
@@ -9383,7 +9937,7 @@ async function renderClientPaymentsHistory() {
                     <td class="py-3 px-3 text-right font-mono text-amber-700">${fmt(summary.total_retentions || 0)}</td>
                     <td class="py-3 px-3 text-right font-mono text-purple-700">${fmt(summary.total_notes || 0)}</td>
                     <td class="py-3 px-3 text-right font-mono text-emerald-700">${fmt(summary.total_payments || 0)}</td>
-                    <td class="py-3 px-3 text-right font-mono ${summary.total_pending > 0.5 ? 'text-rose-700' : 'text-emerald-700'}">${fmt(summary.total_pending || 0)}</td>
+                    <td class="py-3 px-3 text-right font-mono ${Math.abs(summary.total_pending || 0) > 0.5 ? 'text-rose-700' : 'text-emerald-700'}">${(summary.total_pending || 0) < -0.5 ? `-${fmt(Math.abs(summary.total_pending))}` : fmt(summary.total_pending || 0)}</td>
                     <td class="py-3 px-3 text-center text-[10px] text-gray-500">—</td>
                   </tr>
                 </tfoot>
@@ -9621,7 +10175,7 @@ async function renderClientPaymentsHistory() {
         inv.invoice_number,
         inv.invoice_date,
         inv.due_date || inv.invoice_date,
-        inv.status_cartera === 'MORA' ? `Mora (${inv.days_overdue}d)` : inv.status_cartera,
+        inv.status_cartera === 'MORA' ? `Mora (${inv.days_overdue}d)` : (inv.status_cartera === 'A_FAVOR' ? 'A FAVOR' : inv.status_cartera),
         fmtPdfNum(inv.gross_amount),
         fmtPdfNum(inv.total_retentions),
         fmtPdfNum(inv.total_notes),
@@ -9669,6 +10223,15 @@ async function renderClientPaymentsHistory() {
             data.cell.styles.textColor = [13, 33, 55];
             data.cell.styles.lineWidth = { top: 0.5 };
             data.cell.styles.lineColor = [13, 33, 55];
+            if (data.column.index === 8 && (summary.total_pending || 0) < -0.5) {
+              data.cell.styles.textColor = [190, 18, 60];
+            }
+          } else if (data.column.index === 8) {
+            const invRow = lastGeneratedData.invoices[data.row.index];
+            if (invRow && Number(invRow.pending_balance || 0) < -0.5) {
+              data.cell.styles.textColor = [190, 18, 60];
+              data.cell.styles.fontStyle = 'bold';
+            }
           }
         },
         didDrawPage: (data: any) => drawPdfFooter(doc, data.pageNumber),
@@ -14309,16 +14872,22 @@ function exportDetailedBudgetToExcel() {
     ['Cuenta', 'Presupuesto Anual', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic', 'Total Ejecutado', 'Diferencia', '% Ejecución']
   ];
 
-  data.budgetLines.forEach(l => {
-    const diff = l.annual_amount - Math.abs(l.executed);
-    const perc = l.annual_amount > 0 ? (Math.abs(l.executed) / l.annual_amount * 100) : 0;
+  (data.budgetLines || []).forEach(l => {
+    const annual = Number(l.annual_amount || 0);
+    const executed = Math.abs(Number(l.executed || 0));
+    const diff = annual - executed;
+    const perc = annual > 0 ? (executed / annual * 100) : 0;
     const code = l.expand?.account_id?.code || '';
     const name = l.expand?.account_id?.name || '';
+    const monthlyArr = Array.isArray(l.monthly_executed)
+      ? l.monthly_executed.slice(0, 12)
+      : Array(12).fill(0);
+    while (monthlyArr.length < 12) monthlyArr.push(0);
     const row = [
       `${code} - ${name}`,
-      l.annual_amount,
-      ...l.monthly_executed.map(m => Math.abs(m)),
-      Math.abs(l.executed),
+      annual,
+      ...monthlyArr.map(m => Math.abs(Number(m || 0))),
+      executed,
       diff,
       perc / 100
     ];
@@ -14335,7 +14904,7 @@ function exportDetailedBudgetToExcel() {
     ['Fecha', 'Comprobante', 'Tercero', 'Cuenta Contable', 'Descripción', 'Débito', 'Crédito', 'Neto']
   ];
 
-  data.txLines.forEach(tl => {
+  (Array.isArray(data.txLines) ? data.txLines : []).forEach(tl => {
     const dStr = tl.expand?.tx_id?.date || '';
     const num = tl.expand?.tx_id?.number || '';
     const third = tl.expand?.third_party_id?.name || 'Sin tercero';
@@ -16061,11 +16630,62 @@ async function renderConsecutiveAuditReport() {
       }
 
       // Fetch reference master data in parallel (excluyendo documentos anulados/cancelados)
-      const [warehouses, purchaseInvoices, salesInvoices] = await Promise.all([
+      const [warehouses, purchaseInvoices, salesInvoices, supportDocs, allThirdParties] = await Promise.all([
         pb.listAll('warehouses', { ignoreBranch: true }),
         pb.listAll('purchase_invoices', { filter: `date>="${dateFrom}" && date<="${dateTo}" && status!="voided" && status!="cancelled"`, ignoreBranch: true }),
-        pb.listAll('invoices', { filter: `date>="${dateFrom}" && date<="${dateTo}" && status!="voided" && status!="cancelled"`, ignoreBranch: true })
+        pb.listAll('invoices', { filter: `date>="${dateFrom}" && date<="${dateTo}" && status!="voided" && status!="cancelled"`, ignoreBranch: true }),
+        pb.listAll('support_documents', { filter: `date>="${dateFrom}" && date<="${dateTo}" && status!="voided" && status!="cancelled"`, ignoreBranch: true }).catch(() => [] as any[]),
+        pb.listAll('third_parties', { ignoreBranch: true }).catch(() => [] as any[])
       ]);
+
+      const tpById = new Map<string, any>();
+      for (const tpItem of allThirdParties) {
+        if (tpItem?.id) tpById.set(tpItem.id, tpItem);
+      }
+      for (const tx of allTx) {
+        const expTp = tx.expand?.third_party_id;
+        if (expTp?.id && !tpById.has(expTp.id)) {
+          tpById.set(expTp.id, expTp);
+        }
+      }
+
+      // Helper para normalizar Nombre limpio y NIT del asesor comercial
+      const parseCleanAdvisorLabel = (rawLabel: string): { name: string; doc: string } => {
+        const trimmed = String(rawLabel || '').trim();
+        if (!trimmed || /^[a-z0-9]{15}$/.test(trimmed)) return { name: '', doc: '' };
+        const m = trimmed.match(/^([0-9.\-]+)\s*-\s*(.+)$/);
+        if (m) {
+          return { doc: m[1].trim(), name: m[2].trim() };
+        }
+        return { name: trimmed, doc: '' };
+      };
+
+      const resolveAdvisorFromRef = (rawIdOrText?: string, rawFallbackName?: string): { name: string; doc: string } => {
+        const key = String(rawIdOrText || '').trim();
+        if (key && tpById.has(key)) {
+          const advTp = tpById.get(key);
+          return {
+            name: String(advTp.name || '').trim(),
+            doc: String(advTp.doc_number || '').trim()
+          };
+        }
+        if (rawFallbackName) {
+          const parsed = parseCleanAdvisorLabel(rawFallbackName);
+          if (parsed.name) return parsed;
+        }
+        if (key) {
+          return parseCleanAdvisorLabel(key);
+        }
+        return { name: '', doc: '' };
+      };
+
+      const supportDocTxIds = new Set<string>();
+      const supportDocByNumSet = new Set<string>();
+      for (const sdoc of supportDocs) {
+        if (sdoc.status === 'voided' || sdoc.status === 'cancelled') continue;
+        if (sdoc.tx_id) supportDocTxIds.add(sdoc.tx_id);
+        if (sdoc.number) supportDocByNumSet.add(`${sdoc.tx_type_id || ''}_${sdoc.number}`);
+      }
 
       const warehouseMap = new Map<string, string>();
       for (const w of warehouses) {
@@ -16092,8 +16712,11 @@ async function renderConsecutiveAuditReport() {
 
       const salesMap = new Map<string, any>();
       const salesByNumMap = new Map<string, any>();
-      for (const sinv of salesInvoices) {
-        if (sinv.status === 'voided' || sinv.status === 'cancelled') continue;
+      const salesByPlainNumMap = new Map<string, any>();
+      const salesByIdMap = new Map<string, any>();
+      const registerSalesInvoice = (sinv: any) => {
+        if (!sinv || sinv.status === 'voided' || sinv.status === 'cancelled') return;
+        if (sinv.id) salesByIdMap.set(sinv.id, sinv);
         if (sinv.tx_id) {
           const existing = salesMap.get(sinv.tx_id);
           if (!existing) {
@@ -16105,7 +16728,11 @@ async function renderConsecutiveAuditReport() {
         if (sinv.number) {
           const key = `${sinv.tx_type_id || ''}_${sinv.number}`;
           salesByNumMap.set(key, sinv);
+          salesByPlainNumMap.set(String(sinv.number).trim().toUpperCase(), sinv);
         }
+      };
+      for (const sinv of salesInvoices) {
+        registerSalesInvoice(sinv);
       }
 
       // Agrupar por tipo
@@ -16128,6 +16755,10 @@ async function renderConsecutiveAuditReport() {
       const costoVentasTotals = new Map<string, number>();
       const ingresosTotals = new Map<string, number>();
       const crossDocRefs = new Map<string, string>();
+      const allCrossDocRefsByTx = new Map<string, string[]>();
+      const lineThirdPartyByTx = new Map<string, string>();
+      const txHasCommercialClientAcc = new Set<string>();
+      const txHasPayableOrExpenseAcc = new Set<string>();
       const BATCH = 50;
       for (let i = 0; i < allIds.length; i += BATCH) {
         const batch = allIds.slice(i, i + BATCH);
@@ -16140,8 +16771,20 @@ async function renderConsecutiveAuditReport() {
             tot.debit += Number(l.debit || 0);
             tot.credit += Number(l.credit || 0);
 
+            const lineTpId = String(l.third_party_id || '').trim();
+            if (lineTpId && !lineThirdPartyByTx.has(l.tx_id)) {
+              lineThirdPartyByTx.set(l.tx_id, lineTpId);
+            }
+
             const code = l.expand?.account_id?.code || '';
             const val = Math.abs((l.debit || 0) - (l.credit || 0));
+
+            if (code.startsWith('1305') || code.startsWith('2805') || code.startsWith('41') || code.startsWith('42')) {
+              txHasCommercialClientAcc.add(l.tx_id);
+            }
+            if (code.startsWith('22') || code.startsWith('2335') || code.startsWith('25') || code.startsWith('5')) {
+              txHasPayableOrExpenseAcc.add(l.tx_id);
+            }
 
             if (code.startsWith('24')) {
               taxTotals.set(l.tx_id, (taxTotals.get(l.tx_id) || 0) + val);
@@ -16172,12 +16815,92 @@ async function renderConsecutiveAuditReport() {
             }
 
             const ref = (l.cross_doc_ref || '').trim();
-            if (ref && !crossDocRefs.has(l.tx_id)) {
-              crossDocRefs.set(l.tx_id, ref);
+            if (ref) {
+              if (!crossDocRefs.has(l.tx_id)) {
+                crossDocRefs.set(l.tx_id, ref);
+              }
+              const arr = allCrossDocRefsByTx.get(l.tx_id) || [];
+              if (!arr.includes(ref)) {
+                arr.push(ref);
+                allCrossDocRefsByTx.set(l.tx_id, arr);
+              }
             }
           }
         } catch (_) { }
       }
+
+      // Buscar en lote facturas de venta de períodos anteriores referenciadas por cruce o parent_invoice_id
+      const missingCrossNums = new Set<string>();
+      const missingParentIds = new Set<string>();
+      for (const tx of allTx) {
+        const refs = [...(allCrossDocRefsByTx.get(tx.id) || [])];
+        const hdrCross = String(tx.cross_number || '').trim();
+        if (hdrCross && !refs.includes(hdrCross)) refs.push(hdrCross);
+        for (const rNum of refs) {
+          const norm = rNum.toUpperCase();
+          if (norm && !salesByPlainNumMap.has(norm)) {
+            missingCrossNums.add(rNum);
+          }
+        }
+      }
+      for (const sinv of salesInvoices) {
+        const pid = String(sinv.parent_invoice_id || '').trim();
+        if (pid && !salesByIdMap.has(pid)) {
+          missingParentIds.add(pid);
+        }
+      }
+      if (missingCrossNums.size > 0) {
+        const crossList = Array.from(missingCrossNums);
+        for (let i = 0; i < crossList.length; i += 40) {
+          const chunk = crossList.slice(i, i + 40);
+          const fCross = chunk.map(n => `number="${pb.escapeFilterValue(n)}"`).join(' || ');
+          try {
+            const extraInvs: any[] = await pb.listAll('invoices', {
+              filter: `(${fCross}) && status!="voided" && status!="cancelled"`,
+              ignoreBranch: true
+            });
+            for (const einv of extraInvs) registerSalesInvoice(einv);
+          } catch (_) { }
+        }
+      }
+      if (missingParentIds.size > 0) {
+        const parentList = Array.from(missingParentIds);
+        for (let i = 0; i < parentList.length; i += 40) {
+          const chunk = parentList.slice(i, i + 40);
+          const fParents = chunk.map(id => `id="${pb.escapeFilterValue(id)}"`).join(' || ');
+          try {
+            const parentInvs: any[] = await pb.listAll('invoices', {
+              filter: `(${fParents}) && status!="voided" && status!="cancelled"`,
+              ignoreBranch: true
+            });
+            for (const pinvRef of parentInvs) registerSalesInvoice(pinvRef);
+          } catch (_) { }
+        }
+      }
+
+      // Resolver asesor comercial de una factura de venta (propio -> factura padre -> advisor de su cliente)
+      const resolveSalesInvoiceAdvisor = (inv: any): { name: string; doc: string } => {
+        if (!inv) return { name: '', doc: '' };
+        if (inv.seller_id) {
+          const direct = resolveAdvisorFromRef(inv.seller_id);
+          if (direct.name) return direct;
+        }
+        if (inv.parent_invoice_id && salesByIdMap.has(inv.parent_invoice_id)) {
+          const parentInv = salesByIdMap.get(inv.parent_invoice_id);
+          if (parentInv?.seller_id) {
+            const fromParent = resolveAdvisorFromRef(parentInv.seller_id);
+            if (fromParent.name) return fromParent;
+          }
+        }
+        if (inv.customer_id && tpById.has(inv.customer_id)) {
+          const custTp = tpById.get(inv.customer_id);
+          if (custTp?.advisor || custTp?.advisor_name) {
+            const fromCust = resolveAdvisorFromRef(custTp.advisor, custTp.advisor_name);
+            if (fromCust.name) return fromCust;
+          }
+        }
+        return { name: '', doc: '' };
+      };
 
       // Parsear consecutivo numérico
       const parseConsec = (s: string): number | null => {
@@ -16200,8 +16923,9 @@ async function renderConsecutiveAuditReport() {
           const diff = Math.abs(tot.debit - tot.credit);
           const hasLines = tot.debit > 0 || tot.credit > 0;
 
-          // Tercero y datos maestros
-          const tp = tx.expand?.third_party_id;
+          // Tercero y datos maestros (con respaldo en líneas contables cuando la cabecera no lo trae)
+          const fallbackTpId = lineThirdPartyByTx.get(tx.id) || '';
+          const tp = tx.expand?.third_party_id || (tx.third_party_id ? tpById.get(tx.third_party_id) : null) || (fallbackTpId ? tpById.get(fallbackTpId) : null);
           const thirdPartyName = tp ? tp.name : '';
           const thirdPartyDoc = tp ? tp.doc_number : '';
           const thirdPartyCity = tp ? tp.city : '';
@@ -16222,6 +16946,10 @@ async function renderConsecutiveAuditReport() {
             }
           }
 
+          const isSupportDoc = (tx.id && supportDocTxIds.has(tx.id))
+            || supportDocByNumSet.has(`${tx.tx_type_id || ''}_${tx.number}`)
+            || tx.cross_type === 'support_documents';
+
           let sinv = null;
           if (tx.id && salesMap.has(tx.id)) {
             const cand = salesMap.get(tx.id);
@@ -16235,6 +16963,47 @@ async function renderConsecutiveAuditReport() {
               sinv = cand;
             }
           }
+
+          // Cascada inteligente para resolver Asesor Comercial (excluyendo Compras y Documento Soporte)
+          let advisorName = '';
+          let advisorDoc = '';
+          if (!pinv && !isSupportDoc) {
+            // 1° Factura / Nota de venta vinculada directamente
+            if (sinv) {
+              const res1 = resolveSalesInvoiceAdvisor(sinv);
+              advisorName = res1.name;
+              advisorDoc = res1.doc;
+            }
+
+            // 2° Factura de venta afectada por cruce (ej: Recibo de Caja RC, Nota Crédito/Débito contable)
+            if (!advisorName) {
+              const candidateRefs = [...(allCrossDocRefsByTx.get(tx.id) || [])];
+              const hdrCross = String(tx.cross_number || '').trim();
+              if (hdrCross && !candidateRefs.includes(hdrCross)) candidateRefs.push(hdrCross);
+              for (const cRef of candidateRefs) {
+                const crossedInv = salesByPlainNumMap.get(cRef.toUpperCase());
+                if (crossedInv) {
+                  const res2 = resolveSalesInvoiceAdvisor(crossedInv);
+                  if (res2.name) {
+                    advisorName = res2.name;
+                    advisorDoc = res2.doc;
+                    break;
+                  }
+                }
+              }
+            }
+
+            // 3° Maestro del tercero (excluyendo comprobantes exclusivos de CxP / gastos / nómina sin cuentas comerciales)
+            const isPurePayableOrExpense = txHasPayableOrExpenseAcc.has(tx.id) && !txHasCommercialClientAcc.has(tx.id) && !sinv;
+            if (!advisorName && tp && !isPurePayableOrExpense) {
+              if (tp.advisor || tp.advisor_name) {
+                const res3 = resolveAdvisorFromRef(tp.advisor, tp.advisor_name);
+                advisorName = res3.name;
+                advisorDoc = res3.doc;
+              }
+            }
+          }
+          const advisorTooltip = advisorName ? (advisorDoc ? `${advisorDoc} - ${advisorName}` : advisorName) : '';
 
           const lineIva = taxTotals.get(tx.id) || 0;
           const lineRetefuente = retefuenteTotals.get(tx.id) || 0;
@@ -16347,6 +17116,9 @@ async function renderConsecutiveAuditReport() {
             thirdPartyDoc,
             thirdPartyCity,
             thirdPartyResp,
+            advisorName,
+            advisorDoc,
+            advisorTooltip,
             extRef,
             subtotal,
             iva,
@@ -16595,6 +17367,7 @@ async function renderConsecutiveAuditReport() {
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs font-semibold text-gray-500 truncate" style="max-width:80px" title="${esc(r.extRef)}">${esc(r.extRef || '—')}</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs whitespace-nowrap">${esc(r.date)}</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs font-semibold" style="max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap" title="${esc(r.thirdPartyName)}">${esc(r.thirdPartyName || '—')} <span class="text-gray-400 font-normal text-2xs">${esc(r.thirdPartyDoc)}</span></td>
+              <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" class="text-xs font-medium text-slate-700" title="${esc(r.advisorTooltip || r.advisorName || '')}">${esc(r.advisorName || '—')}</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-500 truncate" style="max-width:140px" title="${esc(r.description)}">${esc(r.description || '—')}</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-right font-mono text-xs">${fmt(r.subtotal)}</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-right font-mono text-xs text-gray-600">${fmt(r.iva)}</td>
@@ -16620,6 +17393,7 @@ async function renderConsecutiveAuditReport() {
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-400">—</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-400">Registro no encontrado en el sistema</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-400">—</td>
+              <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-400">—</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-right text-gray-400 font-mono text-xs">—</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-right text-gray-400 font-mono text-xs">—</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-right text-gray-400 font-mono text-xs">—</td>
@@ -16631,7 +17405,7 @@ async function renderConsecutiveAuditReport() {
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-400">—</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-400">—</td>
               <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-xs text-gray-400">—</td>
-              <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-right text-xs text-gray-500">${r.paymentDays || 0}</td>
+              <td style="padding:6px 8px; border-bottom:1px solid #E5E7EB;" class="text-right text-xs text-gray-400">—</td>
             </tr>`);
           }
         }
@@ -16660,6 +17434,7 @@ async function renderConsecutiveAuditReport() {
               <th style="padding:5px 8px;text-align:left;color:#6B7280;font-weight:600;border-bottom:1px solid #E5E7EB;white-space:nowrap">No Ext.</th>
               <th style="padding:5px 8px;text-align:left;color:#6B7280;font-weight:600;border-bottom:1px solid #E5E7EB;white-space:nowrap">Fecha</th>
               <th style="padding:5px 8px;text-align:left;color:#6B7280;font-weight:600;border-bottom:1px solid #E5E7EB;white-space:nowrap">Proveedor / Tercero</th>
+              <th style="padding:5px 8px;text-align:left;color:#6B7280;font-weight:600;border-bottom:1px solid #E5E7EB;white-space:nowrap">Asesor Comercial</th>
               <th style="padding:5px 8px;text-align:left;color:#6B7280;font-weight:600;border-bottom:1px solid #E5E7EB;white-space:nowrap">Detalle</th>
               <th style="padding:5px 8px;text-align:right;color:#6B7280;font-weight:600;border-bottom:1px solid #E5E7EB;white-space:nowrap">Subtotal</th>
               <th style="padding:5px 8px;text-align:right;color:#6B7280;font-weight:600;border-bottom:1px solid #E5E7EB;white-space:nowrap">Vr/iva</th>
@@ -16795,7 +17570,7 @@ async function renderConsecutiveAuditReport() {
         doc.text(`N° Inicial: ${g.minNum ?? '—'}   N° Final: ${g.maxNum ?? '—'}   Total: ${g.totalDocs}   Cuadrados: ${g.balanced}   Descuadrados: ${g.imbalanced.length}   Pendientes: ${g.drafts.length}   Faltantes: ${g.gaps.length}`, left, y);
         y += 10;
 
-        const hasNovedad = g.gaps.length > 0 || g.imbalanced.length > 0;
+        const hasNovedad = g.gaps.length > 0 || g.imbalanced.length > 0 || g.drafts.length > 0;
         const shouldShowTable = showAll ? (g.rows.length > 0 || g.gaps.length > 0) : hasNovedad;
 
         if (shouldShowTable) {
@@ -16890,20 +17665,22 @@ async function renderConsecutiveAuditReport() {
               didDrawPage: (data) => drawPdfFooter(doc, data.pageNumber),
             });
           } else {
-            // DETALLE COMERCIAL PDF (16 columnas adaptadas a Horizontal Letter)
+            // DETALLE COMERCIAL PDF (17 columnas adaptadas a Horizontal Letter)
             for (const item of combinedItems) {
               if (item.type === 'tx') {
                 const r = item.data;
                 const isImbal = !r.balanced || !r.hasLines;
+                const isDraft = r.status === 'draft';
                 body.push([
-                  isImbal ? 'Descuadre' : 'Cuadrado',
+                  isImbal ? 'Descuadre' : (isDraft ? 'Pendiente' : 'Cuadrado'),
                   g.prefix,
                   r.number.replace(g.prefix + '-', ''),
                   r.affects || '—',
                   r.extRef || '—',
                   r.date,
-                  (r.thirdPartyName || '—').slice(0, 25),
-                  (r.description || '—').slice(0, 25),
+                  (r.thirdPartyName || '—').slice(0, 24),
+                  (r.advisorName || '—').slice(0, 24),
+                  (r.description || '—').slice(0, 24),
                   fmtPdfNum(r.subtotal),
                   fmtPdfNum(r.iva),
                   fmtPdfNum(r.total),
@@ -16911,42 +17688,43 @@ async function renderConsecutiveAuditReport() {
                   fmtPdfNum(r.reteica),
                   fmtPdfNum(r.neto),
                   r.dueDate || '—',
-                  (r.warehouseName || '—').slice(0, 15)
+                  (r.warehouseName || '—').slice(0, 14)
                 ]);
               } else {
                 const gap = item.data;
                 body.push([
                   'Faltante', g.prefix, String(gap).padStart(8, '0'), '—', '—', '—',
-                  'Registro no encontrado', '—', '—', '—', '—', '—', '—', '—', '—', '—'
+                  'Registro no encontrado', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—'
                 ]);
               }
             }
 
             doc.autoTable({
               startY: y,
-              head: [['Estado', 'Tipo', 'Número', 'Afecta', 'No Ext.', 'Fecha', 'Proveedor', 'Detalle', 'Subtotal', 'IVA', 'Total', 'ReteFuente', 'ReteICA', 'Neto', 'Vence', 'Bodega']],
+              head: [['Estado', 'Tipo', 'Número', 'Afecta', 'No Ext.', 'Fecha', 'Proveedor', 'Asesor Comercial', 'Detalle', 'Subtotal', 'IVA', 'Total', 'ReteFuente', 'ReteICA', 'Neto', 'Vence', 'Bodega']],
               body,
               theme: 'plain',
               margin: { left, right: 24, bottom: 26 },
               styles: { font: 'helvetica', fontSize: 6, textColor: [55, 55, 55], cellPadding: 2 },
-              headStyles: { fillColor: [26, 75, 140], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 6.2 },
+              headStyles: { fillColor: [26, 75, 140], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 6.1 },
               columnStyles: {
-                0: { cellWidth: 40 },
+                0: { cellWidth: 36 },
                 1: { cellWidth: 20 },
-                2: { cellWidth: 45 },
-                3: { cellWidth: 45 },
-                4: { cellWidth: 45 },
-                5: { cellWidth: 45 },
-                6: { cellWidth: 80 },
-                7: { cellWidth: 80 },
-                8: { cellWidth: 45 },
-                9: { cellWidth: 35 },
-                10: { cellWidth: 45 },
-                11: { cellWidth: 35 }, // ReteFuente
-                12: { cellWidth: 35 }, // ReteICA
-                13: { cellWidth: 45 }, // Neto
-                14: { cellWidth: 45 }, // Vence
-                15: { cellWidth: 50 }  // Bodega
+                2: { cellWidth: 42 },
+                3: { cellWidth: 42 },
+                4: { cellWidth: 40 },
+                5: { cellWidth: 42 },
+                6: { cellWidth: 66 }, // Proveedor / Tercero
+                7: { cellWidth: 58 }, // Asesor Comercial
+                8: { cellWidth: 58 }, // Detalle
+                9: { cellWidth: 45, halign: 'right' },  // Subtotal
+                10: { cellWidth: 36, halign: 'right' }, // IVA
+                11: { cellWidth: 45, halign: 'right' }, // Total
+                12: { cellWidth: 36, halign: 'right' }, // ReteFuente
+                13: { cellWidth: 35, halign: 'right' }, // ReteICA
+                14: { cellWidth: 45, halign: 'right' }, // Neto
+                15: { cellWidth: 42 }, // Vence
+                16: { cellWidth: 44 }  // Bodega
               },
               didParseCell: (data) => {
                 if (data.section !== 'body') return;
@@ -16957,6 +17735,9 @@ async function renderConsecutiveAuditReport() {
                 } else if (tipo === 'Faltante') {
                   data.cell.styles.fillColor = [255, 251, 235];
                   data.cell.styles.textColor = [146, 64, 14];
+                } else if (tipo === 'Pendiente') {
+                  data.cell.styles.fillColor = [255, 251, 235];
+                  data.cell.styles.textColor = [217, 119, 6];
                 } else if (tipo === 'Cuadrado') {
                   data.cell.styles.fillColor = [240, 253, 244];
                   data.cell.styles.textColor = [22, 163, 74];
@@ -17134,14 +17915,14 @@ async function renderConsecutiveAuditReport() {
       document.body.removeChild(link);
       showToast('Excel generado correctamente.', 'success');
     } else {
-      // ── DETALLE COMERCIAL EXCEL (Exact match with reporteCompras / 31 columnas) ──
+      // ── DETALLE COMERCIAL EXCEL (33 columnas con Asesor Comercial) ──
       const filename = `reporte_comercial_auditoria_${dateFrom}_${dateTo}`;
       html += `<table>`;
-      html += `<tr><th colspan="32" class="header-section" style="background-color:#0D2137; color:#FFFFFF; font-size:12pt; font-weight:bold; padding:10px; text-align:center;">${esc(compLabel)} — LISTADO COMERCIAL DE TRANSACCIONES Y DOCUMENTOS EN AUDITORÍA DE CONSECUTIVOS</th></tr>`;
-      html += `<tr><th colspan="32" class="text-center" style="background-color:#1F2937; color:#FFFFFF; font-size:9pt; padding:4px;">Periodo Desde: ${dateFrom} Hasta ${dateTo}</th></tr>`;
+      html += `<tr><th colspan="33" class="header-section" style="background-color:#0D2137; color:#FFFFFF; font-size:12pt; font-weight:bold; padding:10px; text-align:center;">${esc(compLabel)} — LISTADO COMERCIAL DE TRANSACCIONES Y DOCUMENTOS EN AUDITORÍA DE CONSECUTIVOS</th></tr>`;
+      html += `<tr><th colspan="33" class="text-center" style="background-color:#1F2937; color:#FFFFFF; font-size:9pt; padding:4px;">Periodo Desde: ${dateFrom} Hasta ${dateTo}</th></tr>`;
 
       const excelHeaders = [
-        '', 'Tipo', 'Numero', 'Afecta', 'Afectado Por', 'No Ext.', 'Fecha', 'Resp. Fiscal', 'Proveedor', 'Detalle',
+        '', 'Tipo', 'Numero', 'Afecta', 'Afectado Por', 'No Ext.', 'Fecha', 'Resp. Fiscal', 'Proveedor', 'Asesor Comercial', 'Detalle',
         'Subtotal', 'Vr/iva', 'Vr/ico', 'Vr/Ibua', 'Vr/Icui', 'Vr/total', 'ReteFuente', 'ReteICA', 'Vr/neto',
         'Descto Financiero', '%', 'Plazo', 'Vence', 'Ultimo Abono/pago', 'Fecha Pago', 'Fecha Entrega',
         'Dias', 'Anul', 'Nom. Bodega', 'Ciudad', 'Anexo 1', 'Anexo 2'
@@ -17202,6 +17983,7 @@ async function renderConsecutiveAuditReport() {
               <td class="text-center">${esc(r.date)}</td>
               <td>${esc(r.thirdPartyResp || '')}</td>
               <td>${esc(r.thirdPartyName || '')} ${r.thirdPartyDoc ? '(' + esc(r.thirdPartyDoc) + ')' : ''}</td>
+              <td>${esc(r.advisorName || '')}</td>
               <td>${esc(r.description || '')}</td>
               <td class="text-right">${formatVal(r.subtotal)}</td>
               <td class="text-right">${formatVal(r.iva)}</td>
@@ -17232,14 +18014,14 @@ async function renderConsecutiveAuditReport() {
               <td class="text-center font-bold">A</td>
               <td class="bold" style="color:#D97706;">${esc(g.prefix)}</td>
               <td class="bold" style="color:#D97706;">${String(gap).padStart(8, '0')}</td>
-              <td colspan="29" style="color:#9CA3AF; font-style:italic;">Registro faltante (secuencia de consecutivo no encontrada en base de datos)</td>
+              <td colspan="30" style="color:#9CA3AF; font-style:italic;">Registro faltante (secuencia de consecutivo no encontrada en base de datos)</td>
             </tr>`;
           }
         }
       }
 
       if (!hasDetailRows) {
-        html += `<tr><td colspan="32" style="text-align:center; color:#6B7280; font-style:italic; padding:10px; background-color:#F9FAFB;">Sin comprobantes registrados para los criterios seleccionados.</td></tr>`;
+        html += `<tr><td colspan="33" style="text-align:center; color:#6B7280; font-style:italic; padding:10px; background-color:#F9FAFB;">Sin comprobantes registrados para los criterios seleccionados.</td></tr>`;
       }
 
       html += `</table>`;

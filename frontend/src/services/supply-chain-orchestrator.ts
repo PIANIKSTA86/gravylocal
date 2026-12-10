@@ -413,20 +413,9 @@ export class SupplyChainOrchestrator {
             status: 'completed',
           }).catch(() => {});
         }
-
-        // C. Actualizar pedido vinculado
-        if (delivery.sales_order_id) {
-          await this.pb.update('sales_orders', delivery.sales_order_id, {
-            fulfillment_status: 'ENTREGADO',
-          }).catch(() => {});
-        }
-      } else if (newStatus === 'DESPACHADO' || newStatus === 'PENDIENTE') {
-        if (delivery.sales_order_id) {
-          await this.pb.update('sales_orders', delivery.sales_order_id, {
-            fulfillment_status: 'EN_DESPACHO',
-          }).catch(() => {});
-        }
       }
+      // Nota: El recálculo granular (PARCIAL_DESPACHO, EN_DESPACHO, PARCIAL_ENTREGADO, ENTREGADO)
+      // de los pedidos vinculados se ejecuta en el backend (sales_workflow_orchestrator.pb.js).
     } catch (err: any) {
       console.warn('Error en handleDeliveryStatusChange:', err);
     }

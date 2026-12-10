@@ -58,16 +58,51 @@ routerAdd("GET", "/api/gravy/report-balances", (c) => {
   if (startDate) startDate = startDate.slice(0, 10);
   endDate = endDate.slice(0, 10);
 
+  let includeProperty = false;
+  const ip = String(queryParams.includeProperty || '').trim();
+  includeProperty = (ip === "true" || ip === "1");
+
   try {
-    let sql = `
-      SELECT
-        l.account_id AS accountId,
-        SUM(l.debit - l.credit) AS balance
-      FROM tx_lines l
-      INNER JOIN transactions t ON t.id = l.tx_id
-      WHERE t.status = 'active'
-        AND t.date <= {:endDate}
-    `;
+    let sql = "";
+    if (includeProperty) {
+      sql = `
+        SELECT
+          l.account_id AS accountId,
+          COALESCE(prop.tower, 'Sin Torre / General') AS tower,
+          SUM(l.debit - l.credit) AS balance
+        FROM tx_lines l
+        INNER JOIN transactions t ON t.id = l.tx_id
+        LEFT JOIN ph_invoices phi ON (
+          (l.cross_doc_ref != '' AND (
+            l.cross_doc_ref = phi.number
+            OR l.cross_doc_ref LIKE phi.number || '-%'
+          ))
+          OR (t.cross_type = 'ph_invoices' AND t.cross_number != '' AND phi.number = t.cross_number)
+          OR (l.cross_doc_ref = '' AND phi.tx_id = t.id AND (SELECT count(*) FROM ph_invoices WHERE tx_id = t.id) = 1)
+        )
+        LEFT JOIN ph_properties prop ON prop.id = COALESCE(
+          phi.property_id,
+          json_extract(t.teso_params, '$.ph_property_id'),
+          CASE 
+            WHEN l.cross_doc_ref LIKE 'ANTICIPO-%' THEN SUBSTR(l.cross_doc_ref, -15)
+            WHEN l.cross_doc_ref LIKE 'ANT-%' THEN SUBSTR(l.cross_doc_ref, 5) 
+            ELSE NULL 
+          END
+        )
+        WHERE t.status = 'active'
+          AND t.date <= {:endDate}
+      `;
+    } else {
+      sql = `
+        SELECT
+          l.account_id AS accountId,
+          SUM(l.debit - l.credit) AS balance
+        FROM tx_lines l
+        INNER JOIN transactions t ON t.id = l.tx_id
+        WHERE t.status = 'active'
+          AND t.date <= {:endDate}
+      `;
+    }
 
     const binds = { endDate };
 
@@ -85,20 +120,37 @@ routerAdd("GET", "/api/gravy/report-balances", (c) => {
     }
     sql += bookCond;
 
-    sql += " GROUP BY l.account_id";
+    if (includeProperty) {
+      sql += " GROUP BY l.account_id, COALESCE(prop.tower, 'Sin Torre / General')";
+    } else {
+      sql += " GROUP BY l.account_id";
+    }
 
     const query = $app.db().newQuery(sql);
     query.bind(binds);
 
-    const data = arrayOf(new DynamicModel({ accountId: "", balance: -0 }));
-    query.all(data);
-
-    const saldos = {};
-    for (const row of data) {
-      saldos[row.accountId] = Number(row.balance) || 0;
+    if (includeProperty) {
+      const data = arrayOf(new DynamicModel({ accountId: "", tower: "", balance: -0 }));
+      query.all(data);
+      const saldos = {};
+      const towers = {};
+      for (const row of data) {
+        const bal = Number(row.balance) || 0;
+        saldos[row.accountId] = (saldos[row.accountId] || 0) + bal;
+        const tw = row.tower ? String(row.tower).trim() : 'Sin Torre / General';
+        if (!towers[row.accountId]) towers[row.accountId] = {};
+        towers[row.accountId][tw] = (towers[row.accountId][tw] || 0) + bal;
+      }
+      return c.json(200, { saldos, towers });
+    } else {
+      const data = arrayOf(new DynamicModel({ accountId: "", balance: -0 }));
+      query.all(data);
+      const saldos = {};
+      for (const row of data) {
+        saldos[row.accountId] = Number(row.balance) || 0;
+      }
+      return c.json(200, saldos);
     }
-
-    return c.json(200, saldos);
   } catch (err) {
     return c.json(500, { error: "Error obteniendo saldos de reporte: " + err.message });
   }
@@ -1419,6 +1471,21 @@ routerAdd("GET", "/api/gravy/report-ph-cartera", (c) => {
     const abonosRaw = arrayOf(new DynamicModel({ cross_ref: "", abono: -0 }));
     qAbonos.all(abonosRaw);
 
+    // Pre-indexar facturas en O(1) para evitar búsquedas O(N*M)
+    const invByPeriodProp = {};
+    const invByUpperNum = {};
+    const propInfoCache = {};
+    for (const inv of invoices) {
+      const invNumUpper = String(inv.invoice_number || '').toUpperCase().trim();
+      if (invNumUpper) invByUpperNum[invNumUpper] = inv;
+      const invPCode = String(inv.period || '').replace('-', '').toUpperCase();
+      const invPropUpper = String(inv.property_id || '').toUpperCase();
+      if (invPCode && invPropUpper) invByPeriodProp[invPCode + '|' + invPropUpper] = inv;
+      if (inv.property_id && !propInfoCache[inv.property_id]) {
+        propInfoCache[inv.property_id] = inv;
+      }
+    }
+
     // Mapa de abonos acumulados por número de factura y bolsa de anticipos por propiedad
     const abonosMap = {};
     const advancesByProp = {};
@@ -1430,10 +1497,7 @@ routerAdd("GET", "/api/gravy/report-ph-cartera", (c) => {
         if (parts.length >= 3) {
           const pCode = parts[1];
           const pId = parts.slice(2).join('-');
-          const matchInv = invoices.find(inv => {
-            const invPCode = String(inv.period || '').replace('-', '').toUpperCase();
-            return invPCode === pCode && String(inv.property_id || '').toUpperCase() === pId.toUpperCase();
-          });
+          const matchInv = invByPeriodProp[pCode + '|' + pId.toUpperCase()];
           if (matchInv && matchInv.invoice_number) {
             const mKey = String(matchInv.invoice_number).toUpperCase().trim();
             abonosMap[mKey] = (abonosMap[mKey] || 0) + val;
@@ -1448,7 +1512,7 @@ routerAdd("GET", "/api/gravy/report-ph-cartera", (c) => {
       } else if (ref.startsWith('CF-')) {
         // Cuota anticipada o pago por concepto (ej: CF-202609-000078-ADM)
         const baseInv = ref.split('-').slice(0, 3).join('-');
-        const matchInv = invoices.find(inv => String(inv.invoice_number || '').toUpperCase().trim() === baseInv);
+        const matchInv = invByUpperNum[baseInv];
         if (matchInv) {
           abonosMap[matchInv.invoice_number] = (abonosMap[matchInv.invoice_number] || 0) + val;
         } else {
@@ -1550,18 +1614,56 @@ routerAdd("GET", "/api/gravy/report-ph-cartera", (c) => {
     }
 
     // Agregar saldos a favor (anticipos no absorbidos) bajo Cuota de Administración
+    const ownerCache = {};
     for (const pKey in advancesByProp) {
       const rem = advancesByProp[pKey];
       if (rem > 0.01) {
+        const pIdLower = pKey.toLowerCase();
+        const cachedProp = propInfoCache[pIdLower];
+        if (cachedProp) {
+          rows.push({
+            invoice_id: "ADV-" + pKey,
+            invoice_number: "ANTICIPO",
+            period: "Anticipo",
+            invoice_date: "",
+            due_date: "",
+            days_overdue: -1,
+            property_id: cachedProp.property_id,
+            property_code: cachedProp.property_code,
+            property_name: cachedProp.property_name,
+            tower: cachedProp.tower,
+            apartment: cachedProp.apartment,
+            coef: cachedProp.coef,
+            owner_id: cachedProp.owner_id,
+            owner_name: cachedProp.owner_name,
+            owner_doc: cachedProp.owner_doc,
+            total_facturado: 0,
+            total_abonado: rem,
+            saldo: -rem,
+            por_vencer: -rem,
+            de_0_a_30: 0,
+            de_31_a_60: 0,
+            de_61_a_90: 0,
+            mayor_a_90: 0,
+            lines: [{
+              concept_id: "ADM",
+              concept_name: "Cuota de administración",
+              amount: -rem
+            }]
+          });
+          continue;
+        }
         let propRec = null;
-        try { propRec = $app.findRecordById("ph_properties", pKey.toLowerCase()); } catch (_) { }
+        try { propRec = $app.findRecordById("ph_properties", pIdLower); } catch (_) { }
         if (propRec) {
           let ownerRec = null;
-          try {
-            if (propRec.getString("owner_id")) {
-              ownerRec = $app.findRecordById("third_parties", propRec.getString("owner_id"));
+          const oId = propRec.getString("owner_id");
+          if (oId) {
+            if (!ownerCache.hasOwnProperty(oId)) {
+              try { ownerCache[oId] = $app.findRecordById("third_parties", oId); } catch (_) { ownerCache[oId] = null; }
             }
-          } catch (_) { }
+            ownerRec = ownerCache[oId];
+          }
 
           rows.push({
             invoice_id: "ADV-" + pKey,
@@ -2618,7 +2720,6 @@ routerAdd("GET", "/api/gravy/report-client-cartera-history", (c) => {
 
       let rawBalance = baseOriginal - totalRet - g.total_notes - g.total_payments;
       if (Math.abs(rawBalance) < 0.5) rawBalance = 0;
-      if (rawBalance < 0) rawBalance = 0;
 
       g.total_retentions = totalRet;
       g.pending_balance = rawBalance;
@@ -2631,7 +2732,9 @@ routerAdd("GET", "/api/gravy/report-client-cartera-history", (c) => {
       }
       g.days_overdue = daysOverdue;
 
-      if (rawBalance <= 0.5) {
+      if (rawBalance < -0.5) {
+        g.status_cartera = 'A_FAVOR';
+      } else if (rawBalance <= 0.5) {
         g.status_cartera = 'PAGADA';
       } else if (daysOverdue > 0) {
         g.status_cartera = 'MORA';
@@ -2657,8 +2760,9 @@ routerAdd("GET", "/api/gravy/report-client-cartera-history", (c) => {
 
       if (!inDateRange) continue;
 
-      if (statusFilter === 'PENDING' && g.status_cartera === 'PAGADA') continue;
+      if (statusFilter === 'PENDING' && (g.status_cartera === 'PAGADA' || g.status_cartera === 'A_FAVOR')) continue;
       if (statusFilter === 'PAID' && g.status_cartera !== 'PAGADA') continue;
+      if (statusFilter === 'A_FAVOR' && g.status_cartera !== 'A_FAVOR') continue;
 
       sumGross += baseOriginal;
       sumRetentions += totalRet;
@@ -2691,9 +2795,15 @@ routerAdd("GET", "/api/gravy/report-client-cartera-history", (c) => {
 
     let countPaid = 0;
     let countPending = 0;
+    let countInFavor = 0;
+    let totalInFavor = 0;
     for (let f = 0; f < finalInvoices.length; f++) {
-      if (finalInvoices[f].status_cartera === 'PAGADA') countPaid++;
-      else countPending++;
+      const invItem = finalInvoices[f];
+      if (invItem.status_cartera === 'PAGADA') countPaid++;
+      else if (invItem.status_cartera === 'A_FAVOR') {
+        countInFavor++;
+        totalInFavor += Math.abs(Number(invItem.pending_balance || 0));
+      } else countPending++;
     }
 
     return c.json(200, {
@@ -2714,11 +2824,13 @@ routerAdd("GET", "/api/gravy/report-client-cartera-history", (c) => {
         total_payments: sumPayments,
         total_notes: sumNotes,
         total_pending: sumBalance,
+        total_in_favor: totalInFavor,
         total_uncrossed: sumUncrossed,
         total_collected: sumPayments + sumUncrossed,
         count_invoices: finalInvoices.length,
         count_paid: countPaid,
-        count_pending: countPending
+        count_pending: countPending,
+        count_in_favor: countInFavor
       }
     });
   } catch (err) {

@@ -9,93 +9,21 @@
 'use strict';
 
 import { SupplyChainOrchestrator } from '../services/supply-chain-orchestrator';
-
-interface ImportStatusDetail {
-  label: string;
-  badge: string;
-}
-
-const IMPORT_STATUS: Record<string, ImportStatusDetail> = {
-  planeacion:      { label: 'Planeación',      badge: 'badge-gray' },
-  transito:        { label: 'En Tránsito',     badge: 'badge-blue' },
-  nacionalizacion: { label: 'Nacionalización', badge: 'badge-orange' },
-  recibido:        { label: 'Recibido (Finalizado)', badge: 'badge-green' },
-  anulado:         { label: 'Anulado',         badge: 'badge-red' },
-};
-
-const INCOTERMS = ['FOB', 'CIF', 'EXW', 'CFR', 'CIP', 'CPT', 'DAP', 'DPU', 'DDP', 'FAS', 'FCA'];
-const CURRENCIES = ['USD', 'COP', 'EUR', 'CNY'];
-const TRANSPORTS = [
-  { value: 'maritimo', label: '⚓ Marítimo' },
-  { value: 'aereo', label: '✈️ Aéreo' },
-  { value: 'terrestre', label: '🚛 Terrestre' },
-  { value: 'courier', label: '📦 Courier' }
-];
-
-// Catálogo oficial de Unidades de Medida DIAN / UBL 2.1 traducidas al español para visualización amigable
-const DIAN_UNITS_MAP: Record<string, string> = {
-  '94':  'Unidad',
-  'UND': 'Unidad',
-  'KGM': 'Kilogramo',
-  'GRM': 'Gramo',
-  'MTR': 'Metro',
-  'MTK': 'Metro cuadrado',
-  'MTQ': 'Metro cúbico',
-  'CMT': 'Centímetro',
-  'CMK': 'Centímetro cuadrado',
-  'CMQ': 'Centímetro cúbico',
-  'MMT': 'Milímetro',
-  'LTR': 'Litro',
-  'MLT': 'Mililitro',
-  'LBR': 'Libra',
-  'ONZ': 'Onza',
-  'TNE': 'Tonelada',
-  'WSD': 'Servicio',
-  'BX':  'Caja',
-  'PK':  'Paquete',
-  'SET': 'Juego / Set',
-  'DZN': 'Docena',
-  'FOT': 'Pie',
-  'FTK': 'Pie cuadrado',
-  'FTQ': 'Pie cúbico',
-  'INH': 'Pulgada',
-  'BO':  'Botella',
-  'JR':  'Tarro',
-  'Z3':  'Barril',
-  'GL':  'Galón',
-  'GN':  'Galón bruto'
-};
-
-function formatUnitOfMeasure(code: string): string {
-  if (!code) return 'Unidad';
-  const clean = String(code).trim().toUpperCase();
-  return DIAN_UNITS_MAP[clean] || (clean === 'UND' ? 'Unidad' : code);
-}
+import {
+  IMPORT_STATUS,
+  INCOTERMS,
+  CURRENCIES,
+  TRANSPORTS,
+  CONTAINER_TYPES,
+  ContainerPlanItem,
+  formatUnitOfMeasure,
+  parseCOPText,
+  IMPORT_CONCEPTS_META,
+} from './importaciones/constants';
+import { openImpConfirmDialog, openImpPromptDialog } from './importaciones/ui-dialogs';
+import { openImpLineDrawer } from './importaciones/line-drawer';
 
 let lastComputedGrandTotalCOP: number = 0;
-
-function parseCOPText(text: string | null | undefined): number {
-  if (!text) return 0;
-  const clean = text.replace(/[^0-9,\.-]/g, '').trim();
-  if (clean.includes(',') && clean.includes('.')) {
-    return parseFloat(clean.replace(/\./g, '').replace(',', '.')) || 0;
-  }
-  if (clean.includes(',')) {
-    return parseFloat(clean.replace(',', '.')) || 0;
-  }
-  return parseFloat(clean) || 0;
-}
-
-const IMPORT_CONCEPTS_META: Record<string, { label: string; puc: string; name: string; icon: string; iconColor: string; iconBg: string }> = {
-  fob: { label: '1. FOB Mercancía', puc: '220505', name: 'Proveedores del Exterior', icon: 'fas fa-ship', iconColor: 'text-indigo-600', iconBg: 'bg-indigo-50' },
-  freight: { label: '2. Flete Internacional', puc: '233545', name: 'Costos y Gastos Fletes', icon: 'fas fa-plane-departure', iconColor: 'text-sky-600', iconBg: 'bg-sky-50' },
-  insurance: { label: '3. Seguro Internacional', puc: '233555', name: 'Seguros y Pólizas Int.', icon: 'fas fa-shield-alt', iconColor: 'text-amber-600', iconBg: 'bg-amber-50' },
-  customs: { label: '4. Aduana / DIAN / SIA', puc: '233595', name: 'Agenciamiento Aduanero y Aranceles', icon: 'fas fa-building-columns', iconColor: 'text-purple-600', iconBg: 'bg-purple-50' },
-  local_carrier: { label: '5. Transporte Local', puc: '233545', name: 'Acarreos y Fletes Terrestres Locales', icon: 'fas fa-truck', iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50' },
-  local_other: { label: '6. Otros Gastos Portuarios', puc: '233595', name: 'Gastos Portuarios y Bodegaje', icon: 'fas fa-box', iconColor: 'text-orange-600', iconBg: 'bg-orange-50' },
-  bank_fees: { label: '7. Gastos Bancarios / Comisiones', puc: '530515', name: 'Comisiones y Gastos Bancarios Int.', icon: 'fas fa-landmark', iconColor: 'text-rose-600', iconBg: 'bg-rose-50' },
-  capitalization: { label: '8. Cierre y Capitalización a Bodega', puc: '143501', name: 'Mercancías no Fabricadas por la Empresa', icon: 'fas fa-warehouse', iconColor: 'text-emerald-700', iconBg: 'bg-emerald-100' },
-};
 
 function renderStageAccountingViewer({
   stageKey,
@@ -291,9 +219,16 @@ async function _loadImportacionesPage(c: HTMLElement) {
   c.innerHTML = `
     <!-- KPIs -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Gestión de Importaciones</h3>
-        <p class="text-sm" style="color:#6B7280">Planifica compras internacionales, controla el tránsito, nacionaliza aduanas y liquida costos de importación.</p>
+        <span class="badge badge-blue text-[11px] font-semibold">DIAN · VUCE</span>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Gestión de Importaciones',
+          normative: 'NIC 2 · Costeo de Importaciones',
+          whatIs: 'Control integral de compras internacionales: pedido, tránsito marítimo/aéreo, aduana y liquidación de costos.',
+          purpose: 'Prorratear fletes, seguros, aranceles y gastos portuarios al costo unitario real del inventario.',
+          howItWorks: 'Crea el expediente, registra facturas comerciales, vincula asientos en tránsito y cierra la liquidación.',
+        })}
       </div>
       <div class="flex flex-wrap gap-2">
         <button type="button" class="btn btn-outline text-xs" onclick="(window as any).navigate('preliquidaciones')" title="Abrir simulador de viabilidad y preliquidación"><i class="fas fa-calculator text-indigo-600"></i> Preliquidación & Viabilidad</button>
@@ -310,7 +245,7 @@ async function _loadImportacionesPage(c: HTMLElement) {
     </div>
 
     <!-- Filtros -->
-    <div class="bg-white rounded-2xl border p-3 mb-4 flex flex-wrap gap-3 items-center" style="border-color:#F0F0F0">
+    <div class="imp-surface rounded-2xl p-3 mb-4 flex flex-wrap gap-3 items-center">
       <input id="imp-q" class="form-input flex-1 min-w-48" placeholder="Buscar por número, proveedor o B/L...">
       <select id="imp-status-f" class="form-input" style="max-width:180px">
         <option value="">Todos los estados</option>
@@ -323,7 +258,7 @@ async function _loadImportacionesPage(c: HTMLElement) {
     </div>
 
     <!-- Tabla -->
-    <div class="bg-white rounded-2xl border overflow-hidden" style="border-color:#F0F0F0">
+    <div class="imp-surface rounded-2xl overflow-hidden">
       <div class="overflow-x-auto">
         <table class="data-table" id="imp-table">
           <thead>
@@ -367,7 +302,7 @@ async function _loadImportacionesPage(c: HTMLElement) {
 
 function importKpi(title: string, value: any, icon: string, color: string, bg: string) {
   return `
-    <div class="stat-card" style="background:#F5F3FF;border:1px solid #DDD6FE;border-radius:14px;padding:16px 18px;box-shadow:0 1px 3px rgba(124,58,237,0.04);transition:all .2s ease">
+    <div class="imp-kpi-card">
       <div class="flex items-center justify-between gap-2 mb-2">
         <span class="text-[11px] font-bold uppercase tracking-wider text-purple-900/75">${title}</span>
         <div class="w-8 h-8 rounded-lg flex items-center justify-center text-xs flex-shrink-0" style="color:${color};background:${bg}">
@@ -632,6 +567,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
   };
 
   let localStageExpenses: Record<string, any[]> = {};
+  let localContainers: ContainerPlanItem[] = [];
 
   if (importId) {
     const [impRes, linesRes, invsRes, palletsRes, lotsRes] = await Promise.all([
@@ -668,6 +604,21 @@ async function openImportForm(importId: string | null = null, onDone: any = null
   );
   if (imp) {
     imp.is_consolidated = isImportConsolidated;
+  }
+
+  // Cargar o inicializar estructura multi-contenedor
+  if (imp?.containers_detail) {
+    try {
+      const parsedCont = typeof imp.containers_detail === 'string' ? JSON.parse(imp.containers_detail) : imp.containers_detail;
+      if (Array.isArray(parsedCont)) {
+        localContainers = parsedCont.map((c: any) => ({
+          type: String(c.type || '40HC'),
+          qty: Math.max(0, Number(c.qty) || 0)
+        })).filter((c: ContainerPlanItem) => c.qty > 0);
+      }
+    } catch (_) {
+      localContainers = [];
+    }
   }
 
   // Cargar o inicializar estructura multi-línea para cada etapa
@@ -820,13 +771,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           </div>
 
           <div class="form-group">
-            <div class="flex items-center justify-between">
-              <label class="form-label font-bold mb-0">Tasa Cambio Base (COP) <span style="color:#EF4444">*</span></label>
-              <button type="button" class="text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer border-0 bg-transparent p-0" onclick="window.impSyncGeneralTrmToStages()" title="Copiar esta TRM base a Flete, Seguro y Aduana">
-                <i class="fas fa-arrows-rotate mr-0.5"></i> Replicar a rubros
-              </button>
-            </div>
-            <input type="number" id="imp-exchange-rate" class="form-input mt-1 font-mono font-bold" min="1" step="0.01" value="${imp?.exchange_rate || '4000.00'}" oninput="window.impRecalcTotals()">
+            <label class="form-label font-bold">Tasa Cambio Base (COP) <span style="color:#EF4444">*</span></label>
+            <input type="number" id="imp-exchange-rate" class="form-input font-mono font-bold" min="1" step="0.01" value="${imp?.exchange_rate || '4000.00'}" oninput="window.impRecalcTotals()">
           </div>
 
           <div class="form-group">
@@ -936,6 +882,23 @@ async function openImportForm(importId: string | null = null, onDone: any = null
             <p class="text-[10px] mt-1 text-gray-500" id="file-bl-status"></p>
           </div>
         </div>
+
+        <!-- Contenedores Esperados (Multi-Contenedor) -->
+        <div class="mt-4 pt-3 border-t border-slate-200">
+          <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+            <div>
+              <span class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <i class="fas fa-container-storage text-indigo-600"></i> Contenedores Esperados en el Embarque
+              </span>
+              <p class="text-[11px] text-slate-500">Registra uno o varios tipos de contenedor para planificar cubicaje y recepción en bodega.</p>
+            </div>
+            <button type="button" class="btn btn-outline btn-xs imp-touch-target text-indigo-700 border-indigo-200 hover:bg-indigo-50" onclick="window.impAddContainerRow()">
+              <i class="fas fa-plus mr-1"></i> Agregar Contenedor
+            </button>
+          </div>
+          <div id="imp-containers-body" class="space-y-2"></div>
+          <div id="imp-containers-summary" class="mt-2"></div>
+        </div>
       </div>
 
       <!-- 3. Cumplimiento Aduanero (DIAN / VUCE) -->
@@ -1020,7 +983,12 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         </div>
         <div class="flex items-center justify-between px-4 py-2 flex-wrap gap-2" style="background:#F9FAFB;border-bottom:1px solid #E5E7EB">
           <span class="text-sm font-semibold" style="color:#0D2137"><i class="fas fa-boxes-packing mr-1 text-blue-700"></i> Mercancía de Importación</span>
-          <div class="flex gap-2 items-center">
+          <div class="flex gap-2 items-center flex-wrap">
+            <button type="button" id="btn-imp-manifest-manager" class="btn btn-outline btn-xs text-amber-800 border-amber-300 bg-amber-50/70 hover:bg-amber-100 flex items-center gap-1.5 font-semibold" onclick="window.impOpenManifestManager()" title="Cargar un manifiesto/declaración DIAN y distribuirlo a múltiples líneas en 1 clic">
+              <i class="fas fa-file-shield text-amber-600"></i>
+              <span>Gestor de Manifiestos</span>
+              <span id="badge-imp-manifest-coverage" class="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-200/70 text-amber-950 font-bold">0/0</span>
+            </button>
             <input type="file" id="file-import-excel" accept=".xlsx, .xls, .csv" style="display:none" onchange="window.impHandleExcelImport(this.files)">
             <button type="button" class="btn btn-outline btn-xs text-blue-700 border-blue-300 hover:bg-blue-50 flex items-center gap-1" onclick="document.getElementById('file-import-excel').click()" title="Cargar lista de productos desde Excel / CSV">
               <i class="fas fa-file-excel text-green-600"></i> Cargar desde Excel
@@ -2047,6 +2015,101 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     (window as any).impRenderStageTable(stg);
   });
 
+  // --- Gestión Multi-Contenedor (Tipo y Cantidad Esperada) ---
+  let lastTotalLineCbm = 0;
+
+  (window as any).impUpdateContainersOccupancy = function(totalCbmOverride?: number) {
+    if (typeof totalCbmOverride === 'number') {
+      lastTotalLineCbm = totalCbmOverride;
+    }
+    const summaryEl = document.getElementById('imp-containers-summary');
+    if (!summaryEl) return;
+
+    const valid = localContainers.filter(c => c.qty > 0);
+    if (!valid.length) {
+      summaryEl.innerHTML = `<span class="text-[11px] text-slate-400 italic">Sin contenedores asignados (opcional).</span>`;
+      return;
+    }
+
+    let totalQty = 0;
+    let totalTeu = 0;
+    let totalCapCbm = 0;
+    valid.forEach(c => {
+      const meta = CONTAINER_TYPES.find(t => t.code === c.type);
+      totalQty += c.qty;
+      if (meta) {
+        totalTeu += c.qty * meta.teu;
+        totalCapCbm += c.qty * meta.cbmCapacity;
+      }
+    });
+
+    const occPct = totalCapCbm > 0 ? Math.min(999, Math.round((lastTotalLineCbm / totalCapCbm) * 100)) : 0;
+    const occColor = totalCapCbm <= 0 ? 'text-slate-600' : (occPct > 100 ? 'text-rose-700 font-extrabold' : occPct >= 75 ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold');
+
+    summaryEl.innerHTML = `
+      <div class="imp-surface rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+          <span><strong>Total Contenedores:</strong> <span class="font-mono text-indigo-700 font-bold">${totalQty}</span></span>
+          ${totalTeu > 0 ? `<span class="text-slate-500">|</span><span><strong>TEUs:</strong> <span class="font-mono font-semibold">${totalTeu}</span></span>` : ''}
+          ${totalCapCbm > 0 ? `<span class="text-slate-500">|</span><span><strong>Capacidad Ref.:</strong> <span class="font-mono font-semibold">${totalCapCbm} m³</span></span>` : ''}
+        </div>
+        ${totalCapCbm > 0 ? `
+          <div class="${occColor}">
+            Ocupación Cubicaje: <span class="font-mono">${lastTotalLineCbm.toFixed(2)} / ${totalCapCbm} m³ (${occPct}%)</span>
+            ${occPct > 100 ? ' ⚠️ Excede capacidad' : ''}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  };
+
+  (window as any).impRenderContainers = function() {
+    const body = document.getElementById('imp-containers-body');
+    if (!body) return;
+    if (!localContainers.length) {
+      body.innerHTML = '';
+      (window as any).impUpdateContainersOccupancy();
+      return;
+    }
+
+    body.innerHTML = localContainers.map((c, idx) => `
+      <div class="flex flex-wrap items-center gap-2 imp-surface rounded-lg p-2">
+        <div class="flex-1 min-w-[200px]">
+          <select class="form-input text-xs py-1 h-8 w-full" onchange="window.impUpdateContainerRow(${idx}, 'type', this.value)">
+            ${CONTAINER_TYPES.map(t => `<option value="${t.code}" ${c.type === t.code ? 'selected' : ''}>${t.label}${t.cbmCapacity > 0 ? ` · ~${t.cbmCapacity} m³` : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="w-28">
+          <input type="number" min="1" step="1" class="form-input text-xs py-1 h-8 text-right font-mono font-bold w-full" value="${c.qty}" placeholder="Cant." oninput="window.impUpdateContainerRow(${idx}, 'qty', parseFloat(this.value) || 0)">
+        </div>
+        <button type="button" class="btn btn-outline btn-xs text-rose-600 border-rose-200 hover:bg-rose-50 imp-touch-target" title="Quitar contenedor" onclick="window.impRemoveContainerRow(${idx})">
+          <i class="fas fa-trash-can"></i>
+        </button>
+      </div>
+    `).join('');
+
+    (window as any).impUpdateContainersOccupancy();
+  };
+
+  (window as any).impAddContainerRow = function() {
+    localContainers.push({ type: '40HC', qty: 1 });
+    (window as any).impRenderContainers();
+  };
+
+  (window as any).impRemoveContainerRow = function(idx: number) {
+    localContainers.splice(idx, 1);
+    (window as any).impRenderContainers();
+  };
+
+  (window as any).impUpdateContainerRow = function(idx: number, field: 'type' | 'qty', val: any) {
+    if (!localContainers[idx]) return;
+    if (field === 'type') localContainers[idx].type = String(val || '40HC');
+    else localContainers[idx].qty = Math.max(0, Number(val) || 0);
+    (window as any).impUpdateContainersOccupancy();
+  };
+
+  (window as any).impRenderContainers();
+
   (window as any).impHandleFileSelect = function(key: string, files: FileList | null) {
     if (!files || !files.length) return;
     const file = files[0];
@@ -2331,31 +2394,13 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     (window as any).impRecalcTotals();
   };
 
-  // Replicar TRM general a los rubros que la requieran
-  (window as any).impSyncGeneralTrmToStages = function() {
-    const baseTrm = (document.getElementById('imp-exchange-rate') as HTMLInputElement)?.value;
-    if (!baseTrm) return;
-    const fTrm = document.getElementById('imp-freight-trm') as HTMLInputElement;
-    const iTrm = document.getElementById('imp-insurance-trm') as HTMLInputElement;
-    const cTrm = document.getElementById('imp-customs-trm') as HTMLInputElement;
-    const dianTrm = document.getElementById('imp-dian-trm') as HTMLInputElement;
-    const stageFobTrm = document.getElementById('imp-stage-fob-trm') as HTMLInputElement;
-    if (fTrm) fTrm.value = baseTrm;
-    if (iTrm) iTrm.value = baseTrm;
-    if (cTrm) cTrm.value = baseTrm;
-    if (dianTrm && !dianTrm.value) dianTrm.value = baseTrm;
-    if (stageFobTrm) stageFobTrm.value = baseTrm;
-    (window as any).impRecalcTotals();
-    (window as any).showToast('TRM base replicada a rubros de flete, seguro y aduana.', 'info');
-  };
-
   // Helpers para control de Lotes en línea
   (window as any).impUpdateLineLotStatus = function(idx: number) {
     const tr = document.getElementById(`imp-row-${idx}`);
     if (!tr) return;
     const qtyInput = document.getElementById(`impl-qty-${idx}`) as HTMLInputElement;
     const currentQty = parseFloat(qtyInput?.value || '0');
-    const unit = tr.getAttribute('data-prod-unit') || 'UND';
+    const unit = formatUnitOfMeasure(tr.getAttribute('data-prod-unit') || 'UND');
     const btn = document.getElementById(`btn-toggle-lot-${idx}`);
     const lbl = document.getElementById(`lbl-lot-btn-${idx}`);
     const legacyInput = document.getElementById(`impl-lot-${idx}`) as HTMLInputElement;
@@ -2410,24 +2455,14 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     (window as any).impUpdateLineLotStatus(idx);
   };
 
-  // Helper para control de Pesos y Medidas en línea
+  // Helper para control de Pesos y Medidas en línea (abre Drawer lateral web-design-system)
   (window as any).impTogglePesosFields = function(idx: number) {
-    const wrap = document.getElementById(`wrap-pesos-fields-${idx}`);
-    if (wrap) {
-      wrap.classList.toggle('hidden');
-      if (!wrap.classList.contains('hidden')) {
-        const netInput = document.getElementById(`impl-peso-neto-${idx}`) as HTMLInputElement;
-        netInput?.focus();
-      }
-    }
+    openImpLineDrawer(idx, 'pesos');
   };
 
-  // Helper para control de Manifiesto / PDF de importación en línea
+  // Helper para control de Manifiesto / PDF de importación en línea (abre Drawer lateral web-design-system)
   (window as any).impToggleManifFields = function(idx: number) {
-    const wrap = document.getElementById(`wrap-manif-fields-${idx}`);
-    if (wrap) {
-      wrap.classList.toggle('hidden');
-    }
+    openImpLineDrawer(idx, 'aduana');
   };
 
   (window as any).impUpdateLinePesosStatus = function(idx: number) {
@@ -2456,15 +2491,15 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     if (!tr) return;
     const qtyInput = document.getElementById(`impl-qty-${idx}`) as HTMLInputElement;
     const currentQty = parseFloat(qtyInput?.value || '0');
-    const unit = tr.getAttribute('data-prod-unit') || 'UND';
+    const unit = formatUnitOfMeasure(tr.getAttribute('data-prod-unit') || 'UND');
     const btn = document.getElementById(`btn-pallet-${idx}`);
     const lbl = document.getElementById(`lbl-pallet-${idx}`);
     if (!btn || !lbl) return;
 
     const pcs = localPalletConfigs[idx];
     if (pcs && pcs.length) {
-      const sumPlts = pcs.reduce((s: number, p: any) => s + (Number(p.pallet_qty) || 0), 0);
-      const sumUnits = pcs.reduce((s: number, p: any) => s + ((Number(p.pallet_qty) || 0) * (Number(p.boxes_per_pallet) || 0) * (Number(p.units_per_box) || 1)), 0);
+      const sumPlts = Math.round(pcs.reduce((s: number, p: any) => s + (Number(p.pallet_qty) || 0), 0) * 1000) / 1000;
+      const sumUnits = Math.round(pcs.reduce((s: number, p: any) => s + ((Number(p.pallet_qty) || 0) * (Number(p.boxes_per_pallet) || 0) * (Number(p.units_per_box) || 1)), 0) * 1000) / 1000;
       
       if (Math.abs(sumUnits - currentQty) < 0.001) {
         lbl.textContent = `${sumPlts} plts (${sumUnits} ${unit}) ✓`;
@@ -2521,9 +2556,9 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
     const baseNetWeight = productObj?.peso_neto ?? 0;
     const baseGrossWeight = productObj?.peso_bruto ?? 0;
-    const baseLargoCm = preloadedLine?.largo_cm ?? productObj?.largo_cm ?? 0;
-    const baseAnchoCm = preloadedLine?.ancho_cm ?? productObj?.ancho_cm ?? 0;
-    const baseAltoCm = preloadedLine?.alto_cm ?? productObj?.alto_cm ?? 0;
+    const baseLargoCm = (Number(preloadedLine?.largo_cm) > 0 ? Number(preloadedLine.largo_cm) : Number(productObj?.largo_cm)) || 0;
+    const baseAnchoCm = (Number(preloadedLine?.ancho_cm) > 0 ? Number(preloadedLine.ancho_cm) : Number(productObj?.ancho_cm)) || 0;
+    const baseAltoCm = (Number(preloadedLine?.alto_cm) > 0 ? Number(preloadedLine.alto_cm) : Number(productObj?.alto_cm)) || 0;
 
     const isConsolidated = (document.getElementById('imp-is-consolidated') as HTMLInputElement)?.checked ?? isImportConsolidated;
 
@@ -2558,13 +2593,14 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     tr.setAttribute('data-base-largo-cm', String(baseLargoCm));
     tr.setAttribute('data-base-ancho-cm', String(baseAnchoCm));
     tr.setAttribute('data-base-alto-cm', String(baseAltoCm));
+    tr.setAttribute('data-manifest-file', manifestFile);
     
     tr.innerHTML = `
       <td>
         <div class="flex flex-col">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[10px] font-mono text-gray-400 flex-shrink-0">[${(window as any).esc(productCode || 'S/C')}]</span>
-            <span class="text-xs font-bold text-gray-900 leading-tight block" title="${(window as any).esc(productName)}">${(window as any).esc(productName)}</span>
+            <span class="px-2 py-0.5 rounded-md bg-indigo-950 text-white font-mono text-[11px] font-bold tracking-wide flex-shrink-0 shadow-2xs">${(window as any).esc(productCode || 'S/C')}</span>
+            <span class="imp-line-prod-name text-xs font-bold text-gray-900 leading-tight block" title="${(window as any).esc(productName)}">${(window as any).esc(productName)}</span>
             ${productObj?.visto_bueno_required ? `
               <span class="badge badge-red text-[9px] py-0.5 px-1.5 ml-1 animate-pulse" style="font-size:9px" title="Requiere Visto Bueno ante ${productObj.visto_bueno_entidad} - Registro: ${productObj.registro_sanitario || 'Sin Registro'}">⚠️ V.B. ${productObj.visto_bueno_entidad}</span>
             ` : ''}
@@ -2604,11 +2640,11 @@ async function openImportForm(importId: string | null = null, onDone: any = null
             <div class="grid grid-cols-2 gap-2 text-[10px]">
               <div>
                 <span class="text-[9px] text-emerald-900 font-bold uppercase block">Peso Neto Tot (Kg):</span>
-                <input type="number" step="0.01" min="0" id="impl-peso-neto-${idx}" class="form-input text-[10px] font-mono py-0.5 px-1.5 h-6 bg-white text-right font-semibold" value="${preloadedLine?.peso_neto_total ?? (productObj?.peso_neto ? (productObj.peso_neto * initQty).toFixed(2) : '0.00')}" oninput="this.dataset.overridden='true'; window.impUpdateLinePesosStatus(${idx}); window.impRecalcTotals();">
+                <input type="number" step="0.01" min="0" id="impl-peso-neto-${idx}" class="form-input text-[10px] font-mono py-0.5 px-1.5 h-6 bg-white text-right font-semibold" ${preloadedLine?.peso_neto_total != null && Number(preloadedLine.peso_neto_total) > 0 ? 'data-overridden="true"' : ''} value="${preloadedLine?.peso_neto_total ?? (productObj?.peso_neto ? (productObj.peso_neto * initQty).toFixed(2) : '0.00')}" oninput="this.dataset.overridden='true'; window.impUpdateLinePesosStatus(${idx}); window.impRecalcTotals();">
               </div>
               <div>
                 <span class="text-[9px] text-emerald-900 font-bold uppercase block">Peso Bruto Tot (Kg):</span>
-                <input type="number" step="0.01" min="0" id="impl-peso-bruto-${idx}" class="form-input text-[10px] font-mono py-0.5 px-1.5 h-6 bg-white text-right font-semibold" value="${preloadedLine?.peso_bruto_total ?? (productObj?.peso_bruto ? (productObj.peso_bruto * initQty).toFixed(2) : '0.00')}" oninput="this.dataset.overridden='true'; window.impUpdateLinePesosStatus(${idx}); window.impRecalcTotals();">
+                <input type="number" step="0.01" min="0" id="impl-peso-bruto-${idx}" class="form-input text-[10px] font-mono py-0.5 px-1.5 h-6 bg-white text-right font-semibold" ${preloadedLine?.peso_bruto_total != null && Number(preloadedLine.peso_bruto_total) > 0 ? 'data-overridden="true"' : ''} value="${preloadedLine?.peso_bruto_total ?? (productObj?.peso_bruto ? (productObj.peso_bruto * initQty).toFixed(2) : '0.00')}" oninput="this.dataset.overridden='true'; window.impUpdateLinePesosStatus(${idx}); window.impRecalcTotals();">
               </div>
             </div>
             <div class="grid grid-cols-4 gap-1 text-[9px]">
@@ -2626,7 +2662,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
               </div>
               <div>
                 <span class="text-[8px] text-gray-600 uppercase block">CBM Tot</span>
-                <input type="number" step="0.0001" min="0" id="impl-cbm-${idx}" class="form-input text-[9px] font-mono p-0.5 h-5 bg-white text-right" value="${preloadedLine?.cubic_meters_total ?? '0.0000'}" oninput="this.dataset.overridden='true';">
+                <input type="number" step="0.0001" min="0" id="impl-cbm-${idx}" class="form-input text-[9px] font-mono p-0.5 h-5 bg-white text-right" ${preloadedLine?.cubic_meters_total != null && Number(preloadedLine.cubic_meters_total) > 0 ? 'data-overridden="true"' : ''} value="${preloadedLine?.cubic_meters_total != null && Number(preloadedLine.cubic_meters_total) > 0 ? Number(preloadedLine.cubic_meters_total).toFixed(4) : '0.0000'}" oninput="this.dataset.overridden='true'; window.impRecalcTotals();">
               </div>
             </div>
           </div>
@@ -2818,7 +2854,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         : 0;
 
       const cbmInput = document.getElementById(`impl-cbm-${idx}`) as HTMLInputElement;
-      if (cbmInput && cbmInput.value === '0.0000' && lineCbm > 0) {
+      if (cbmInput && lineCbm > 0 && cbmInput.dataset.overridden !== 'true') {
         cbmInput.value = lineCbm.toFixed(4);
       }
 
@@ -2872,9 +2908,15 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     const fobTx = isInverseMode ? (linkedTxLines || []).find((l: any) => l.import_concept === 'fob') : null;
     const effectiveTrm = Number(fobTx?.import_trm) || exchangeRate || 1;
 
-    // Inmutabilidad del precio FOB: Cada línea conserva su precio unitario original digitado por el usuario
+    // En Modo Inverso, el FOB en COP de cada línea debe prorratearse desde totalFOBCop (valor real contabilizado),
+    // manteniendo consistencia exacta entre la vista en vivo y saveImport.
     rowDataList.forEach(r => {
-      r.lineFOBCop = r.qty * r.price * exchangeRate;
+      if (isInverseMode && totalFOBCop > 0) {
+        const fobShare = totalFOB > 0 ? (r.rawFob / totalFOB) : (1 / (rowDataList.length || 1));
+        r.lineFOBCop = totalFOBCop * fobShare;
+      } else {
+        r.lineFOBCop = r.qty * r.price * exchangeRate;
+      }
     });
 
     // Calcular costos prorrateados y totales por línea
@@ -2889,7 +2931,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
       }
 
       const proratedCost = factor * totalExpensesToProrateCOP;
-      const arancelAmount = r.lineFOBCop * (r.arancelRate / 100);
+      // En Modo Inverso, el arancel real pagado a la DIAN ya viene contabilizado en la etapa 'customs' (4. Aduana / DIAN / SIA)
+      const arancelAmount = isInverseMode ? 0 : (r.lineFOBCop * (r.arancelRate / 100));
       const lineTotalCOP = r.lineFOBCop + proratedCost + arancelAmount;
       const unitCostCOP = r.qty > 0 ? (lineTotalCOP / r.qty) : 0;
 
@@ -2910,6 +2953,10 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
     const grandTotalCOP = totalFOBCop + totalExpensesToProrateCOP + arancelTotalCOP;
     lastComputedGrandTotalCOP = grandTotalCOP;
+
+    if (typeof (window as any).impUpdateContainersOccupancy === 'function') {
+      (window as any).impUpdateContainersOccupancy(totalVolume);
+    }
 
     // Update global inputs/labels
     const fobTotalInput = document.getElementById('imp-fob-total') as HTMLInputElement;
@@ -3234,7 +3281,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
       rows.forEach((tr: any) => {
         const badge = tr.querySelector('.badge-red');
         if (badge) {
-          const prodName = tr.querySelector('.truncate')?.textContent || 'Producto';
+          const prodName = tr.querySelector('.imp-line-prod-name')?.textContent || tr.querySelector('.truncate')?.textContent || 'Producto';
           const title = badge.getAttribute('title') || `Requiere visto bueno`;
           activeVbs.push(`<strong>${prodName}</strong>: ${title}`);
         }
@@ -3246,6 +3293,10 @@ async function openImportForm(importId: string | null = null, onDone: any = null
       } else {
         vbAlertsWrap.classList.add('hidden');
       }
+    }
+
+    if (typeof (window as any).impUpdateManifestCoverage === 'function') {
+      (window as any).impUpdateManifestCoverage();
     }
   };
 
@@ -3568,8 +3619,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     document.body.appendChild(overlay);
 
     initTerceroDynamicPicker({
-      id: 'inv-modal-supplier',
-      value: inv?.supplier_id || inv?.third_party_id || ''
+      id: 'inv-modal-supplier'
     });
 
     overlay.querySelector('#inv-modal-close')?.addEventListener('click', () => overlay.remove());
@@ -3672,7 +3722,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     const prodCode = tr.querySelector('.font-mono')?.textContent || '';
     const qtyInput = document.getElementById(`impl-qty-${lineIdx}`) as HTMLInputElement;
     let lineQty = parseFloat(qtyInput?.value || '0');
-    const unit = tr.getAttribute('data-prod-unit') || 'UND';
+    const unit = formatUnitOfMeasure(tr.getAttribute('data-prod-unit') || 'UND');
 
     const legacyLotInput = document.getElementById(`impl-lot-${lineIdx}`) as HTMLInputElement;
     const legacyMfgInput = document.getElementById(`impl-mfg-${lineIdx}`) as HTMLInputElement;
@@ -3733,7 +3783,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           <td class="p-2">
             <div class="relative flex items-center">
               <input type="number" class="form-input text-right font-bold w-28 p-1.5 pr-8 text-xs lot-field bg-white" data-field="qty" min="0.001" step="any" value="${qty}">
-              <span class="absolute right-1.5 text-[9px] font-bold text-slate-400 pointer-events-none uppercase">${(window as any).esc(unit)}</span>
+              <span class="absolute right-1.5 text-[9px] font-bold text-slate-400 pointer-events-none">${(window as any).esc(unit)}</span>
             </div>
           </td>
           <td class="p-2 text-right font-mono text-xs font-semibold text-slate-600 lot-sub-pct">${pct}%</td>
@@ -3832,7 +3882,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
     // Montaje del cascarón
     overlay.innerHTML = `
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-w-4xl w-full max-h-[90vh] animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-w-6xl w-full max-h-[90vh] animate-in fade-in zoom-in-95 duration-150">
         <div class="p-4 bg-gradient-to-r from-indigo-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between">
           <div class="flex items-center gap-3">
             <div class="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-200">
@@ -3865,7 +3915,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           <!-- Banner de Reconciliación -->
           <div id="lot-reconciliation-container"></div>
 
-          <div class="border rounded-xl overflow-hidden">
+          <div class="border rounded-xl overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
               <thead class="bg-slate-100 text-slate-700 font-semibold border-b">
                 <tr>
@@ -4025,7 +4075,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
     const currentLot = lotInput?.value || '';
     const qtyInput = document.getElementById(`impl-qty-${lineIdx}`) as HTMLInputElement;
     let lineQty = parseFloat(qtyInput?.value || '0');
-    const unit = tr.getAttribute('data-prod-unit') || 'UND';
+    const unit = formatUnitOfMeasure(tr.getAttribute('data-prod-unit') || 'UND');
     const cajasPallet = parseFloat(tr.getAttribute('data-prod-cajas-pallet') || '0') || 0;
     const undEmpaque = parseFloat(tr.getAttribute('data-prod-und-empaque') || '1') || 1;
 
@@ -4047,10 +4097,35 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
     let configs = localPalletConfigs[lineIdx] ? JSON.parse(JSON.stringify(localPalletConfigs[lineIdx])) : [];
     if (!configs.length) {
+      const baseGrossPerUnit = parseFloat(tr.getAttribute('data-base-peso-bruto') || '0') || 0;
+      const lineGrossTotal = parseFloat((document.getElementById(`impl-peso-bruto-${lineIdx}`) as HTMLInputElement)?.value || '0') || 0;
+      const lineLargoCm = parseFloat((document.getElementById(`impl-largo-cm-${lineIdx}`) as HTMLInputElement)?.value || '0') || parseFloat(tr.getAttribute('data-base-largo-cm') || '0') || 0;
+      const lineAnchoCm = parseFloat((document.getElementById(`impl-ancho-cm-${lineIdx}`) as HTMLInputElement)?.value || '0') || parseFloat(tr.getAttribute('data-base-ancho-cm') || '0') || 0;
+      const lineAltoCm = parseFloat((document.getElementById(`impl-alto-cm-${lineIdx}`) as HTMLInputElement)?.value || '0') || parseFloat(tr.getAttribute('data-base-alto-cm') || '0') || 0;
+
       if (lineQty > 0) {
         const uPerB = undEmpaque > 0 ? undEmpaque : 1;
         const totalBoxesNeeded = Math.ceil(lineQty / uPerB);
         const bPerP = (cajasPallet > 0) ? cajasPallet : totalBoxesNeeded;
+        const estimateWeightForBoxes = (boxesCount: number, fallbackKg: number) => {
+          if (lineGrossTotal > 0 && totalBoxesNeeded > 0) {
+            return Math.round(((lineGrossTotal / totalBoxesNeeded) * boxesCount) * 100) / 100;
+          }
+          if (baseGrossPerUnit > 0) {
+            return Math.round((baseGrossPerUnit * boxesCount * uPerB) * 100) / 100;
+          }
+          return fallbackKg;
+        };
+        const estimateHeightForBoxes = (boxesCount: number, fallbackCm: number, palletType = 'ESTANDAR_120x100') => {
+          if (lineLargoCm > 0 && lineAnchoCm > 0 && lineAltoCm > 0 && boxesCount > 0) {
+            const isEuro = palletType === 'EURO_120x80' || palletType === 'EUROPALLET_120x80';
+            const palletAreaCm2 = 120 * (isEuro ? 80 : 100);
+            const palletVolumeCm3 = lineLargoCm * lineAnchoCm * lineAltoCm * (boxesCount * uPerB);
+            const calcHeight = Math.round((palletVolumeCm3 / palletAreaCm2) * 10) / 10;
+            if (calcHeight > 0) return Math.max(10, calcHeight);
+          }
+          return fallbackCm;
+        };
 
         if (totalBoxesNeeded <= bPerP) {
           configs.push({
@@ -4058,8 +4133,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
             boxes_per_pallet: totalBoxesNeeded,
             units_per_box: uPerB,
             pallet_type: 'ESTANDAR_120x100',
-            height_cm: 150,
-            gross_weight_kg: 250,
+            height_cm: estimateHeightForBoxes(totalBoxesNeeded, 150),
+            gross_weight_kg: estimateWeightForBoxes(totalBoxesNeeded, 250),
             lot_number: defaultLot
           });
         } else {
@@ -4071,8 +4146,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
               boxes_per_pallet: bPerP,
               units_per_box: uPerB,
               pallet_type: 'ESTANDAR_120x100',
-              height_cm: 150,
-              gross_weight_kg: 250,
+              height_cm: estimateHeightForBoxes(bPerP, 150),
+              gross_weight_kg: estimateWeightForBoxes(bPerP, 250),
               lot_number: defaultLot
             });
           }
@@ -4082,8 +4157,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
               boxes_per_pallet: remBoxes,
               units_per_box: uPerB,
               pallet_type: 'ESTANDAR_120x100',
-              height_cm: 120,
-              gross_weight_kg: 150,
+              height_cm: estimateHeightForBoxes(remBoxes, 120),
+              gross_weight_kg: estimateWeightForBoxes(remBoxes, 150),
               lot_number: defaultLot
             });
           }
@@ -4129,7 +4204,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
       const uPerB = c.units_per_box !== undefined ? c.units_per_box : 1;
       const height = c.height_cm !== undefined ? c.height_cm : 120;
       const weight = c.gross_weight_kg !== undefined ? c.gross_weight_kg : 0;
-      const isEuro = c.pallet_type === 'EUROPALLET_120x80';
+      const isEuro = c.pallet_type === 'EURO_120x80' || c.pallet_type === 'EUROPALLET_120x80';
 
       const pQtyNum = parseNum(pQty);
       const bPerPNum = parseNum(bPerP);
@@ -4150,7 +4225,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           <td class="p-2">
             <div class="relative flex items-center">
               <input type="number" class="form-input text-right font-semibold w-24 p-1 pr-6 text-xs plt-field" data-field="units_per_box" min="0.0001" step="any" value="${uPerB}">
-              <span class="absolute right-1.5 text-[9px] font-bold text-slate-400 pointer-events-none uppercase">${(window as any).esc(unit)}</span>
+              <span class="absolute right-1.5 text-[9px] font-bold text-slate-400 pointer-events-none">${(window as any).esc(unit)}</span>
             </div>
           </td>
           <td class="p-2 text-right font-mono font-bold text-slate-700 plt-sub-boxes">${formatQty(subBoxes)}</td>
@@ -4167,9 +4242,11 @@ async function openImportForm(importId: string | null = null, onDone: any = null
             `}
           </td>
           <td class="p-2">
-            <select class="form-input text-xs p-1 plt-field" data-field="pallet_type">
+            <select class="form-input text-xs p-1 plt-field" data-field="pallet_type" style="min-width:148px">
               <option value="ESTANDAR_120x100" ${c.pallet_type === 'ESTANDAR_120x100' ? 'selected' : ''}>Estándar (120x100)</option>
-              <option value="EUROPALLET_120x80" ${c.pallet_type === 'EUROPALLET_120x80' ? 'selected' : ''}>Europallet (120x80)</option>
+              <option value="EURO_120x80" ${c.pallet_type === 'EURO_120x80' || c.pallet_type === 'EUROPALLET_120x80' ? 'selected' : ''}>Europallet (120x80)</option>
+              <option value="ESPECIAL" ${c.pallet_type === 'ESPECIAL' ? 'selected' : ''}>Especial</option>
+              <option value="PISO_SUELTO" ${c.pallet_type === 'PISO_SUELTO' ? 'selected' : ''}>Piso Suelto</option>
             </select>
           </td>
           <td class="p-2">
@@ -4202,7 +4279,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         const subBoxes = Math.round((pQty * bPerP) * 1000) / 1000;
         const subUnits = Math.round((subBoxes * uPerB) * 1000) / 1000;
         const height = parseNum(c.height_cm);
-        const isEuropallet = c.pallet_type === 'EUROPALLET_120x80';
+        const isEuropallet = c.pallet_type === 'EURO_120x80' || c.pallet_type === 'EUROPALLET_120x80';
         const cbmPerPallet = (1.2 * (isEuropallet ? 0.8 : 1.0) * (height / 100));
         const subCbm = cbmPerPallet * pQty;
         const subWeight = parseNum(c.gross_weight_kg) * pQty;
@@ -4298,7 +4375,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
     // Montaje del cascarón estático del modal (una sola vez)
     overlay.innerHTML = `
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-w-4xl w-full max-h-[90vh] animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-w-6xl w-full max-h-[90vh] animate-in fade-in zoom-in-95 duration-150">
         <div class="p-4 bg-gradient-to-r from-blue-900 to-indigo-950 text-white flex items-center justify-between">
           <div class="flex items-center gap-3">
             <div class="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-200">
@@ -4309,7 +4386,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
               <p class="text-xs text-blue-200/80">${(window as any).esc(prodCode)} — ${(window as any).esc(prodName)}</p>
               <div class="mt-1.5 flex items-center gap-2 flex-wrap text-xs">
                 <span class="bg-blue-800/80 px-2 py-0.5 rounded border border-blue-400/30 text-blue-100">
-                  Unidad de Medida: <strong class="font-mono uppercase text-white">${(window as any).esc(unit)}</strong>
+                  Unidad de Medida: <strong class="font-mono text-white">${(window as any).esc(unit)}</strong>
                 </span>
                 <span class="bg-blue-800/80 px-2 py-0.5 rounded border border-blue-400/30 text-blue-100">
                   Cantidad Cargada en Ítem: <strong class="font-mono text-white" id="plt-modal-line-qty-text">${formatQty(lineQty)} ${(window as any).esc(unit)}</strong>
@@ -4331,7 +4408,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           <!-- Banner de Reconciliación Dinámico -->
           <div id="plt-reconciliation-container"></div>
 
-          <div class="border rounded-xl overflow-hidden">
+          <div class="border rounded-xl overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
               <thead class="bg-slate-100 text-slate-700 font-semibold border-b">
                 <tr>
@@ -4342,7 +4419,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
                   <th class="p-2 text-right">Total ${(window as any).esc(unit)}</th>
                   <th class="p-2">Lote Asignado</th>
                   <th class="p-2">Tipo Estiba</th>
-                  <th class="p-2 text-right">Alto (cm)</th>
+                  <th class="p-2 text-right" title="Altura estimada por defecto (150 cm estiba completa / 120 cm parcial). Ajusta según ficha técnica.">Alto (cm) <i class="fas fa-circle-info text-slate-400 text-[10px]"></i></th>
                   <th class="p-2 text-right">CBM (m³)</th>
                   <th class="p-2 text-right">Peso/Estiba (Kg)</th>
                   <th class="p-2 text-center" style="width:40px"></th>
@@ -4524,7 +4601,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           const totalB = pQty * bPerP;
           const totalU = totalB * uPerB;
           const height = c.height_cm;
-          const isEuro = c.pallet_type === 'EUROPALLET_120x80';
+          const isEuro = c.pallet_type === 'EURO_120x80' || c.pallet_type === 'EUROPALLET_120x80';
           const cbm = (1.2 * (isEuro ? 0.8 : 1.0) * (height / 100)) * pQty;
           const wt = c.gross_weight_kg * pQty;
 
@@ -4538,8 +4615,13 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         // Actualizar inputs de la línea
         const cbmInput = document.getElementById(`impl-cbm-${lineIdx}`) as HTMLInputElement;
         const grossInput = document.getElementById(`impl-peso-bruto-${lineIdx}`) as HTMLInputElement;
+        const netInput = document.getElementById(`impl-peso-neto-${lineIdx}`) as HTMLInputElement;
+        const currentNetWeight = parseFloat(netInput?.value || '0');
 
-        if (cbmInput) cbmInput.value = sumCbm.toFixed(4);
+        if (cbmInput) {
+          cbmInput.value = sumCbm.toFixed(4);
+          cbmInput.dataset.overridden = 'true';
+        }
         if (grossInput) {
           grossInput.value = sumWeight.toFixed(2);
           grossInput.dataset.overridden = 'true';
@@ -4547,9 +4629,14 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
         // Actualizar botón y estado de estibas de la línea
         (window as any).impUpdateLinePalletStatus(lineIdx);
+        (window as any).impUpdateLinePesosStatus(lineIdx);
 
         (window as any).impRecalcTotals();
-        (window as any).showToast(`Palletizado aplicado: ${formatQty(sumPallets)} estibas, ${formatQty(sumBoxes)} cajas, ${formatQty(sumUnits)} ${unit}.`, 'success');
+        if (currentNetWeight > 0 && sumWeight < currentNetWeight) {
+          (window as any).showToast(`Atención: el Peso Bruto de estibas (${sumWeight.toFixed(2)} Kg) es menor que el Peso Neto actual (${currentNetWeight.toFixed(2)} Kg). Ajusta ambos pesos en "Pesos/Medidas".`, 'warning');
+        } else {
+          (window as any).showToast(`Palletizado aplicado: ${formatQty(sumPallets)} estibas, ${formatQty(sumBoxes)} cajas, ${formatQty(sumUnits)} ${unit}.`, 'success');
+        }
         overlay.remove();
         return;
       }
@@ -4557,6 +4644,310 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
     document.body.appendChild(overlay);
     renderTableBody();
+  };
+
+  // --- Gestor Centralizado de Manifiestos / Declaraciones DIAN ---
+  (window as any).impUpdateManifestCoverage = function() {
+    const badge = document.getElementById('badge-imp-manifest-coverage');
+    if (!badge) return;
+    const rows = Array.from(document.querySelectorAll('#imp-lines-body tr'));
+    const total = rows.length;
+    let covered = 0;
+    rows.forEach((tr: any, rowOrderIdx: number) => {
+      const idx = tr.id.split('-').pop();
+      const num = (document.getElementById(`impl-manifest-num-${idx}`) as HTMLInputElement)?.value?.trim();
+      const hasFile = Boolean(tr.getAttribute('data-manifest-file') || currentUploadedFiles[`manifest_file_${rowOrderIdx}`] || currentUploadedFiles[`manifest_file_${Number(idx) - 1}`]);
+      if (num || hasFile) covered++;
+    });
+    badge.textContent = `${covered}/${total}`;
+    if (total > 0 && covered === total) {
+      badge.className = 'px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-200 text-emerald-950 font-bold';
+    } else {
+      badge.className = 'px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-200/70 text-amber-950 font-bold';
+    }
+  };
+
+  (window as any).impOpenManifestManager = function() {
+    const rows = Array.from(document.querySelectorAll('#imp-lines-body tr')) as HTMLElement[];
+    if (!rows.length) {
+      (window as any).showToast('Agrega al menos un producto antes de gestionar manifiestos.', 'warning');
+      return;
+    }
+
+    const lineEntries = rows.map((tr, rowOrderIdx) => {
+      const idx = tr.id.split('-').pop() || '';
+      const code = tr.querySelector('.font-mono')?.textContent || '';
+      const name = tr.querySelector('.imp-line-prod-name')?.textContent || 'Producto';
+      const posArancel = (document.getElementById(`impl-pos-arancel-${idx}`) as HTMLInputElement)?.value?.trim() || '';
+      const manifNum = (document.getElementById(`impl-manifest-num-${idx}`) as HTMLInputElement)?.value?.trim() || '';
+      const hasPdf = Boolean(tr.getAttribute('data-manifest-file') || currentUploadedFiles[`manifest_file_${rowOrderIdx}`] || currentUploadedFiles[`manifest_file_${Number(idx) - 1}`]);
+      return { rowOrderIdx, idx, code, name, posArancel, manifNum, hasPdf };
+    });
+
+    // Agrupar subpartidas arancelarias disponibles
+    const nandinaCounts = new Map<string, number>();
+    lineEntries.forEach(le => {
+      const key = le.posArancel || 'SIN_PARTIDA';
+      nandinaCounts.set(key, (nandinaCounts.get(key) || 0) + 1);
+    });
+
+    // Resumen de manifiestos actuales
+    const currentManifestsMap = new Map<string, { count: number; withPdf: number }>();
+    lineEntries.forEach(le => {
+      if (le.manifNum) {
+        const cur = currentManifestsMap.get(le.manifNum) || { count: 0, withPdf: 0 };
+        cur.count++;
+        if (le.hasPdf) cur.withPdf++;
+        currentManifestsMap.set(le.manifNum, cur);
+      }
+    });
+
+    const defaultManifNum = (document.getElementById('imp-dian-declaracion-num') as HTMLInputElement)?.value?.trim() || '';
+    const esc = (window as any).esc || ((s: string) => String(s));
+
+    const existing = document.getElementById('imp-manifest-manager-overlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'imp-manifest-manager-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.7);backdrop-filter:blur(4px);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+    let selectedFile: File | null = null;
+
+    overlay.innerHTML = `
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-w-4xl w-full max-h-[90vh]">
+        <div class="p-4 bg-gradient-to-r from-amber-800 to-amber-950 text-white flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center text-amber-200">
+              <i class="fas fa-file-shield text-base"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-sm text-white">Gestor Centralizado de Manifiestos (DIAN)</h3>
+              <p class="text-xs text-amber-200/80">Sube el manifiesto una sola vez y distribúyelo a todas las líneas, por subpartida arancelaria o selección manual.</p>
+            </div>
+          </div>
+          <button type="button" class="text-amber-200 hover:text-white text-lg p-1" id="mm-close"><i class="fas fa-xmark"></i></button>
+        </div>
+
+        <div class="p-4 overflow-y-auto flex-1 space-y-4 text-xs">
+          ${currentManifestsMap.size > 0 ? `
+            <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+              <span class="text-[11px] font-bold text-slate-700 uppercase block mb-1.5">Manifiestos actualmente asignados en líneas</span>
+              <div class="flex flex-wrap gap-2">
+                ${Array.from(currentManifestsMap.entries()).map(([mNum, info]) => `
+                  <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-mono text-[11px] flex items-center gap-1.5">
+                    <i class="fas fa-file-invoice text-amber-600"></i>
+                    <strong>${esc(mNum)}</strong>
+                    <span class="text-slate-500">(${info.count} lín.${info.withPdf ? ` · ${info.withPdf} PDF` : ''})</span>
+                  </span>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Paso 1: Datos del Manifiesto -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 bg-amber-50/50 border border-amber-200 rounded-xl">
+            <div>
+              <label class="form-label text-xs font-bold text-amber-950">Nro. Manifiesto / Declaración DIAN <span class="text-red-500">*</span></label>
+              <input type="text" id="mm-manif-num" class="form-input font-mono font-bold bg-white" placeholder="Ej: 260500123456" value="${esc(defaultManifNum)}">
+            </div>
+            <div>
+              <label class="form-label text-xs font-bold text-amber-950">Archivo PDF / Soporte Único</label>
+              <div class="flex items-center gap-2">
+                <input type="file" id="mm-manif-file" accept="application/pdf,image/*" class="hidden">
+                <button type="button" id="mm-btn-file" class="btn btn-outline btn-sm bg-white flex-1 justify-start truncate">
+                  <i class="fas fa-upload mr-1.5 text-amber-600"></i>
+                  <span id="mm-file-label">Seleccionar PDF / Imagen...</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Paso 2: Modo de Distribución -->
+          <div class="space-y-3">
+            <label class="form-label text-xs font-bold text-slate-800 block">¿A qué productos deseas asignar este manifiesto?</label>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label class="flex items-center gap-2 p-2.5 rounded-xl border border-amber-400 bg-amber-50/60 cursor-pointer mm-mode-card" data-mode="all">
+                <input type="radio" name="mm-mode" value="all" checked class="accent-amber-600">
+                <div>
+                  <div class="font-bold text-slate-900">Todas las líneas</div>
+                  <div class="text-[10px] text-slate-500">1 manifiesto para toda la importación (${lineEntries.length})</div>
+                </div>
+              </label>
+              <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-white cursor-pointer mm-mode-card" data-mode="nandina">
+                <input type="radio" name="mm-mode" value="nandina" class="accent-amber-600">
+                <div>
+                  <div class="font-bold text-slate-900">Por Partida Arancelaria</div>
+                  <div class="text-[10px] text-slate-500">Agrupar por subpartida NANDINA</div>
+                </div>
+              </label>
+              <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-white cursor-pointer mm-mode-card" data-mode="manual">
+                <input type="radio" name="mm-mode" value="manual" class="accent-amber-600">
+                <div>
+                  <div class="font-bold text-slate-900">Selección Manual</div>
+                  <div class="text-[10px] text-slate-500">Elegir ítems con checkboxes</div>
+                </div>
+              </label>
+            </div>
+
+            <!-- Panel Modo Todas -->
+            <div id="mm-panel-all" class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+              <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-700 font-medium">
+                <input type="checkbox" id="mm-only-empty" class="accent-amber-600">
+                <span>Aplicar únicamente a líneas que aún no tengan número de manifiesto asignado</span>
+              </label>
+            </div>
+
+            <!-- Panel Modo Nandina -->
+            <div id="mm-panel-nandina" class="hidden p-3 bg-slate-50 border border-slate-200 rounded-xl">
+              <label class="form-label text-xs font-bold mb-1">Selecciona la Posición Arancelaria:</label>
+              <select id="mm-nandina-select" class="form-input font-mono text-xs bg-white">
+                ${Array.from(nandinaCounts.entries()).map(([nCode, cnt]) => `
+                  <option value="${esc(nCode)}">${nCode === 'SIN_PARTIDA' ? '— Líneas sin partida arancelaria —' : esc(nCode)} (${cnt} línea${cnt > 1 ? 's' : ''})</option>
+                `).join('')}
+              </select>
+            </div>
+
+            <!-- Panel Modo Manual -->
+            <div id="mm-panel-manual" class="hidden border border-slate-200 rounded-xl overflow-hidden">
+              <div class="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
+                <span class="font-bold text-slate-700">Selecciona las líneas destino:</span>
+                <div class="flex gap-2">
+                  <button type="button" id="mm-chk-all" class="text-blue-700 hover:underline font-semibold">Marcar todas</button>
+                  <span class="text-slate-300">|</span>
+                  <button type="button" id="mm-chk-empty" class="text-amber-700 hover:underline font-semibold">Solo sin manifiesto</button>
+                  <span class="text-slate-300">|</span>
+                  <button type="button" id="mm-chk-none" class="text-slate-600 hover:underline">Limpiar</button>
+                </div>
+              </div>
+              <div class="max-h-52 overflow-y-auto">
+                <table class="w-full text-xs text-left border-collapse">
+                  <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
+                    <tr>
+                      <th class="p-2 w-8"></th>
+                      <th class="p-2">Producto</th>
+                      <th class="p-2">Partida</th>
+                      <th class="p-2">Manifiesto Actual</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${lineEntries.map(le => `
+                      <tr class="border-b border-slate-100 hover:bg-amber-50/40">
+                        <td class="p-2 text-center">
+                          <input type="checkbox" class="mm-line-chk accent-amber-600" data-idx="${esc(le.idx)}" data-roworder="${le.rowOrderIdx}" ${!le.manifNum ? 'checked' : ''}>
+                        </td>
+                        <td class="p-2"><span class="font-mono text-slate-400 mr-1">${esc(le.code)}</span> <span class="font-semibold text-slate-800">${esc(le.name)}</span></td>
+                        <td class="p-2 font-mono text-slate-600">${esc(le.posArancel || '—')}</td>
+                        <td class="p-2 font-mono">${le.manifNum ? `<span class="text-emerald-700 font-bold">${esc(le.manifNum)}${le.hasPdf ? ' 📄' : ''}</span>` : '<span class="text-amber-600">Pendiente</span>'}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-4 bg-slate-100 border-t border-slate-200 flex justify-end gap-2">
+          <button type="button" class="btn btn-outline" id="mm-cancel">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="mm-apply">
+            <i class="fas fa-check-double mr-1"></i> Distribuir Manifiesto a Líneas
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+
+    const close = () => overlay.remove();
+    overlay.querySelector('#mm-close')?.addEventListener('click', close);
+    overlay.querySelector('#mm-cancel')?.addEventListener('click', close);
+
+    overlay.querySelector('#mm-btn-file')?.addEventListener('click', () => {
+      (overlay.querySelector('#mm-manif-file') as HTMLInputElement)?.click();
+    });
+    overlay.querySelector('#mm-manif-file')?.addEventListener('change', (e: any) => {
+      const f = e.target?.files?.[0] || null;
+      selectedFile = f;
+      const lbl = overlay.querySelector('#mm-file-label');
+      if (lbl) lbl.textContent = f ? `📄 ${f.name} (${Math.round(f.size / 1024)} KB)` : 'Seleccionar PDF / Imagen...';
+    });
+
+    const switchMode = (mode: string) => {
+      overlay.querySelectorAll('.mm-mode-card').forEach((card: any) => {
+        const active = card.getAttribute('data-mode') === mode;
+        card.className = `flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer mm-mode-card ${active ? 'border-amber-400 bg-amber-50/60' : 'border-slate-200 bg-white'}`;
+      });
+      overlay.querySelector('#mm-panel-all')?.classList.toggle('hidden', mode !== 'all');
+      overlay.querySelector('#mm-panel-nandina')?.classList.toggle('hidden', mode !== 'nandina');
+      overlay.querySelector('#mm-panel-manual')?.classList.toggle('hidden', mode !== 'manual');
+    };
+    overlay.querySelectorAll('input[name="mm-mode"]').forEach(r => {
+      r.addEventListener('change', (e: any) => switchMode(e.target.value));
+    });
+
+    overlay.querySelector('#mm-chk-all')?.addEventListener('click', () => {
+      overlay.querySelectorAll('.mm-line-chk').forEach((c: any) => { c.checked = true; });
+    });
+    overlay.querySelector('#mm-chk-none')?.addEventListener('click', () => {
+      overlay.querySelectorAll('.mm-line-chk').forEach((c: any) => { c.checked = false; });
+    });
+    overlay.querySelector('#mm-chk-empty')?.addEventListener('click', () => {
+      overlay.querySelectorAll('.mm-line-chk').forEach((c: any) => {
+        const idx = c.getAttribute('data-idx');
+        const entry = lineEntries.find(le => le.idx === idx);
+        c.checked = Boolean(entry && !entry.manifNum);
+      });
+    });
+
+    overlay.querySelector('#mm-apply')?.addEventListener('click', () => {
+      const manifNum = (overlay.querySelector('#mm-manif-num') as HTMLInputElement)?.value?.trim() || '';
+      if (!manifNum && !selectedFile) {
+        (window as any).showToast('Ingresa al menos el número de manifiesto o adjunta el archivo PDF.', 'warning');
+        return;
+      }
+
+      const mode = (overlay.querySelector('input[name="mm-mode"]:checked') as HTMLInputElement)?.value || 'all';
+      let targets: typeof lineEntries = [];
+      if (mode === 'all') {
+        const onlyEmpty = (overlay.querySelector('#mm-only-empty') as HTMLInputElement)?.checked;
+        targets = onlyEmpty ? lineEntries.filter(le => !le.manifNum) : lineEntries;
+      } else if (mode === 'nandina') {
+        const selNandina = (overlay.querySelector('#mm-nandina-select') as HTMLSelectElement)?.value;
+        targets = lineEntries.filter(le => (le.posArancel || 'SIN_PARTIDA') === selNandina);
+      } else {
+        const checkedIdxs = new Set(Array.from(overlay.querySelectorAll('.mm-line-chk:checked')).map((c: any) => c.getAttribute('data-idx')));
+        targets = lineEntries.filter(le => checkedIdxs.has(le.idx));
+      }
+
+      if (!targets.length) {
+        (window as any).showToast('No hay líneas destino que coincidan con el criterio seleccionado.', 'warning');
+        return;
+      }
+
+      targets.forEach(le => {
+        const numInput = document.getElementById(`impl-manifest-num-${le.idx}`) as HTMLInputElement;
+        if (numInput && manifNum) numInput.value = manifNum;
+
+        if (selectedFile) {
+          currentUploadedFiles[`manifest_file_${le.rowOrderIdx}`] = selectedFile;
+          const fileLbl = document.getElementById(`lbl-manifest-${Number(le.idx) - 1}`);
+          if (fileLbl) fileLbl.textContent = `✓ ${selectedFile.name.slice(0, 12)}...`;
+        }
+
+        const btn = document.getElementById(`btn-toggle-manif-${le.idx}`);
+        const lbl = document.getElementById(`lbl-manif-btn-${le.idx}`);
+        const activeNum = numInput?.value?.trim() || manifNum || le.manifNum;
+        if (lbl) lbl.textContent = activeNum ? `Manif: ${activeNum}${selectedFile || le.hasPdf ? ' 📄' : ''}` : '+ Manif/PDF';
+        if (btn && (activeNum || selectedFile || le.hasPdf)) {
+          btn.className = 'btn btn-outline btn-xs text-[10px] py-0.5 px-2 rounded-md bg-amber-50 text-amber-800 border-amber-300 font-bold';
+        }
+      });
+
+      (window as any).impUpdateManifestCoverage();
+      (window as any).showToast(`Manifiesto ${manifNum || '(PDF)'} asignado a ${targets.length} línea(s). Guarda la importación para persistir los cambios.`, 'success');
+      close();
+    });
   };
 
   // --- Causación Individual por Factura Comercial Consolidada ---
@@ -4594,7 +4985,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         amount: amountCOP,
         dueDate: inv.payment_due_date || inv.due_date,
         invoiceId: inv.id,
-        notes: `Causación FOB Factura Comercial ${inv.invoice_number} — Importación ${consecutive}`
+        comment: `Causación FOB Factura Comercial ${inv.invoice_number} — Importación ${consecutive}`
       });
 
       (window as any).showToast(`Causación contable y vencimiento generados para la factura ${inv.invoice_number}.`, 'success');
@@ -4631,7 +5022,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           onclick="window.impGlobalSelectProduct(${i})">
           <div class="flex items-center justify-between gap-3">
             <div class="flex items-center gap-2 min-w-0">
-              <span class="text-[9px] font-mono text-gray-400 flex-shrink-0">[${(window as any).esc(p.code || 'S/C')}]</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-800 text-white font-mono text-[11px] font-bold tracking-wide flex-shrink-0 shadow-2xs">${(window as any).esc(p.code || 'S/C')}</span>
               <span class="font-semibold text-gray-800 truncate">${(window as any).esc(p.name)}</span>
             </div>
             <div class="flex items-center gap-3 flex-shrink-0 text-right">
@@ -4664,7 +5055,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
     input.addEventListener('focus', () => {
       const q = input.value.trim().toLowerCase();
-      const filtered = !q ? products.slice(0, 40) : products.filter((p: any) => `${p.name} ${p.code}`.toLowerCase().includes(q)).slice(0, 40);
+      const filtered = !q ? products.slice(0, 40) : products.filter((p: any) => `${p.name} ${p.code} ${p.ean_code || ''}`.toLowerCase().includes(q)).slice(0, 40);
       renderResults(filtered);
       dropdown.style.display = 'block';
     });
@@ -4917,7 +5308,12 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         throw new Error('No hay variación en el monto para realizar ajuste.');
       }
 
-      const reason = prompt(`Estás ajustando contablemente esta etapa por una diferencia de ${(window as any).fmt(deltaAmount)}.\nPor favor ingresa el motivo del ajuste:`);
+      const reason = await openImpPromptDialog({
+        title: 'Nota de Ajuste Contable',
+        message: `Estás ajustando contablemente esta etapa por una diferencia de ${(window as any).fmt(deltaAmount)}. Por favor ingresa el motivo del ajuste:`,
+        placeholder: 'Ej: Ajuste por diferencia en TRM o flete definitivo...',
+        confirmLabel: 'Registrar Ajuste'
+      });
       if (reason === null) return;
       if (!reason.trim()) throw new Error('Debes ingresar un motivo para el ajuste contable.');
 
@@ -5098,6 +5494,10 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         }
 
         const prod = products.find((p: any) => p.id === productId);
+        if (pesoBruto > 0 && pesoNeto > pesoBruto) {
+          throw new Error(`Inconsistencia física en la línea ${i + 1} ("${prod?.name || 'Producto'}"): el Peso Neto (${pesoNeto.toFixed(2)} Kg) no puede ser mayor que el Peso Bruto (${pesoBruto.toFixed(2)} Kg). Corrige los valores en "Pesos/Medidas".`);
+        }
+
         const isBien = prod ? (prod.type === 'BIEN') : false;
         if (isBien) {
           if (pesoNeto <= 0 || pesoBruto <= 0 || largoCm <= 0 || anchoCm <= 0 || altoCm <= 0) {
@@ -5137,9 +5537,9 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           supplier_id: lineSupplierId,
           import_invoice_id: invoiceSelectVal && !invoiceSelectVal.startsWith('temp-') ? invoiceSelectVal : null,
           _temp_invoice_id: invoiceSelectVal && invoiceSelectVal.startsWith('temp-') ? invoiceSelectVal : null,
-          lot_number: lotNumber,
-          manufacturing_date: manufacturingDate,
-          expiry_date: expiryDate,
+          _lot_number_fallback: lotNumber,
+          _mfg_date_fallback: manufacturingDate,
+          _exp_date_fallback: expiryDate,
           _row_idx: idx,
         });
       });
@@ -5177,7 +5577,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         }
 
         l.prorated_cost = factor * totalExpensesToProrateCOP;
-        l.arancel_amount = l.lineFOBCop * (l.arancel_rate / 100);
+        // En Modo Inverso, el arancel real ya está contabilizado en 'customs' (4. Aduana / DIAN / SIA); no sumar arancel teórico
+        l.arancel_amount = isInverseMode ? 0 : (l.lineFOBCop * (l.arancel_rate / 100));
         l.iva_amount = l.lineFOBCop * (l.iva_rate / 100);
         
         const lineTotalCOP = l.lineFOBCop + l.prorated_cost + l.arancel_amount;
@@ -5190,6 +5591,13 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
       const grandTotalCOP = totalFOBCop + totalExpensesToProrateCOP + arancelTotalCOP;
 
+      // Contenedores esperados
+      const validContainers = localContainers
+        .map(c => ({ type: String(c.type || '40HC'), qty: Math.max(0, Number(c.qty) || 0) }))
+        .filter(c => c.qty > 0);
+      const containersTotal = validContainers.reduce((s, c) => s + c.qty, 0);
+
+      // Limpieza de campos legados: stage_expenses es la fuente única de verdad para etapas y TRMs por rubro
       const header: any = {
         is_consolidated: isConsolidated,
         supplier_id: supplierId,
@@ -5201,42 +5609,15 @@ async function openImportForm(importId: string | null = null, onDone: any = null
         transport_type: transportType,
         estimated_arrival: estimatedArrival,
         notes,
-        freight_cost: freightCost,
-        freight_trm: freightTrm,
-        freight_exchange_rate: freightTrm,
-        insurance_cost: insuranceCost,
-        insurance_trm: insuranceTrm,
-        insurance_exchange_rate: insuranceTrm,
-        gastos_nacionalizacion: gastosNacionalizacion,
-        customs_trm: customsTrm,
-        transporte_nacional: transporteNacional,
-        local_carrier_trm: localCarrierTrm,
-        otros_gastos: otrosGastos,
-        local_other_trm: localOtherTrm,
-        bank_fees_cost: isInverseMode ? (linkedTxLines || []).filter((l: any) => l.import_concept === 'bank_fees').reduce((s: number, l: any) => s + (Number(l.debit || 0) - Number(l.credit || 0)), 0) : gastosBancarios,
-        bank_fees_trm: bankFeesTrm,
+        containers_detail: JSON.stringify(validContainers),
+        containers_total: containersTotal,
         fob_total: totalFOB,
         arancel_total: arancelTotalCOP,
         total_gastos_cif: totalCIFExpensesCOP,
         total_gastos_locales: totalLocalExpensesCOP,
         total: grandTotalCOP,
         stage_expenses: JSON.stringify(localStageExpenses),
-
-        // Relaciones y facturas de causación
-        freight_supplier_id: freightSupplierId,
-        insurance_supplier_id: insuranceSupplierId,
-        customs_supplier_id: customsSupplierId,
-        local_carrier_id: localCarrierId,
-        local_other_supplier_id: localOtherSupplierId,
-        bank_fees_supplier_id: bankFeesSupplierId,
-
         supplier_invoice_num: supplierInvoiceNum,
-        freight_invoice_num: freightInvoiceNum,
-        insurance_invoice_num: insuranceInvoiceNum,
-        customs_invoice_num: customsInvoiceNum,
-        local_carrier_invoice_num: localCarrierInvoiceNum,
-        local_other_invoice_num: localOtherInvoiceNum,
-        bank_fees_invoice_num: bankFeesInvoiceNum,
 
         // Campos DIAN/VUCE y prorrateo
         vuce_registro_num: vuceRegistroNum,
@@ -5340,8 +5721,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
           const tBoxes = pQty * bPerP;
           const tUnits = tBoxes * uPerB;
           const height = Number(pc.height_cm) || 120;
-          const isEuro = pc.pallet_type === 'EUROPALLET_120x80';
-          const cbm = (1.2 * (isEuro ? 0.8 : 1.0) * (height / 100)) * pQty;
+          const normalizedPalletType = pc.pallet_type === 'EUROPALLET_120x80' ? 'EURO_120x80' : (pc.pallet_type || 'ESTANDAR_120x100');
 
           allPalletConfigsToSave.push({
             import_id: finalImportId,
@@ -5352,9 +5732,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
             units_per_box: uPerB,
             total_boxes: tBoxes,
             total_units: tUnits,
-            pallet_type: pc.pallet_type || 'ESTANDAR_120x100',
+            pallet_type: normalizedPalletType,
             height_cm: height,
-            cubic_meters: cbm,
             gross_weight_kg: Number(pc.gross_weight_kg) || 0,
             lot_number: pc.lot_number || l.lot_number || null,
           });
@@ -5363,6 +5742,7 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 
       if (allPalletConfigsToSave.length) {
         await (window as any).API.saveImportPalletConfigs(finalImportId, allPalletConfigsToSave);
+        await (window as any).API.syncImportLinesToProducts(savedLines, allPalletConfigsToSave, false);
       }
 
       // 3. Guardar configuraciones de lotes múltiples (Multi-Lote)
@@ -5390,8 +5770,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
               });
             }
           });
-        } else if (l.lot_number) {
-          const lotNum = String(l.lot_number || '').trim();
+        } else if (l._lot_number_fallback) {
+          const lotNum = String(l._lot_number_fallback || '').trim();
           const lotQty = Number(l.qty) || 0;
           if (lotNum && lotQty > 0) {
             allLotConfigsToSave.push({
@@ -5400,8 +5780,8 @@ async function openImportForm(importId: string | null = null, onDone: any = null
               import_line_id: lineIdToLink,
               lot_number: lotNum,
               qty: lotQty,
-              manufacturing_date: l.manufacturing_date || '',
-              expiry_date: l.expiry_date || '',
+              manufacturing_date: l._mfg_date_fallback || '',
+              expiry_date: l._exp_date_fallback || '',
               notes: ''
             });
           }
@@ -5429,9 +5809,9 @@ async function openImportForm(importId: string | null = null, onDone: any = null
 // --- Detalle e Historial de Importación ---
 async function viewImportDetail(importId: string) {
   try {
-    const [imp, lines, invoices, palletConfigs, inventoryPallets, lotConfigs, linkedTxLines, payments] = await Promise.all([
+    const [imp, lines, invoices, palletConfigs, inventoryPallets, lotConfigs, linkedTxLines, payments, cfg] = await Promise.all([
       (window as any).pb.get('imports', importId, {
-        expand: 'supplier_id,user_id,purchase_invoice_id,tx_fob_id,tx_freight_id,tx_insurance_id,tx_customs_id,tx_local_carrier_id,tx_local_other_id,tx_bank_fees_id,bank_fees_supplier_id'
+        expand: 'supplier_id,user_id,tx_fob_id,tx_freight_id,tx_insurance_id,tx_customs_id,tx_local_carrier_id,tx_local_other_id,tx_bank_fees_id,bank_fees_supplier_id'
       }),
       (window as any).API.getImportLines(importId),
       (window as any).API.getImportInvoices(importId).catch(() => []),
@@ -5440,7 +5820,9 @@ async function viewImportDetail(importId: string) {
       (window as any).API.getImportLotConfigs(importId).catch(() => []),
       (window as any).API.getImportTxLines(importId).catch(() => []),
       (window as any).API.getImportPayments(importId).catch(() => []),
+      (window as any).API.getImportConfig().catch(() => ({ costing: { mode: 'direct' } })),
     ]);
+    const isInverseMode = cfg?.costing?.mode === 'inverse';
 
     const meta = IMPORT_STATUS[imp.status] || { label: imp.status, badge: 'badge-gray' };
     const supplier = imp.expand?.supplier_id;
@@ -5466,7 +5848,11 @@ async function viewImportDetail(importId: string) {
     const fobCostCOP = getConceptCOP('fob', productsCalculatedFobCOP || ((imp.fob_total || 0) * (imp.exchange_rate || 1)));
     const freightCostCOP = getConceptCOP('freight', (imp.freight_cost || 0) * (imp.freight_trm || imp.freight_exchange_rate || imp.exchange_rate || 1));
     const insuranceCostCOP = getConceptCOP('insurance', (imp.insurance_cost || 0) * (imp.insurance_trm || imp.insurance_exchange_rate || imp.exchange_rate || 1));
-    const arancelCostCOP = getConceptCOP('arancel', imp.arancel_total || 0);
+    const theoreticalArancelCOP = (lines || []).reduce((s: number, l: any) => {
+      const lineFob = Number(l.qty || 0) * Number(l.fob_price || 0) * Number(imp.exchange_rate || 1);
+      return s + (lineFob * (Number(l.arancel_rate || 0) / 100));
+    }, 0);
+    const arancelCostCOP = isInverseMode ? 0 : getConceptCOP('arancel', imp.arancel_total || 0);
     const customsCostCOP = getConceptCOP('customs', imp.gastos_nacionalizacion || 0);
     const carrierCostCOP = getConceptCOP('local_carrier', (imp.transporte_nacional || 0) * (imp.local_carrier_trm || 1));
     const otherCostCOP = getConceptCOP('local_other', (imp.otros_gastos || 0) * (imp.local_other_trm || 1));
@@ -5593,6 +5979,18 @@ async function viewImportDetail(importId: string) {
               <div class="flex justify-between"><span>Guía B/L o AWB:</span> <span class="font-mono font-semibold">${(window as any).esc(imp.bl_awb || '—')}</span></div>
               <div class="flex justify-between"><span>Medio Transporte:</span> <span class="font-semibold">${transport}</span></div>
               <div class="flex justify-between"><span>Fecha Arribo (ETA):</span> <span class="font-semibold text-blue-700">${(window as any).esc(imp.estimated_arrival || '—')}</span></div>
+              ${(() => {
+                let conts: any[] = [];
+                try {
+                  conts = typeof imp.containers_detail === 'string' ? JSON.parse(imp.containers_detail) : (imp.containers_detail || []);
+                } catch (_) { conts = []; }
+                if (!Array.isArray(conts) || !conts.length) return '';
+                const badges = conts.filter(c => Number(c.qty) > 0).map(c => {
+                  const meta = CONTAINER_TYPES.find(t => t.code === c.type);
+                  return `<span class="badge badge-blue text-[10px] font-mono">${c.qty} × ${(window as any).esc(meta ? meta.code : c.type)}</span>`;
+                }).join(' ');
+                return `<div class="flex justify-between items-start gap-2 pt-1"><span>Contenedores (${imp.containers_total || conts.reduce((s, c) => s + (Number(c.qty) || 0), 0)}):</span> <span class="flex flex-wrap gap-1 justify-end">${badges}</span></div>`;
+              })()}
               <div class="flex justify-between items-center mt-2 pt-2 border-t border-gray-100 font-semibold">
                 <span>Documento B/L:</span>
                 ${imp.bl_document ? `
@@ -5763,7 +6161,9 @@ async function viewImportDetail(importId: string) {
                 <span>Seguro Internacional:</span>
                 <span class="font-bold text-gray-800">${(window as any).fmt(insuranceCostCOP)}</span>
               </div>
-              <div class="flex justify-between"><span>Aranceles Liquidados COP:</span> <span class="font-bold text-gray-800">${(window as any).fmt(arancelCostCOP)}</span></div>
+              <div class="flex justify-between items-center"><span>Aranceles Liquidados COP:</span> ${isInverseMode
+                ? `<span class="font-bold text-gray-800">${(window as any).fmt(0)} <span class="text-[10px] font-normal text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 ml-1" title="En Modo Inverso el arancel real se contabiliza en Gastos Aduana / DIAN. Ref. teórica: ${(window as any).fmt(theoreticalArancelCOP)}">Incluido en Aduana / DIAN</span></span>`
+                : `<span class="font-bold text-gray-800">${(window as any).fmt(arancelCostCOP)}</span>`}</div>
               <div class="flex justify-between"><span>Gastos Aduana / DIAN COP:</span> <span class="font-bold text-gray-800">${(window as any).fmt(customsCostCOP)}</span></div>
               <div class="flex justify-between">
                 <span>Transporte Local:</span> 
@@ -5814,65 +6214,29 @@ async function viewImportDetail(importId: string) {
             const saldoTotalPendiente = Math.max(0, totalLandedCost - totalPagado);
             const pctPagado = totalLandedCost > 0 ? Math.min(100, Math.round((totalPagado / totalLandedCost) * 100)) : (totalPagado > 0 ? 100 : 0);
 
-            // Helper para resolver clave unificada del tercero y evitar duplicidad por variaciones de razón social o NIT
+            // Helper determinista para resolver clave unificada del tercero sin nombres quemados
+            const CONCEPT_ROLE_MAP: Record<string, string> = {
+              fob: 'Proveedor Mercancía Exterior',
+              freight: 'Naviera / Flete Internacional',
+              insurance: 'Seguro Internacional',
+              customs: 'Aduana / DIAN / Agenciamiento',
+              arancel: 'Aduana / DIAN / Tributos',
+              local_carrier: 'Transporte Terrestre Local',
+              local_other: 'Operador Portuario / Otros',
+              bank_fees: 'Comisión Bancaria / SWIFT',
+            };
             const resolveTpKey = (tp: any, fallbackName: string = '', concept: string = '') => {
               const id = tp?.id || '';
+              const rawDoc = String(tp?.doc_number || tp?.nit || '').trim();
+              const normalizedNit = rawDoc ? rawDoc.split('-')[0].replace(/[^0-9A-Za-z]/g, '') : '';
               const name = (tp?.name || fallbackName || '').trim();
               const upper = name.toUpperCase();
-
-              // Unificación proveedor FOB internacional (COBOCE)
-              if (upper.includes('COBOCE') || id === imp.supplier_id || concept === 'fob') {
-                return {
-                  key: 'fob_supplier',
-                  name: imp.expand?.supplier_id?.name || 'COBOCE R.L.',
-                  role: 'Proveedor Mercancía Exterior'
-                };
-              }
-              // Unificación DIAN (Tributos / Aranceles)
-              if (upper.includes('DIAN') || upper.includes('IMPUESTOS Y ADUANAS')) {
-                return {
-                  key: 'dian_customs',
-                  name: 'DIRECCION IMPTOS Y ADUANAS NLS',
-                  role: 'Aduana / DIAN / Tributos'
-                };
-              }
-              // Unificación Naviera MSC
-              if (upper.includes('MEDITERRANEAN SHIPPING') || upper.includes('MSC')) {
-                return {
-                  key: 'carrier_msc',
-                  name: 'MEDITERRANEAN SHIPPING COMPANY COLOMBIA S A S',
-                  role: 'Naviera / Flete y Puerto'
-                };
-              }
-              // Unificación Transportador Local (Grupo Occidental)
-              if (upper.includes('OCCIDENTAL') || upper.includes('GOL')) {
-                return {
-                  key: 'carrier_gol',
-                  name: 'GRUPO OCCIDENTAL DE LOGISTICA SAS',
-                  role: 'Transporte Terrestre Local'
-                };
-              }
-              // Unificación Puerto (Sociedad Portuaria BUN)
-              if (upper.includes('PORTUARIA') || upper.includes('SPRBUN')) {
-                return {
-                  key: 'port_sprbun',
-                  name: 'SOCIEDAD PORTUARIA REGIONAL DE BUENAVENTURA S.A. S.P.R. BUN',
-                  role: 'Operador Portuario'
-                };
-              }
-              // Unificación Bancos
-              if (upper.includes('BANCOLOMBIA')) {
-                return {
-                  key: 'bank_fees',
-                  name: 'BANCOLOMBIA SA',
-                  role: 'Comisión Bancaria / SWIFT'
-                };
-              }
+              const key = id || (normalizedNit ? `nit_${normalizedNit}` : '') || (upper ? `name_${upper}` : 'unknown');
 
               return {
-                key: id || upper || 'unknown',
-                name: name || 'Tercero',
-                role: 'Gasto Importación'
+                key,
+                name: name || (id === imp.supplier_id ? (imp.expand?.supplier_id?.name || 'Proveedor Exterior') : 'Tercero'),
+                role: CONCEPT_ROLE_MAP[concept] || 'Gasto Importación',
               };
             };
 
@@ -6334,19 +6698,43 @@ async function viewImportPalletsLabels(importId: string) {
 // --- Acción: Finalizar e Ingresar a Bodega (Capitalización) ---
 async function confirmFinalizarImportacion(importId: string) {
   try {
-    const [imp, lines, importInvoices] = await Promise.all([
+    const [imp, lines, importInvoices, lotConfigs, palletConfigs] = await Promise.all([
       (window as any).pb.get('imports', importId, { expand: 'supplier_id' }),
       (window as any).API.getImportLines(importId),
       (window as any).API.getImportInvoices(importId).catch(() => []),
+      (window as any).API.getImportLotConfigs(importId).catch(() => []),
+      (window as any).API.getImportPalletConfigs(importId).catch(() => []),
     ]);
 
     if (imp.status === 'recibido') {
       throw new Error('Esta importación ya ha sido finalizada y capitalizada.');
     }
 
-    const [warehouses, txTypes] = await Promise.all([
+    // Validación de integridad Lotes y Estibas vs Cantidad de Línea
+    const mismatchIssues: string[] = [];
+    (lines || []).forEach((l: any) => {
+      const prodName = l.expand?.product_id?.name || l.product_id;
+      const lineQty = Number(l.qty) || 0;
+      const lineLots = (lotConfigs || []).filter((lc: any) => lc.import_line_id === l.id || (!lc.import_line_id && lc.product_id === l.product_id));
+      if (lineLots.length > 0) {
+        const sumLots = Math.round(lineLots.reduce((s: number, lc: any) => s + (Number(lc.qty) || 0), 0) * 1000) / 1000;
+        if (Math.abs(sumLots - lineQty) >= 0.001) {
+          mismatchIssues.push(`Lotes en "${prodName}": ${sumLots} asignadas vs ${lineQty} en línea.`);
+        }
+      }
+      const linePallets = (palletConfigs || []).filter((pc: any) => pc.import_line_id === l.id || (!pc.import_line_id && pc.product_id === l.product_id));
+      if (linePallets.length > 0) {
+        const sumPltUnits = Math.round(linePallets.reduce((s: number, pc: any) => s + ((Number(pc.pallet_qty) || 0) * (Number(pc.boxes_per_pallet) || 0) * (Number(pc.units_per_box) || 1)), 0) * 1000) / 1000;
+        if (Math.abs(sumPltUnits - lineQty) >= 0.001) {
+          mismatchIssues.push(`Estibas en "${prodName}": ${sumPltUnits} estibadas vs ${lineQty} en línea.`);
+        }
+      }
+    });
+
+    const [warehouses, txTypes, companyThirdParty] = await Promise.all([
       (window as any).API.getWarehouses(true),
       (window as any).API.getTxTypes(),
+      (window as any).API.resolveCompanyThirdParty().catch(() => null),
     ]);
 
     const defaultTxType = (txTypes || []).find((t: any) => t.prefix === 'IMP' || t.code === 'BL' || (t.name || '').toLowerCase().includes('importac'))
@@ -6380,6 +6768,31 @@ async function confirmFinalizarImportacion(importId: string) {
           <p class="font-bold"><i class="fas fa-triangle-exclamation mr-1"></i>¡Atención!</p>
           <p class="text-xs">Estás por finalizar y capitalizar la importación <strong>${imp.number}</strong>. Esta acción creará automáticamente el comprobante contable de compra con los costos finales en pesos (COP), trasladará el inventario a la bodega seleccionada y actualizará el costo promedio en el catálogo de productos.</p>
         </div>
+
+        ${companyThirdParty?.id ? `
+          <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <i class="fas fa-building-circle-check text-emerald-600 text-sm"></i>
+              <span>Tercero de Capitalización (Asiento y Entrada): <strong>${(window as any).esc(companyThirdParty.name || companyThirdParty.commercial_name)}</strong>${companyThirdParty.doc_number ? ` <span class="font-mono text-[11px] text-emerald-700">(NIT ${(window as any).esc(companyThirdParty.doc_number)})</span>` : ''}</span>
+            </div>
+            <span class="badge badge-emerald text-[10px] font-bold">Empresa Propia ✓</span>
+          </div>
+        ` : `
+          <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 space-y-1 text-xs">
+            <p class="font-bold flex items-center gap-1.5"><i class="fas fa-circle-xmark text-rose-600"></i> Tercero propio de la empresa no encontrado (Bloqueo de Capitalización)</p>
+            <p class="text-[11px]">No se encontró en <strong>Terceros</strong> un registro que coincida con el NIT o nombre configurado en <strong>Empresa</strong>. Regístralo antes de cerrar para no contabilizar la capitalización a nombre del proveedor internacional.</p>
+          </div>
+        `}
+
+        ${mismatchIssues.length > 0 ? `
+          <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 space-y-1">
+            <p class="font-bold text-xs flex items-center gap-1.5"><i class="fas fa-circle-xmark text-rose-600"></i> Descuadre de Lotes o Estibas detectado (Bloqueo de Capitalización)</p>
+            <ul class="list-disc pl-4 text-[11px] space-y-0.5">
+              ${mismatchIssues.map(m => `<li>${(window as any).esc(m)}</li>`).join('')}
+            </ul>
+            <p class="text-[11px] font-semibold mt-1">Edita la importación y cuadra los lotes/estibas antes de capitalizar.</p>
+          </div>
+        ` : ''}
 
         ${hasDistPct ? `
           <div class="p-3 bg-amber-50/90 border border-amber-300 rounded-xl space-y-2.5">
@@ -6482,7 +6895,7 @@ async function confirmFinalizarImportacion(importId: string) {
 
     const footer = `
       <button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
-      <button class="btn btn-primary" id="btn-confirm-cap"><i class="fas fa-check"></i> Finalizar y Capitalizar</button>
+      <button class="btn btn-primary" id="btn-confirm-cap" ${(mismatchIssues.length > 0 || !companyThirdParty?.id) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}><i class="fas fa-check"></i> Finalizar y Capitalizar</button>
     `;
 
     (window as any).openModal('Capitalización de Importación', formHtml, footer, false);
@@ -7110,7 +7523,12 @@ async function doLinkCandidateTxLine(lineId: string, importId: string, stageConc
 }
 
 async function unlinkStageTxLine(lineId: string, importId: string) {
-  const ok = confirm('¿Estás seguro de desvincular este movimiento contable de la importación? El comprobante contable permanecerá intacto en contabilidad.');
+  const ok = await openImpConfirmDialog({
+    title: 'Desvincular Movimiento Contable',
+    message: '¿Estás seguro de desvincular este movimiento contable de la importación? El comprobante contable permanecerá intacto en contabilidad.',
+    confirmLabel: 'Desvincular',
+    danger: true
+  });
   if (!ok) return;
 
   try {
@@ -7503,7 +7921,13 @@ async function doLinkCandidatePayment(txId: string, importId: string) {
 }
 
 async function doUnlinkPaymentFromImport(txId: string, importId: string) {
-  if (!confirm('¿Deseas desvincular este comprobante de pago de la importación?')) return;
+  const ok = await openImpConfirmDialog({
+    title: 'Desvincular Comprobante de Pago',
+    message: '¿Deseas desvincular este comprobante de pago de la importación?',
+    confirmLabel: 'Desvincular',
+    danger: true
+  });
+  if (!ok) return;
   try {
     await (window as any).API.unlinkPaymentFromImport(txId);
     (window as any).showToast('Comprobante desvinculado de la importación.', 'info');
@@ -7833,7 +8257,7 @@ async function viewImportTraceability(importId: string) {
           </div>
           <div>
             <div class="text-[10px] text-green-700 uppercase font-bold tracking-wider">Estado Logístico</div>
-            <div class="mt-0.5"><span class="badge badge-green">${(window as any).esc(imp.status).toUpperCase()}</span></div>
+            <div class="mt-0.5"><span class="badge badge-green">${(window as any).esc((window as any).translateStatus ? (window as any).translateStatus(imp.status) : imp.status).toUpperCase()}</span></div>
           </div>
           <div>
             <div class="text-[10px] text-green-700 uppercase font-bold tracking-wider">Proveedor FOB</div>
@@ -8142,7 +8566,7 @@ async function openImportExecutiveReport(importId: string) {
   try {
     (window as any).showToast('Generando Informe Oficial...', 'info');
 
-    const [imp, lines, importInvoices, palletConfigs, txs, settingsList, warehouses, lotConfigs, linkedTxLines] = await Promise.all([
+    const [imp, lines, importInvoices, palletConfigs, txs, settingsList, warehouses, lotConfigs, linkedTxLines, cfg] = await Promise.all([
       (window as any).pb.get('imports', importId, { expand: 'supplier_id' }),
       (window as any).API.getImportLines(importId),
       (window as any).API.getImportInvoices(importId).catch(() => []),
@@ -8152,7 +8576,9 @@ async function openImportExecutiveReport(importId: string) {
       (window as any).API.getWarehouses(true).catch(() => []),
       (window as any).API.getImportLotConfigs(importId).catch(() => []),
       (window as any).API.getImportTxLines(importId).catch(() => []),
+      (window as any).API.getImportConfig().catch(() => ({ costing: { mode: 'direct' } })),
     ]);
+    const isInverseMode = cfg?.costing?.mode === 'inverse';
 
     const m: any = Object.fromEntries(settingsList.map((s: any) => [s.key, s.value || '']));
     const company = {
@@ -8221,7 +8647,7 @@ async function openImportExecutiveReport(importId: string) {
       const fobLineCop = fobLineDivisa * exchangeRate;
       const arRate = Number(l.arancel_rate) || 0;
       const ivaRate = Number(l.iva_rate) || 0;
-      const arVal = Number(l.arancel_amount) || (fobLineCop * (arRate / 100));
+      const arVal = isInverseMode ? 0 : (Number(l.arancel_amount) || (fobLineCop * (arRate / 100)));
       const ivaVal = (fobLineCop + arVal) * (ivaRate / 100);
       const prorated = Number(l.prorated_cost) || 0;
       const unitCost = Number(l.unit_cost_cop) || (q > 0 ? (fobLineCop + prorated) / q : 0);
@@ -8262,7 +8688,7 @@ async function openImportExecutiveReport(importId: string) {
         totalCost,
         lotNumber: (() => {
           const lineLots = (lotConfigs || []).filter((lc: any) => lc.import_line_id === l.id || (!lc.import_line_id && lc.product_id === l.product_id));
-          return lineLots.length > 0 ? lineLots.map((lc: any) => `${lc.lot_number} (${formatQty(lc.qty)})`).join(', ') : (l.lot_number || '—');
+          return lineLots.length > 0 ? lineLots.map((lc: any) => `${lc.lot_number} (${Number(lc.qty || 0).toLocaleString('es-CO', { maximumFractionDigits: 3 })})`).join(', ') : (l.lot_number || '—');
         })(),
         expiryDate: (() => {
           const lineLots = (lotConfigs || []).filter((lc: any) => lc.import_line_id === l.id || (!lc.import_line_id && lc.product_id === l.product_id));
@@ -8276,7 +8702,7 @@ async function openImportExecutiveReport(importId: string) {
       };
     });
 
-    if (arancelCop === 0 && Number(imp.arancel_total) > 0) {
+    if (!isInverseMode && arancelCop === 0 && Number(imp.arancel_total) > 0) {
       arancelCop = Number(imp.arancel_total);
     }
 

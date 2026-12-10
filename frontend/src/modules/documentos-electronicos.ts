@@ -85,9 +85,16 @@ async function loadCdePage(c: HTMLElement) {
   c.innerHTML = `
     <!-- Header & Acciones de Ingesta -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div>
+      <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold" style="color:#0D2137">Centro de Documentos Electrónicos & Buzón RADIAN</h3>
-        <p class="text-sm" style="color:#6B7280">Buzón tributario de facturas recibidas (IMAP / Excel DIAN / XML), gestión de eventos RADIAN y contabilización ERP.</p>
+        <span class="badge badge-indigo text-[11px] font-semibold">RADIAN · XML</span>
+        ${((window as any).gravyInfoTip || (() => ''))({
+          title: 'Buzón Tributario & RADIAN',
+          normative: 'Res. DIAN 000085/2022 · Art. 616-1 ET',
+          whatIs: 'Recepción centralizada de facturas electrónicas de proveedores (IMAP, Excel DIAN, XML o CUFE).',
+          purpose: 'Emitir eventos RADIAN (Acuse de recibo, Recibo de mercancía, Aceptación) para habilitar la deducibilidad fiscal y contabilizar en el ERP.',
+          howItWorks: 'Sincroniza desde DIAN/correo o arrastra archivos XML/ZIP; luego emite los eventos y causa la factura.',
+        })}
       </div>
       <div class="flex flex-wrap gap-2">
         <button class="btn btn-primary" id="btn-sync-dian-token" style="background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%); color: white; border: none; box-shadow: 0 4px 12px rgba(37,99,235,0.25);" title="Descargar facturas emitidas y recibidas directamente desde la DIAN con el enlace de acceso del representante legal"><i class="fas fa-bolt mr-1.5 text-amber-300"></i>Sincronizar DIAN con Token</button>
@@ -478,7 +485,7 @@ function renderDocRow(d: ElecDoc) {
       <td class="text-right font-mono text-xs" style="font-variant-numeric:tabular-nums">${(window as any).fmt(d.tax_amount)}</td>
       <td class="text-right font-mono text-xs font-bold text-violet-800" style="font-variant-numeric:tabular-nums">${(window as any).fmt(d.total)}</td>
       <td>
-        <span class="badge ${statusBadges[d.status] || 'badge-gray'} text-xs capitalize">${d.status}</span>
+        <span class="badge ${statusBadges[d.status] || 'badge-gray'} text-xs capitalize">${(window as any).esc((window as any).translateStatus ? (window as any).translateStatus(d.status) : d.status)}</span>
       </td>
       <td>
         ${radianCellHtml}

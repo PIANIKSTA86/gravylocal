@@ -10,7 +10,7 @@ echo "🛑 Deteniendo todos los servicios de GRAVY v2.0 (Puertos 8080-8150)..."
 
 # Detener PM2 si está en ejecución
 if command -v pm2 &> /dev/null; then
-    pm2 stop gravy-orchestrator 2>/dev/null || true
+    pm2 stop gravy-orchestrator gravy-hub gravy-main 2>/dev/null || true
 fi
 
 # Detener procesos en puertos 8080 a 8150

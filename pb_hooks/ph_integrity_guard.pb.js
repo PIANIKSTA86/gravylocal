@@ -17,7 +17,34 @@
 // ─────────────────────────────────────────────────────────────────────────────
 routerAdd("GET", "/api/ph/integrity-check", (c) => {
   try {
-    const cutoffDate = String(c.queryParam("cutoff_date") || c.queryParam("to_date") || "").trim();
+    const auth = c.auth || c.requestInfo?.()?.auth || null;
+    if (!auth) {
+      return c.json(401, { ok: false, error: "No autenticado." });
+    }
+    const colName = String(
+      (typeof auth?.collection === "function" ? auth.collection()?.name : auth?.collection?.name) ||
+      auth?.collectionName ||
+      ""
+    );
+    const role = String(auth?.getString?.("role") || "").toLowerCase().trim();
+    const allowedRoles = ["superadmin", "administrador", "admin", "contador", "auxiliar", "auditor"];
+    if (colName !== "_superusers" && (colName !== "users" || allowedRoles.indexOf(role) === -1)) {
+      return c.json(403, { ok: false, error: "Sin permisos contables para consultar la auditoría de integridad." });
+    }
+
+    let rawCutoff = "";
+    try {
+      if (c.request && c.request.url && typeof c.request.url.query === "function") {
+        const q = c.request.url.query();
+        rawCutoff = String(q.get("cutoff_date") || q.get("to_date") || "");
+      } else if (typeof c.queryParam === "function") {
+        rawCutoff = String(c.queryParam("cutoff_date") || c.queryParam("to_date") || "");
+      }
+    } catch (_) {}
+    const cutoffDate = rawCutoff.trim();
+    if (cutoffDate && !/^\d{4}-\d{2}-\d{2}$/.test(cutoffDate)) {
+      return c.json(400, { ok: false, error: "Formato de fecha de corte inválido (use YYYY-MM-DD)." });
+    }
 
     // 1. Cargar todas las propiedades activas
     const props = arrayOf(new DynamicModel({ id: "", code: "", name: "", owner_id: "" }));
@@ -69,11 +96,13 @@ routerAdd("GET", "/api/ph/integrity-check", (c) => {
       INNER JOIN accounts a ON a.id = l.account_id
       WHERE a.code LIKE '134595%' AND t.status = 'active'
     `;
+    const c13Params = {};
     if (cutoffDate) {
-      c13Sql += ` AND t.date <= '${cutoffDate}'`;
+      c13Sql += ` AND t.date <= {:cutoffDate}`;
+      c13Params.cutoffDate = cutoffDate;
     }
 
-    $app.db().newQuery(c13Sql).all(c13Lines);
+    $app.db().newQuery(c13Sql).bind(c13Params).all(c13Lines);
 
     // Mapeo de saldo contable por unidad
     const unitLedger = {};
@@ -213,7 +242,7 @@ cronAdd("ph_nightly_integrity_audit", "0 3 * * *", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. GUARDIAS PREVENTIVAS EN PH_INVOICES (BLINDAJE DE INTEGRIDAD CONTABLE)
 // ─────────────────────────────────────────────────────────────────────────────
-onRecordBeforeCreateRequest((e) => {
+onRecordCreateRequest((e) => {
   const status = String(e.record.getString("status") || "");
   const txId = String(e.record.getString("tx_id") || "").trim();
   const invTotal = Number(e.record.getFloat("total") || 0);
@@ -240,7 +269,7 @@ onRecordBeforeCreateRequest((e) => {
   e.next();
 }, "ph_invoices");
 
-onRecordBeforeUpdateRequest((e) => {
+onRecordUpdateRequest((e) => {
   const status = String(e.record.getString("status") || "");
   const txId = String(e.record.getString("tx_id") || "").trim();
   const invTotal = Number(e.record.getFloat("total") || 0);

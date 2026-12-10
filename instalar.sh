@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # GRAVY v2.0 - Script de Instalación y Preparación para macOS / Linux
+# Uso: ./instalar.sh [--auto|-y]
 # ==============================================================================
 set -e
+
+AUTO_YES=false
+for arg in "$@"; do
+    case "$arg" in
+        --auto|-y|--yes) AUTO_YES=true ;;
+    esac
+done
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 cd "$DIR"
@@ -12,6 +20,50 @@ echo "╔═══════════════════════�
 echo "║          GRAVY v2.0 - Instalador para macOS / Linux          ║"
 echo "╚══════════════════════════════════════════════════════════════╝"
 echo ""
+
+UNAME_S=$(uname -s)
+UNAME_M=$(uname -m)
+
+# 0. Instalar dependencias del sistema en Linux (Ubuntu/Debian) antes de npm install
+if [ "$UNAME_S" = "Linux" ] && command -v apt-get &> /dev/null; then
+    echo "🛠️  [0/4] Verificando herramientas de compilación y navegador (Ubuntu/Debian)..."
+    SUDO=""
+    if [ "$(id -u)" -ne 0 ] && command -v sudo &> /dev/null; then
+        SUDO="sudo"
+    fi
+
+    INSTALL_SYS=true
+    if [ "$AUTO_YES" = false ] && [ -t 0 ]; then
+        read -p "¿Instalar/verificar dependencias del sistema (build-essential, python3, Chromium, fuser/lsof)? [S/n]: " RESP
+        case "$RESP" in
+            n|N|no|NO) INSTALL_SYS=false ;;
+        esac
+    fi
+
+    if [ "$INSTALL_SYS" = true ]; then
+        $SUDO apt-get update -qq
+        $SUDO apt-get install -y -qq build-essential python3 curl unzip psmisc lsof
+
+        # Instalar Chromium nativo (requerido por whatsapp-service.js en ARM64/x64)
+        if ! command -v chromium-browser &> /dev/null && ! command -v chromium &> /dev/null && ! command -v google-chrome &> /dev/null; then
+            echo "🌐 Instalando navegador Chromium del sistema..."
+            if apt-cache show chromium-browser &> /dev/null; then
+                $SUDO apt-get install -y -qq chromium-browser || true
+            fi
+            if ! command -v chromium-browser &> /dev/null && ! command -v chromium &> /dev/null; then
+                if apt-cache show chromium &> /dev/null; then
+                    $SUDO apt-get install -y -qq chromium || true
+                fi
+            fi
+        else
+            echo "✅ Navegador Chromium/Chrome ya instalado en el sistema."
+        fi
+        echo "✅ Dependencias del sistema listas."
+    else
+        echo "⏭️  Omitiendo instalación de paquetes del sistema."
+    fi
+    echo ""
+fi
 
 # 1. Verificar Node.js
 echo "🔍 [1/4] Verificando entorno Node.js..."
@@ -26,12 +78,10 @@ fi
 NODE_VER=$(node -v)
 echo "✅ Node.js detectado: $NODE_VER"
 
-# 2. Descargar / Verificar binario nativo de PocketBase para Darwin
+# 2. Descargar / Verificar binario nativo de PocketBase para Darwin / Linux
 echo ""
 echo "📦 [2/4] Verificando binario nativo de PocketBase..."
 PB_VERSION="0.22.20"
-UNAME_S=$(uname -s)
-UNAME_M=$(uname -m)
 
 if [ ! -f "$DIR/pocketbase" ]; then
     if [ "$UNAME_S" = "Darwin" ]; then
@@ -79,14 +129,23 @@ if [ "$UNAME_S" = "Darwin" ]; then
 fi
 echo "✅ Permisos establecidos correctamente."
 
-# 4. Instalar dependencias npm del Hub
+# 4. Instalar dependencias npm raíz (sqlite3) y del Hub
 echo ""
-echo "📚 [4/4] Verificando dependencias del Orquestador (Hub)..."
+echo "📚 [4/4] Verificando dependencias Node.js (raíz y Hub)..."
+if [ -f "$DIR/package.json" ]; then
+    if [ ! -d "$DIR/node_modules" ]; then
+        echo "📥 Instalando paquetes npm en raíz (sqlite3)..."
+        npm install --omit=dev --silent
+    else
+        echo "✅ node_modules presente en raíz."
+    fi
+fi
+
 if [ -d "$DIR/hub" ]; then
     cd "$DIR/hub"
     if [ ! -d "node_modules" ]; then
         echo "📥 Instalando paquetes npm en hub..."
-        npm install --production --silent
+        PUPPETEER_SKIP_DOWNLOAD=true npm install --omit=dev --silent
     else
         echo "✅ node_modules presente en hub."
     fi

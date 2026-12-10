@@ -146,18 +146,28 @@ routerAdd("GET", "/api/gravy/dashboard-summary", (e) => {
     const counts = new DynamicModel({ totalTx: 0, totalTp: 0, totalAc: 0 });
     kpiQuery.one(counts);
 
-    // 3b. Conteos de transacciones por período (hoy / mes actual / mes anterior)
+    // 3b. Conteos de transacciones por período (hoy / mes actual / mes anterior) — rango indexable
+    const todayStart = todayStr;
+    const todayEnd = todayStr + " 23:59:59";
+    const prevMonthStart = previousMonthStr + "-01";
     const txPeriodSql = `
       SELECT
-        COUNT(CASE WHEN strftime('%Y-%m-%d', t.date) = {:todayStr}    THEN 1 END) AS txToday,
-        COUNT(CASE WHEN strftime('%Y-%m', t.date)    = {:curMon}      THEN 1 END) AS txThisMonth,
-        COUNT(CASE WHEN strftime('%Y-%m', t.date)    = {:prevMon}     THEN 1 END) AS txPrevMonth
+        COUNT(CASE WHEN t.date >= {:todayStart} AND t.date <= {:todayEnd} THEN 1 END) AS txToday,
+        COUNT(CASE WHEN t.date >= {:curMonStart} AND t.date <= {:curMonEnd} THEN 1 END) AS txThisMonth,
+        COUNT(CASE WHEN t.date >= {:prevMonStart} AND t.date <= {:prevMonEnd} THEN 1 END) AS txPrevMonth
       FROM transactions t
-      WHERE t.status = 'active'` + bBranch;
+      WHERE t.status = 'active' AND t.date >= {:prevMonStart} AND t.date <= {:curMonEnd}` + bBranch;
 
     const txPeriodQuery = $app.db().newQuery(txPeriodSql);
     txPeriodQuery.bind(Object.assign(
-      { todayStr, curMon: currentMonthStr, prevMon: previousMonthStr },
+      {
+        todayStart,
+        todayEnd,
+        curMonStart: currentMonthStart,
+        curMonEnd: currentMonthEnd,
+        prevMonStart: prevMonthStart,
+        prevMonEnd: prevMonthEnd
+      },
       branchId ? { branchId } : {}
     ));
     const txPeriodResult = new DynamicModel({ txToday: 0, txThisMonth: 0, txPrevMonth: 0 });
@@ -242,11 +252,11 @@ routerAdd("GET", "/api/gravy/dashboard-summary", (e) => {
     }));
     recentQuery.all(recentData);
 
-    // 3g. Obtener lista de vendedores (empleados activos)
+    // 3g. Obtener lista de vendedores (empleados activos con rol VENDEDOR)
     const sellersSql = `
       SELECT id, name
       FROM third_parties
-      WHERE type = 'EMPLEADO' AND active = 1
+      WHERE type = 'EMPLEADO' AND active = 1 AND employee_roles LIKE '%"VENDEDOR"%'
       ORDER BY name ASC
     `;
     const sellersQuery = $app.db().newQuery(sellersSql);

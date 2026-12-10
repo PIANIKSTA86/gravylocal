@@ -53,9 +53,14 @@ async function renderInventarioSection(c: any, sectionId = 'stock', ctx: any = {
         <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:#EDE9FE;color:#7C3AED">
           <i class="fas ${meta.icon} text-lg"></i>
         </div>
-        <div>
+        <div class="flex items-center gap-1.5">
           <h3 class="text-lg font-bold" style="color:#0D2137">${meta.title}</h3>
-          <p class="text-xs" style="color:#6B7280">${meta.subtitle}</p>
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: meta.title,
+            whatIs: meta.subtitle || 'Control operativo y contable de existencias por bodega.',
+            purpose: 'Consultar saldos, trazabilidad de movimientos, Kardex valorizado y ajustes de inventario.',
+            howItWorks: 'Usa los filtros de bodega, producto o rango de fechas para inspeccionar o exportar.',
+          })}
         </div>
       </div>
     </div>
@@ -86,24 +91,20 @@ async function renderInventario(c: any, activeTab = 'stock', ctx: any = {}) {
 async function renderStockTab(c, ctx = {}) {
   c.innerHTML = `<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando stock...</div>`;
   try {
-    const warehouses = ctx.warehouses ? ctx.warehouses : await API.getWarehouses(false);
-    ctx.warehouses = warehouses;
-
     const todayDate = todayStr();
     const asOfDateVal = (ctx as any).asOfDate || todayDate;
 
-    let stockRes: any[] = [];
-    if (asOfDateVal === todayDate) {
-      stockRes = await API.getInventoryStock();
-    } else {
-      stockRes = await API.getInventoryStockAsOf({ asOfDate: asOfDateVal });
-    }
-
-    // Consultar importaciones activas en paralelo para calcular mercancía en tránsito
-    const importLines = await _pb().listAll('import_lines', {
-      filter: 'import_id.status="transito" || import_id.status="nacionalizacion"',
-      expand: 'import_id,product_id'
-    }).catch(() => []);
+    const [warehouses, stockRes, importLines] = await Promise.all([
+      ctx.warehouses ? Promise.resolve(ctx.warehouses) : API.getWarehouses(false),
+      asOfDateVal === todayDate
+        ? API.getInventoryStock()
+        : API.getInventoryStockAsOf({ asOfDate: asOfDateVal }),
+      _pb().listAll('import_lines', {
+        filter: 'import_id.status="transito" || import_id.status="nacionalizacion"',
+        expand: 'import_id,product_id'
+      }).catch(() => [])
+    ]);
+    ctx.warehouses = warehouses;
 
     const stock = stockRes || [];
     ctx.stock = stock;
@@ -939,10 +940,14 @@ async function openUnifiedInventoryConfigModal() {
     <div class="space-y-4 text-left" style="font-family:'Segoe UI',sans-serif">
       <!-- Sección 1: Codificación Automática de Productos (SKU) -->
       <div class="p-4 rounded-xl border border-gray-200 bg-gray-50/70">
-        <h4 class="font-bold text-gray-800 text-sm mb-2 flex items-center gap-2 border-b pb-2">
+        <h4 class="font-bold text-gray-800 text-sm mb-3 flex items-center gap-2 border-b pb-2">
           <i class="fas fa-barcode text-blue-600"></i> Codificación Automática de Productos (SKU)
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Codificación Automática SKU',
+            whatIs: 'Generación automática de códigos consecutivos para nuevos productos y servicios.',
+            howItWorks: 'Define el prefijo, el siguiente número y los dígitos de relleno (ej. PROD-0001).',
+          })}
         </h4>
-        <p class="text-xs text-gray-500 mb-3">Configura la asignación automática de códigos consecutivos para nuevos productos y servicios.</p>
         
         <div class="form-group flex items-center gap-3 mb-3">
           <input type="checkbox" id="cfg-cod-auto" class="rounded text-blue-600 w-4 h-4 cursor-pointer" ${prodCfg.auto_code ? 'checked' : ''} onchange="window._toggleCodificacionFields(this.checked)">
@@ -981,10 +986,15 @@ async function openUnifiedInventoryConfigModal() {
 
       <!-- Sección 3: Tarifa de IVA Predeterminada para Nuevos Productos -->
       <div class="p-4 rounded-xl border border-gray-200 bg-gray-50/70">
-        <h4 class="font-bold text-gray-800 text-sm mb-2 flex items-center gap-2 border-b pb-2">
+        <h4 class="font-bold text-gray-800 text-sm mb-3 flex items-center gap-2 border-b pb-2">
           <i class="fas fa-percent text-amber-600"></i> Tarifa de IVA Predeterminada
+          ${((window as any).gravyInfoTip || (() => ''))({
+            title: 'Tarifa IVA Predeterminada',
+            normative: 'Art. 468 ET · Colombia',
+            whatIs: 'Tarifa de IVA asignada automáticamente al crear nuevos productos en cualquier módulo.',
+            purpose: 'Agilizar la creación de ítems en inventarios, compras y facturación.',
+          })}
         </h4>
-        <p class="text-xs text-gray-500 mb-3">Tarifa de IVA que se asignará automáticamente cada vez que se cree un nuevo producto en cualquier sector del sistema (inventarios, compras, facturación, etc.).</p>
         <div class="max-w-xs">
           <label class="block text-[10.5px] font-bold text-gray-500 uppercase tracking-wider mb-1">Tarifa IVA por Defecto <span class="text-red-500">*</span></label>
           <select id="inv-cfg-default-iva" class="form-input text-xs w-full font-bold">
@@ -8312,7 +8322,7 @@ async function invViewLotTraceability(lotId: string) {
           </div>
           <div>
             <span class="text-[10px] uppercase font-bold text-slate-500">Estado</span>
-            <div><span class="badge ${lot.status === 'active' ? 'badge-green' : lot.status === 'quarantine' ? 'badge-amber' : 'badge-slate'}">${lot.status || 'Activo'}</span></div>
+            <div><span class="badge ${lot.status === 'active' ? 'badge-green' : lot.status === 'quarantine' ? 'badge-amber' : 'badge-slate'}">${esc((window as any).translateStatus ? (window as any).translateStatus(lot.status, 'Activo') : (lot.status || 'Activo'))}</span></div>
           </div>
         </div>
 

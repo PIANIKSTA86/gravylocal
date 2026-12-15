@@ -111,7 +111,7 @@ routerAdd("GET", "/api/gravy/report-balances", (c) => {
       binds.startDate = startDate;
     }
     if (branchId) {
-      sql += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId}";
+      sql += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId}";
       binds.branchId = branchId;
     }
     if (costCenterId) {
@@ -229,7 +229,7 @@ routerAdd("GET", "/api/gravy/treasury-metrics", (c) => {
 
     const agingBinds = { asOfDateLimit: asOfDate + " 23:59:59" };
     if (branchId) {
-      sqlAging += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId}";
+      sqlAging += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId}";
       agingBinds.branchId = branchId;
     }
     if (costCenterId) {
@@ -355,7 +355,7 @@ routerAdd("GET", "/api/gravy/treasury-metrics", (c) => {
       endDateStr: endDate + " 23:59:59"
     };
     if (branchId) {
-      sqlMonth += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId}";
+      sqlMonth += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId}";
       monthBinds.branchId = branchId;
     }
     if (costCenterId) {
@@ -508,7 +508,7 @@ routerAdd("GET", "/api/gravy/report-portfolio-aging", (c) => {
     `;
 
     if (branchId) {
-      sqlAging += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId}";
+      sqlAging += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId}";
       binds.branchId = branchId;
     }
     if (costCenterId) {
@@ -785,7 +785,7 @@ routerAdd("GET", "/api/gravy/report-trial-balance", (c) => {
     }
 
     if (branchId) {
-      accountWhere += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId} ";
+      accountWhere += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId} ";
       binds.branchId = branchId;
     }
     if (costCenterId) {
@@ -1041,7 +1041,7 @@ routerAdd("GET", "/api/gravy/report-journal", (c) => {
       INNER JOIN accounts a ON a.id = l.account_id
       LEFT JOIN third_parties tp ON tp.id = COALESCE(NULLIF(TRIM(l.third_party_id), ''), t.third_party_id)
       LEFT JOIN transaction_types tt ON tt.id = t.tx_type_id
-      LEFT JOIN branches b ON b.id = COALESCE(l.branch_id, t.branch_id)
+      LEFT JOIN branches b ON b.id = COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), ''))
       WHERE t.status = 'active'
         AND t.date >= {:fromDate}
         AND t.date <= {:toDate}
@@ -1062,7 +1062,7 @@ routerAdd("GET", "/api/gravy/report-journal", (c) => {
       binds.txTypeId = txTypeId;
     }
     if (branchId) {
-      sql += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId}";
+      sql += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId}";
       binds.branchId = branchId;
     }
     if (costCenterId) {
@@ -1167,7 +1167,7 @@ routerAdd("GET", "/api/gravy/report-auxiliary", (c) => {
 
     let extraCond = "";
     if (branchId) {
-      extraCond += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId} ";
+      extraCond += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId} ";
       openingBinds.branchId = branchId;
       periodBinds.branchId = branchId;
     }
@@ -1446,9 +1446,7 @@ routerAdd("GET", "/api/gravy/report-ph-cartera", (c) => {
     const abonoBinds = { cutoffAbono: cutoffDate + " 23:59:59" };
     invNumbers.forEach((n, idx) => { abonoBinds[`invNum${idx}`] = n; });
 
-    // También excluimos los tx de causación (status posted = causación original)
-    const causalTxIds = invoices.map(i => i.tx_id || '').filter(Boolean);
-
+    // Excluimos los tx de causación original de ph_invoices para no restarlos como abonos negativos
     const sqlAbonos = `
       SELECT
         l.cross_doc_ref                     AS cross_ref,
@@ -1457,11 +1455,15 @@ routerAdd("GET", "/api/gravy/report-ph-cartera", (c) => {
       INNER JOIN transactions t ON t.id = l.tx_id
       WHERE t.status = 'active'
         AND t.date <= {:cutoffAbono}
+        AND t.id NOT IN (
+          SELECT DISTINCT tx_id FROM ph_invoices WHERE tx_id IS NOT NULL AND tx_id != ''
+        )
         AND (
           UPPER(TRIM(l.cross_doc_ref)) IN (${numPlaceholders})
-          OR l.cross_doc_ref LIKE 'ANTICIPO-%'
-          OR l.cross_doc_ref LIKE 'ANT-%'
-          OR l.cross_doc_ref LIKE 'CF-%'
+          OR UPPER(TRIM(l.cross_doc_ref)) LIKE 'ANTICIPO-%'
+          OR UPPER(TRIM(l.cross_doc_ref)) LIKE 'ANT-%'
+          OR UPPER(TRIM(l.cross_doc_ref)) LIKE 'CF-%'
+          OR UPPER(TRIM(l.cross_doc_ref)) LIKE 'SI-%'
         )
         AND l.account_id IN (SELECT id FROM accounts WHERE code LIKE '13%')
       GROUP BY l.cross_doc_ref
@@ -1509,12 +1511,13 @@ routerAdd("GET", "/api/gravy/report-ph-cartera", (c) => {
       } else if (ref.startsWith('ANT-')) {
         const pKey = ref.substring(4).toUpperCase();
         advancesByProp[pKey] = (advancesByProp[pKey] || 0) + val;
-      } else if (ref.startsWith('CF-')) {
-        // Cuota anticipada o pago por concepto (ej: CF-202609-000078-ADM)
+      } else if (ref.startsWith('CF-') || ref.startsWith('SI-') || /^[A-Z]+-\d{6}-\d+/.test(ref)) {
+        // Cuota anticipada, saldo inicial o pago por concepto (ej: CF-202609-000078-ADM, SI-202605-0152-ADM)
         const baseInv = ref.split('-').slice(0, 3).join('-');
         const matchInv = invByUpperNum[baseInv];
         if (matchInv) {
-          abonosMap[matchInv.invoice_number] = (abonosMap[matchInv.invoice_number] || 0) + val;
+          const mKey = String(matchInv.invoice_number || '').toUpperCase().trim();
+          abonosMap[mKey] = (abonosMap[mKey] || 0) + val;
         } else {
           abonosMap[ref] = (abonosMap[ref] || 0) + val;
         }
@@ -1773,7 +1776,7 @@ routerAdd("GET", "/api/gravy/report-cash-flow", (c) => {
     const periodBinds = { fromDate, toDate: toDate + " 23:59:59" };
 
     if (branchId) {
-      extraCond += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId} ";
+      extraCond += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId} ";
       initialBinds.branchId = branchId;
       periodBinds.branchId = branchId;
     }
@@ -2387,7 +2390,7 @@ routerAdd("GET", "/api/gravy/report-cost-centers", (c) => {
     };
 
     if (branchId) {
-      sql += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId}";
+      sql += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId}";
       binds.branchId = branchId;
     }
     if (costCenterId) {
@@ -2570,7 +2573,7 @@ routerAdd("GET", "/api/gravy/report-client-cartera-history", (c) => {
     `;
     const lineBinds = { thirdId: thirdId };
     if (branchId) {
-      sqlLines += " AND COALESCE(l.branch_id, t.branch_id) = {:branchId} ";
+      sqlLines += " AND COALESCE(NULLIF(TRIM(l.branch_id), ''), NULLIF(TRIM(t.branch_id), '')) = {:branchId} ";
       lineBinds.branchId = branchId;
     }
     if (costCenterId) {

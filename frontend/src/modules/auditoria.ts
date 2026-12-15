@@ -379,6 +379,51 @@ function _renderEntityNotFound(l: any, label: string): string {
     </div>`;
 }
 
+function _renderThirdAndPropertyCards(tp: any, prop: any): string {
+  if (!tp && !prop) return '';
+  let html = '<div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">';
+  if (tp) {
+    const nitStr = tp.nit ? `${tp.nit}${tp.dv !== undefined && tp.dv !== null && tp.dv !== '' ? '-' + tp.dv : ''}` : '—';
+    const tpName = tp.legal_name || tp.name || 'Sin Nombre';
+    html += `
+      <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50/70 space-y-1.5 text-xs">
+        <div class="flex items-center gap-2 font-bold text-slate-700 uppercase tracking-wider text-[11px]">
+          <i class="fas fa-address-card text-blue-600"></i>
+          <span>Tercero Asociado</span>
+        </div>
+        <p class="text-sm font-bold text-slate-900 truncate" title="${esc(tpName)}">${esc(tpName)}</p>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
+          <span>NIT/CC: <strong class="font-mono text-slate-800">${esc(nitStr)}</strong></span>
+          ${tp.phone || tp.mobile ? `<span>Tel: <strong class="text-slate-800">${esc(tp.phone || tp.mobile)}</strong></span>` : ''}
+          ${tp.email ? `<span class="truncate max-w-[200px]" title="${esc(tp.email)}">Email: <strong class="text-slate-800">${esc(tp.email)}</strong></span>` : ''}
+        </div>
+      </div>`;
+  }
+  if (prop) {
+    const ownerName = prop.owner_name || prop.expand?.owner_id?.legal_name || prop.expand?.owner_id?.name || '';
+    const ownerNit = prop.owner_nit || prop.expand?.owner_id?.nit || '';
+    const towerApto = [prop.tower ? `Torre ${prop.tower}` : '', prop.apartment ? `Apto ${prop.apartment}` : ''].filter(Boolean).join(' · ');
+    html += `
+      <div class="border border-emerald-200 rounded-xl p-3.5 bg-emerald-50/50 space-y-1.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 font-bold text-emerald-800 uppercase tracking-wider text-[11px]">
+            <i class="fas fa-building text-emerald-600"></i>
+            <span>Unidad Habitacional (PH)</span>
+          </div>
+          ${prop.unit_type ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${esc(prop.unit_type)}</span>` : ''}
+        </div>
+        <p class="text-sm font-bold text-slate-900">${esc(prop.code || '—')} ${prop.name ? `— ${esc(prop.name)}` : ''}</p>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
+          ${towerApto ? `<span>Ubicación: <strong class="text-slate-800">${esc(towerApto)}</strong></span>` : ''}
+          ${prop.coef_participacion ? `<span>Coeficiente: <strong class="font-mono text-slate-800">${prop.coef_participacion}%</strong></span>` : ''}
+          ${ownerName ? `<span>Propietario: <strong class="text-slate-800">${esc(ownerName)}${ownerNit ? ` (${esc(ownerNit)})` : ''}</strong></span>` : ''}
+        </div>
+      </div>`;
+  }
+  html += '</div>';
+  return html;
+}
+
 async function resolveAndRenderAuditDetail(l: any, containerId: string) {
   const container = document.getElementById(containerId);
   if (!container) return;
@@ -436,6 +481,10 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
         </div>`;
     }
 
+    if (l.snapshot && typeof l.snapshot === 'object') {
+      structuredHtml += _renderThirdAndPropertyCards(l.snapshot.third_party, l.snapshot.ph_property);
+    }
+
     if (structuredHtml) {
       container.innerHTML = structuredHtml;
       return;
@@ -480,8 +529,33 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
         sumCredit += Number(ln.credit || 0);
       });
       const isSquare = Math.abs(sumDebit - sumCredit) < 0.01;
-      const thirdName = tx?.expand?.third_party_id ? (tx.expand.third_party_id.legal_name || tx.expand.third_party_id.name || tx.expand.third_party_id.nit) : '—';
+      const thirdRec = tx?.expand?.third_party_id || null;
+      const thirdName = thirdRec ? (thirdRec.legal_name || thirdRec.name || thirdRec.nit) : '—';
       const txTypeName = tx?.expand?.tx_type_id?.name || 'Comprobante';
+
+      // Resolver Unidad Habitacional (Copropiedades) si aplica
+      let phPropRec: any = null;
+      try {
+        let propId = '';
+        if (tx?.teso_params) {
+          const tpObj = typeof tx.teso_params === 'string' ? JSON.parse(tx.teso_params) : tx.teso_params;
+          if (tpObj?.ph_property_id) propId = String(tpObj.ph_property_id);
+        }
+        if (propId) {
+          phPropRec = await pb.getOne('ph_properties', propId, { expand: 'owner_id' }).catch(() => null);
+        } else if (tx?.cross_type === 'ph_invoices') {
+          const phInvList = await pb.list('ph_invoices', {
+            filter: `tx_id="${pb.escapeFilterValue(targetTxId)}"${tx.cross_number ? ` || number="${pb.escapeFilterValue(tx.cross_number)}"` : ''}`,
+            perPage: 1,
+            expand: 'property_id,property_id.owner_id'
+          }).catch(() => null);
+          if (phInvList?.items?.length > 0) {
+            phPropRec = phInvList.items[0].expand?.property_id || null;
+          }
+        }
+      } catch (_) {}
+
+      const contextCardsHtml = _renderThirdAndPropertyCards(thirdRec, phPropRec);
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -495,6 +569,7 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
               </div>
               <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-1">
                 <span><i class="far fa-calendar-alt mr-1 text-slate-400"></i>Fecha contable: <strong>${esc(tx?.date || '—')}</strong></span>
+                ${tx?.created ? `<span><i class="fas fa-clock mr-1 text-slate-400"></i>Elaborado en sistema: <strong class="font-mono">${esc(fmtAuditDateTime(tx.created))}</strong></span>` : ''}
                 <span><i class="far fa-user mr-1 text-slate-400"></i>Tercero ppal: <strong>${esc(thirdName)}</strong></span>
                 ${tx?.description ? `<span class="col-span-full italic text-slate-600 block mt-0.5">"${esc(tx.description)}"</span>` : ''}
               </div>
@@ -508,6 +583,8 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
               </button>
             </div>
           </div>
+
+          ${contextCardsHtml}
 
           <!-- Micro-tabla Asientos Contables -->
           <div>
@@ -779,6 +856,35 @@ async function resolveAndRenderAuditDetail(l: any, containerId: string) {
       return;
     }
 
+    // UNIDAD HABITACIONAL (COPROPIEDADES)
+    if (entityRaw.includes('ph_propert') || entityRaw === 'phproperty') {
+      const prop = await pb.getOne('ph_properties', entityId, { expand: 'owner_id,occupant_id' }).catch(() => null);
+      if (!prop) {
+        container.innerHTML = _renderEntityNotFound(l, 'Unidad/Inmueble PH');
+        return;
+      }
+      container.innerHTML = _renderThirdAndPropertyCards(prop.expand?.owner_id || null, prop);
+      return;
+    }
+
+    // FACTURACIÓN MASIVA COPROPIEDADES (PHINVOICES)
+    if (entityRaw === 'phinvoices') {
+      container.innerHTML = `
+        <div class="border border-emerald-200 rounded-xl p-4 bg-emerald-50/40 space-y-3">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200">Facturación Copropiedades</span>
+              <h3 class="text-base font-extrabold text-slate-800 font-mono">Período ${esc(l.doc_number || entityId)}</h3>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary text-xs" onclick="closeModal(); (window as any).navigate && (window as any).navigate('copro-facturacion')">
+              <i class="fas fa-building mr-1"></i> Abrir Facturación PH
+            </button>
+          </div>
+          <p class="text-sm font-medium text-slate-700 bg-white p-3 rounded-lg border border-emerald-100">${esc(translateAuditDetails(l.details))}</p>
+        </div>`;
+      return;
+    }
+
     // OTRA ENTIDAD NO ESPECÍFICA
     container.innerHTML = `
       <div class="p-4 rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -936,6 +1042,8 @@ async function exportAuditLog() {
         'Acción': translateAuditAction(l.action),
         'Entidad': translateAuditEntity(l.entity),
         'Documento / Ref': l.doc_number || '',
+        'Tercero': l.snapshot?.third_party ? `${l.snapshot.third_party.name || ''} (${l.snapshot.third_party.nit || ''})`.trim() : '',
+        'Unidad PH': l.snapshot?.ph_property ? `${l.snapshot.ph_property.code || ''} ${l.snapshot.ph_property.name || ''}`.trim() : '',
         'ID Entidad': l.entity_id || '',
         'Monto Afectado': l.amounts?.total ? formatCOP(l.amounts.total) : '',
         'Detalle': translateAuditDetails(l.details),

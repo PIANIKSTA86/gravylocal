@@ -15,6 +15,8 @@ let _stagedRutFile: File | null = null;
 let _rutPdfClearFlag: boolean = false;
 // Registro de tercero en edición activa
 let _currentEditingRow: any = null;
+// Indica si el formulario de tercero está abierto en modo solo lectura
+let _currentFormReadOnly: boolean = false;
 
 declare var pb: any;
 declare var can: any;
@@ -229,6 +231,7 @@ async function renderTerceros(c) {
                 </td>
                 <td style="text-align:center;">
                   <div class="flex items-center justify-center gap-1.5">
+                    <button class="btn btn-outline btn-sm" onclick="consultTercero('${esc(r.id)}')" title="Ver detalle completo (Solo lectura)" style="padding:4px 8px;border-color:#CBD5E1;color:#334155"><i class="fas fa-eye"></i></button>
                     <button class="btn btn-outline btn-sm text-blue-600" onclick="window.openCustomerTrackingModal('${esc(r.id)}')" title="Ver Seguimiento 360° del Cliente" style="padding:4px 8px;border-color:#93C5FD;color:#2563EB"><i class="fas fa-route"></i></button>
                     ${can('canWrite') ? `<button class="btn btn-outline btn-sm" onclick="editTercero('${esc(r.id)}')" title="Editar tercero" style="padding:4px 8px;border-color:#E2E8F0"><i class="fas fa-pen text-slate-600"></i></button>` : ''}
                     ${can('canDelete') ? `
@@ -283,7 +286,7 @@ async function renderTerceros(c) {
 /* ═══════════════════════════════════════════════════════════
    FORM HTML
 ═══════════════════════════════════════════════════════════ */
-function terceroFormHtml(row) {
+function terceroFormHtml(row, readOnly: boolean = false) {
   const pt         = row?.person_type || 'NATURAL';
   const isNatural  = pt === 'NATURAL';
   const countryCode = row?.country || 'CO';
@@ -298,6 +301,13 @@ function terceroFormHtml(row) {
   ];
 
   return /* html */`
+  ${readOnly ? `
+  <div class="flex items-center justify-between gap-3 px-4 py-2.5 mb-4 rounded-xl border" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF;">
+    <div class="flex items-center gap-2 text-xs font-semibold">
+      <i class="fas fa-eye"></i>
+      <span>Modo Consulta (Solo Lectura) — Todos los campos están bloqueados para evitar modificaciones.</span>
+    </div>
+  </div>` : ''}
   <!-- ── Pestañas Nav ─────────────────────────────────────────── -->
   <div id="tpf-tab-nav"
     style="display:flex;border-bottom:2px solid #E5E7EB;margin:-4px -4px 16px;overflow-x:auto">
@@ -331,6 +341,7 @@ function terceroFormHtml(row) {
                  style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:#10B981;color:#fff;font-size:12px;font-weight:600;text-decoration:none;">
                 <i class="fas fa-eye"></i> Ver
               </a>
+              ${!readOnly ? `
               <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:#EFF6FF;border:1px solid #BFDBFE;color:#1D4ED8;font-size:12px;font-weight:600;cursor:pointer;">
                 <i class="fas fa-arrow-up-from-bracket"></i> Reemplazar
                 <input type="file" id="tpf-rut-file-input" accept="application/pdf" style="display:none;">
@@ -338,9 +349,15 @@ function terceroFormHtml(row) {
               <button type="button" id="tpf-rut-clear-btn"
                 style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:#FEF2F2;border:1px solid #FECACA;color:#DC2626;font-size:12px;font-weight:600;cursor:pointer;border-style:solid;">
                 <i class="fas fa-trash-can"></i> Eliminar
-              </button>
+              </button>` : ''}
             </div>
           </div>
+        </div>`;
+      } else if (readOnly) {
+        return `
+        <div style="border: 1px solid #E2E8F0; border-radius: 12px; padding: 12px 16px; background: #F8FAFC; margin-bottom: 16px; display:flex; align-items:center; gap:10px; color:#64748B;">
+          <i class="fas fa-file-pdf text-slate-400 text-lg"></i>
+          <span style="font-size: 12px; font-weight: 600;">Este tercero no tiene un archivo RUT en PDF adjunto.</span>
         </div>`;
       } else {
         // Modo creación o edición sin RUT
@@ -661,7 +678,7 @@ function terceroFormHtml(row) {
         <h4 style="font-size:14px;font-weight:700;color:#0D2137;margin:0 0 2px;">Establecimientos y Sucursales</h4>
         <p style="font-size:12px;color:#6B7280;margin:0;">Puntos de venta, bodegas o sedes operativas con ubicación física y tarifas territoriales de ReteICA específicas.</p>
       </div>
-      ${row?.id ? `
+      ${row?.id && !readOnly ? `
       <div>
         <button type="button" class="btn btn-primary btn-sm" onclick="openBranchForm('${esc(row.id)}')">
           <i class="fas fa-plus mr-1"></i> Nueva Sucursal
@@ -702,7 +719,7 @@ function _tpfSwitchTab(idx) {
   }
 
   if (idx === 5 && _currentEditingRow?.id) {
-    renderThirdPartyBranches(_currentEditingRow.id);
+    renderThirdPartyBranches(_currentEditingRow.id, _currentFormReadOnly);
   }
 }
 
@@ -1121,16 +1138,20 @@ function _tpfValidate(p) {
 /* ═══════════════════════════════════════════════════════════
    ABRIR FORMULARIO
    ═══════════════════════════════════════════════════════════ */
-function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preStagedFile: File | null = null) {
-  if (!can('canWrite')) return showToast('No tienes permisos para gestionar terceros', 'error');
+function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preStagedFile: File | null = null, readOnly: boolean = false) {
+  if (!readOnly && !can('canWrite')) return showToast('No tienes permisos para gestionar terceros', 'error');
 
-  const tabKey = row ? `editar-tercero-${row.id}` : 'nuevo-tercero';
+  const tabKey = readOnly && row ? `ver-tercero-${row.id}` : (row ? `editar-tercero-${row.id}` : 'nuevo-tercero');
   _currentEditingRow = row;
+  _currentFormReadOnly = readOnly;
   _stagedRutFile = preStagedFile || null;
   _rutPdfClearFlag = false;
 
-  const footer = `<button class="btn btn-outline" id="btn-cancel-tp">Cancelar</button>
-     <button class="btn btn-primary" id="btn-save-tp"><i class="fas fa-floppy-disk"></i> Guardar</button>`;
+  const footer = readOnly
+    ? `<button class="btn btn-outline" id="btn-cancel-tp"><i class="fas fa-xmark mr-1"></i> Cerrar</button>
+       ${can('canWrite') && row?.id ? `<button class="btn btn-primary" id="btn-switch-edit-tp"><i class="fas fa-pen mr-1"></i> Editar</button>` : ''}`
+    : `<button class="btn btn-outline" id="btn-cancel-tp">Cancelar</button>
+       <button class="btn btn-primary" id="btn-save-tp"><i class="fas fa-floppy-disk"></i> Guardar</button>`;
 
   const initTpfEvents = () => {
     $('#btn-cancel-tp')?.addEventListener('click', () => {
@@ -1141,7 +1162,19 @@ function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preS
       }
       if (onCancel) onCancel();
     });
-    _tpfBindEvents();
+
+    if (readOnly) {
+      $('#btn-switch-edit-tp')?.addEventListener('click', () => {
+        if (typeof (window as any).closeTab === 'function') {
+          (window as any).closeTab(tabKey);
+        } else {
+          closeModal();
+        }
+        if (row?.id) editTercero(row.id);
+      });
+    } else {
+      _tpfBindEvents();
+    }
     _tpfUpdateDV();
     _tpfUpdatePersonType();
 
@@ -1191,10 +1224,27 @@ function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preS
     }
 
     if (row?.id) {
-      renderThirdPartyBranches(row.id);
+      renderThirdPartyBranches(row.id, readOnly);
     }
 
-    $('#btn-save-tp')?.addEventListener('click', async () => {
+    if (readOnly) {
+      for (let i = 0; i < 6; i++) {
+        const panel = document.getElementById(`tpf-panel-${i}`);
+        if (!panel) continue;
+        panel.querySelectorAll('input, select, textarea').forEach((el: any) => {
+          el.disabled = true;
+          el.style.cursor = 'default';
+          if (el.tagName !== 'INPUT' || (el.type !== 'checkbox' && el.type !== 'radio')) {
+            el.style.backgroundColor = '#F8FAFC';
+          }
+        });
+        panel.querySelectorAll('label').forEach((lbl: any) => {
+          lbl.style.cursor = 'default';
+        });
+      }
+    }
+
+    if (!readOnly) $('#btn-save-tp')?.addEventListener('click', async () => {
       const payload = terceroPayload();
       if (!_tpfValidate(payload)) return;
       const btn = $('#btn-save-tp');
@@ -1343,11 +1393,12 @@ function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preS
   };
 
   if (typeof (window as any).openDocumentTab === 'function') {
-    const tabKey = row ? `editar-tercero-${row.id}` : 'nuevo-tercero';
-    const tabTitle = row ? `Editar: ${row.name || 'Tercero'}` : 'Nuevo Tercero';
-    (window as any).openDocumentTab(tabKey, tabTitle, 'fa-user-plus', terceroFormHtml(row), footer, initTpfEvents);
+    const tabTitle = readOnly && row ? `Ver: ${row.name || 'Tercero'}` : (row ? `Editar: ${row.name || 'Tercero'}` : 'Nuevo Tercero');
+    const tabIcon = readOnly ? 'fa-eye' : 'fa-user-plus';
+    (window as any).openDocumentTab(tabKey, tabTitle, tabIcon, terceroFormHtml(row, readOnly), footer, initTpfEvents);
   } else {
-    openModal(row ? 'Editar Tercero' : 'Nuevo Tercero', terceroFormHtml(row), footer, true);
+    const modalTitle = readOnly ? `Ver Tercero: ${row?.name || ''}` : (row ? 'Editar Tercero' : 'Nuevo Tercero');
+    openModal(modalTitle, terceroFormHtml(row, readOnly), footer, true);
     setTimeout(initTpfEvents, 30);
   }
 }
@@ -1357,7 +1408,7 @@ function openTerceroForm(row = null, onSaveSuccess = null, onCancel = null, preS
 /* ═══════════════════════════════════════════════════════════
    EDITAR  (con inferencia backward-compat)
 ═══════════════════════════════════════════════════════════ */
-async function editTercero(id, preStagedFile: File | null = null) {
+async function editTercero(id, preStagedFile: File | null = null, readOnly: boolean = false) {
   try {
     const row = await pb.get('third_parties', id);
     // Compat: inferir first_name/last_name/business_name desde campo "name"
@@ -1401,8 +1452,12 @@ async function editTercero(id, preStagedFile: File | null = null) {
         } catch (_) {}
       }
     }
-    openTerceroForm(row, null, null, preStagedFile);
+    openTerceroForm(row, null, null, preStagedFile, readOnly);
   } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function consultTercero(id) {
+  return editTercero(id, null, true);
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -1455,7 +1510,7 @@ function deleteTercero(id) {
 /* ═══════════════════════════════════════════════════════════
    GESTIÓN DE SUCURSALES / SEDES DE TERCEROS
 ═══════════════════════════════════════════════════════════ */
-async function renderThirdPartyBranches(thirdPartyId: string) {
+async function renderThirdPartyBranches(thirdPartyId: string, readOnly: boolean = false) {
   const container = document.getElementById('tpf-branches-list-container');
   if (!container) return;
 
@@ -1468,10 +1523,11 @@ async function renderThirdPartyBranches(thirdPartyId: string) {
     if (!list.length) {
       container.innerHTML = `
         <div style="padding:20px;text-align:center;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;">
-          <p style="font-size:13px;color:#64748B;margin:0 0 10px;">No hay sucursales registradas para este tercero.</p>
+          <p style="font-size:13px;color:#64748B;margin:0 ${readOnly ? '' : '0 10px'};">No hay sucursales registradas para este tercero.</p>
+          ${!readOnly ? `
           <button type="button" class="btn btn-outline btn-sm" onclick="openBranchForm('${esc(thirdPartyId)}')">
             <i class="fas fa-plus mr-1"></i> Crear Sede Principal
-          </button>
+          </button>` : ''}
         </div>`;
       return;
     }
@@ -1507,13 +1563,19 @@ async function renderThirdPartyBranches(thirdPartyId: string) {
                 <td style="text-align:center;">${b.active !== false ? '<span class="badge badge-green text-[10px]">Activo</span>' : '<span class="badge badge-gray text-[10px]">Inactivo</span>'}</td>
                 <td style="text-align:center;">
                   <div class="flex items-center justify-center gap-1">
-                    <button type="button" class="btn btn-outline btn-sm" style="padding:3px 7px;font-size:11px;" onclick="openBranchForm('${esc(thirdPartyId)}', '${esc(b.id)}')" title="Editar Sede">
-                      <i class="fas fa-pen"></i>
-                    </button>
-                    ${!b.is_main ? `
-                    <button type="button" class="btn btn-danger btn-sm" style="padding:3px 7px;font-size:11px;background:#EF4444;border-color:#EF4444;" onclick="deleteThirdPartyBranch('${esc(b.id)}', '${esc(thirdPartyId)}')" title="Eliminar Sede">
-                      <i class="fas fa-trash-can"></i>
-                    </button>` : ''}
+                    ${readOnly ? `
+                      <button type="button" class="btn btn-outline btn-sm" style="padding:3px 7px;font-size:11px;" onclick="openBranchForm('${esc(thirdPartyId)}', '${esc(b.id)}', true)" title="Ver detalle de Sede">
+                        <i class="fas fa-eye"></i>
+                      </button>
+                    ` : `
+                      <button type="button" class="btn btn-outline btn-sm" style="padding:3px 7px;font-size:11px;" onclick="openBranchForm('${esc(thirdPartyId)}', '${esc(b.id)}')" title="Editar Sede">
+                        <i class="fas fa-pen"></i>
+                      </button>
+                      ${!b.is_main ? `
+                      <button type="button" class="btn btn-danger btn-sm" style="padding:3px 7px;font-size:11px;background:#EF4444;border-color:#EF4444;" onclick="deleteThirdPartyBranch('${esc(b.id)}', '${esc(thirdPartyId)}')" title="Eliminar Sede">
+                        <i class="fas fa-trash-can"></i>
+                      </button>` : ''}
+                    `}
                   </div>
                 </td>
               </tr>
@@ -1527,7 +1589,8 @@ async function renderThirdPartyBranches(thirdPartyId: string) {
   }
 }
 
-async function openBranchForm(thirdPartyId: string, branchId: string | null = null) {
+async function openBranchForm(thirdPartyId: string, branchId: string | null = null, readOnly: boolean = false) {
+  if (!readOnly && !can('canWrite')) return showToast('No tienes permisos para gestionar sucursales', 'error');
   let branch: any = null;
   if (branchId) {
     try {
@@ -1544,7 +1607,12 @@ async function openBranchForm(thirdPartyId: string, branchId: string | null = nu
   const munis = selDept ? geoMunisByDept(selDept.code) : [];
 
   const body = `
-    <div class="space-y-4 text-sm" style="color:#374151">
+    ${readOnly ? `
+    <div class="flex items-center gap-2 px-3 py-2 mb-3 rounded-lg border text-xs font-semibold" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF;">
+      <i class="fas fa-eye"></i>
+      <span>Modo Consulta (Solo Lectura)</span>
+    </div>` : ''}
+    <div id="bf-form-container" class="space-y-4 text-sm" style="color:#374151">
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
         <div class="form-group md:col-span-4">
           <label class="form-label">Código Sede <span style="color:#EF4444">*</span></label>
@@ -1614,14 +1682,25 @@ async function openBranchForm(thirdPartyId: string, branchId: string | null = nu
     </div>
   `;
 
-  const footer = `
-    <button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
-    <button class="btn btn-primary" id="btn-save-branch"><i class="fas fa-floppy-disk mr-1"></i> Guardar Sucursal</button>
-  `;
+  const footer = readOnly
+    ? `<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>`
+    : `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+       <button class="btn btn-primary" id="btn-save-branch"><i class="fas fa-floppy-disk mr-1"></i> Guardar Sucursal</button>`;
 
-  (window as any).openModal(branch ? `Editar Sucursal: ${branch.name}` : 'Nueva Sucursal / Sede', body, footer, false);
+  const modalTitle = readOnly
+    ? `Ver Sucursal: ${branch?.name || ''}`
+    : (branch ? `Editar Sucursal: ${branch.name}` : 'Nueva Sucursal / Sede');
+  (window as any).openModal(modalTitle, body, footer, false);
 
   setTimeout(() => {
+    if (readOnly) {
+      const bfContainer = document.getElementById('bf-form-container');
+      bfContainer?.querySelectorAll('input, select, textarea').forEach((el: any) => {
+        el.disabled = true;
+        el.style.cursor = 'default';
+      });
+      return;
+    }
     const deptSelect = document.getElementById('bf-dept-select') as HTMLSelectElement;
     const citySelect = document.getElementById('bf-city-select') as HTMLSelectElement;
 
@@ -1731,6 +1810,7 @@ async function deleteThirdPartyBranch(branchId: string, thirdPartyId: string) {
 (window as any).terceroPayload = terceroPayload;
 (window as any)._tpfUpdateCountry = _tpfUpdateCountry;
 (window as any).editTercero = editTercero;
+(window as any).consultTercero = consultTercero;
 (window as any)._tpfUpdateDept = _tpfUpdateDept;
 (window as any)._tpfValidate = _tpfValidate;
 (window as any).toggleTercero = toggleTercero;

@@ -638,8 +638,15 @@ function restoreTabsState(): boolean {
   }
 }
 
-/** Limpia la memoria de pestañas en sessionStorage al cerrar sesión */
+/** Limpia la memoria de pestañas en DOM, memoria y sessionStorage al cerrar sesión o cambiar de empresa */
 function clearTabsState(): void {
+  openTabs = [];
+  currentPage = 'dashboard';
+  (window as any).currentPage = 'dashboard';
+  const pageContent = $('#page-content');
+  if (pageContent) pageContent.innerHTML = '';
+  if (typeof renderTabBar === 'function') renderTabBar();
+
   if (typeof sessionStorage === 'undefined') return;
   try {
     sessionStorage.removeItem('gravy_open_tabs');

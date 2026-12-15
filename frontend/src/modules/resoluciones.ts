@@ -29,13 +29,13 @@ interface PosRegister {
 }
 
 const DOC_TYPES = [
-  { value: 'FV',  label: 'Factura Electrónica de Venta (FV)' },
-  { value: 'NC',  label: 'Nota Crédito Electrónica (NC)' },
-  { value: 'ND',  label: 'Nota Débito Electrónica (ND)' },
+  { value: 'FV', label: 'Factura Electrónica de Venta (FV)' },
+  { value: 'NC', label: 'Nota Crédito Electrónica (NC)' },
+  { value: 'ND', label: 'Nota Débito Electrónica (ND)' },
   { value: 'POS', label: 'Documento Equivalente POS (POS)' },
-  { value: 'DS',  label: 'Documento Soporte (DS)' },
+  { value: 'DS', label: 'Documento Soporte (DS)' },
   { value: 'NDS', label: 'Nota Ajuste Documento Soporte (NDS)' },
-  { value: 'NE',  label: 'Nómina Electrónica (NE)' }
+  { value: 'NE', label: 'Nómina Electrónica (NE)' }
 ];
 
 export async function renderResoluciones(container: HTMLElement) {
@@ -51,7 +51,7 @@ export async function renderResoluciones(container: HTMLElement) {
     ]);
 
     const activeResCount = resolutions.filter((r: any) => r.active).length;
-    
+
     // Alertas de vencimiento (próximos 30 días)
     const today = new Date();
     const alertDays = 30;
@@ -79,12 +79,12 @@ export async function renderResoluciones(container: HTMLElement) {
         <div class="flex items-center gap-2 flex-wrap">
           <h3 class="text-lg font-bold" style="color:#0D2137">Centro de Control de Resoluciones DIAN</h3>
           ${((window as any).gravyInfoTip || (() => ''))({
-            title: 'Resoluciones de Facturación DIAN',
-            normative: 'Art. 616-1 ET · Res. DIAN 000165/2023',
-            whatIs: 'Control centralizado de prefijos, rangos autorizados y vigencia de numeración.',
-            purpose: 'Evitar rechazos DIAN por vencimiento de fecha o agotamiento de consecutivos.',
-            howItWorks: 'Administra resoluciones activas y asocia cada numeración a una caja registradora o terminal POS.',
-          })}
+      title: 'Resoluciones de Facturación DIAN',
+      normative: 'Art. 616-1 ET · Res. DIAN 000165/2023',
+      whatIs: 'Control centralizado de prefijos, rangos autorizados y vigencia de numeración.',
+      purpose: 'Evitar rechazos DIAN por vencimiento de fecha o agotamiento de consecutivos.',
+      howItWorks: 'Administra resoluciones activas y asocia cada numeración a una caja registradora o terminal POS.',
+    })}
         </div>
         <div class="flex flex-wrap gap-2">
           <button class="btn btn-outline" id="btn-manage-registers-modal"><i class="fas fa-cash-register"></i> Cajas Registradoras</button>
@@ -158,7 +158,7 @@ function renderResolutionRows(resolutions: DianResolution[], registers: PosRegis
     const totalRange = r.number_to - r.number_from + 1;
     const consumed = Math.max(0, r.current_number - r.number_from);
     const consumedPct = totalRange > 0 ? Math.min(100, Math.round((consumed / totalRange) * 100)) : 0;
-    
+
     // Alerta de color en la barra de progreso
     let barColor = 'bg-blue-500';
     if (consumedPct >= 90) barColor = 'bg-red-500';
@@ -196,8 +196,9 @@ function renderResolutionRows(resolutions: DianResolution[], registers: PosRegis
         <td>${statusBadge}</td>
         <td>
           <div class="flex gap-1">
-            <button class="btn btn-outline btn-sm" title="Editar resolución" onclick="window.editDianResolution('${r.id}')"><i class="fas fa-pen text-gray-500"></i></button>
-            <button class="btn btn-outline btn-sm text-red-500" title="Eliminar resolución" onclick="window.deleteDianResolution('${r.id}', '${r.prefix || ''}')"><i class="fas fa-trash-can"></i></button>
+            <button class="btn btn-outline btn-sm" title="Ver resolución (Solo lectura)" onclick="window.viewDianResolution('${r.id}')"><i class="fas fa-eye text-slate-600"></i></button>
+            ${(window as any).can?.('canWrite') ? `<button class="btn btn-outline btn-sm" title="Editar resolución" onclick="window.editDianResolution('${r.id}')"><i class="fas fa-pen text-gray-500"></i></button>` : ''}
+            ${(window as any).can?.('canDelete') ? `<button class="btn btn-outline btn-sm text-red-500" title="Eliminar resolución" onclick="window.deleteDianResolution('${r.id}', '${r.prefix || ''}')"><i class="fas fa-trash-can"></i></button>` : ''}
           </div>
         </td>
       </tr>
@@ -218,9 +219,9 @@ async function openRegistersModal(registers: PosRegister[]) {
           <td class="font-bold text-xs">${(window as any).esc(reg.name)}</td>
           <td class="font-mono text-[10px] text-gray-500">${(window as any).esc(reg.terminal_key)}</td>
           <td>
-            ${isThisTerminal 
-              ? `<span class="badge badge-blue"><i class="fas fa-circle-check mr-1"></i> Esta terminal</span>` 
-              : `<button class="btn btn-outline btn-sm py-1" onclick="window.assignThisTerminal('${reg.id}')">Vincular</button>`}
+            ${isThisTerminal
+          ? `<span class="badge badge-blue"><i class="fas fa-circle-check mr-1"></i> Esta terminal</span>`
+          : `<button class="btn btn-outline btn-sm py-1" onclick="window.assignThisTerminal('${reg.id}')">Vincular</button>`}
           </td>
           <td>
             <div class="flex gap-1 justify-end">
@@ -238,11 +239,11 @@ async function openRegistersModal(registers: PosRegister[]) {
       <div class="border rounded-xl p-3 bg-gray-50 flex items-center justify-between">
         <div>
           <span class="text-[10px] uppercase font-bold text-gray-400 inline-flex items-center gap-1">ID único de este navegador ${((window as any).gravyInfoTip || (() => ''))({
-            title: 'Cajas y Terminales POS',
-            whatIs: 'Identificador único de este navegador para vincularlo a una caja registradora.',
-            purpose: 'Sectorizar las resoluciones POS por punto de venta físico.',
-            howItWorks: 'Crea una caja y vincúlala a este equipo para aplicar su numeración automáticamente al facturar.',
-          })}</span>
+    title: 'Cajas y Terminales POS',
+    whatIs: 'Identificador único de este navegador para vincularlo a una caja registradora.',
+    purpose: 'Sectorizar las resoluciones POS por punto de venta físico.',
+    howItWorks: 'Crea una caja y vincúlala a este equipo para aplicar su numeración automáticamente al facturar.',
+  })}</span>
           <span class="font-mono text-xs font-bold block" id="local-uuid-label">${getOrGenerateBrowserUUID()}</span>
         </div>
         <button class="btn btn-primary btn-sm" id="btn-add-new-register"><i class="fas fa-plus"></i> Crear Caja</button>
@@ -283,7 +284,7 @@ function getOrGenerateBrowserUUID() {
 }
 
 // Vincula esta máquina a una caja
-(window as any).assignThisTerminal = function(registerId: string) {
+(window as any).assignThisTerminal = function (registerId: string) {
   localStorage.setItem('gravy_pos_register_id', registerId);
   (window as any).showToast('Esta terminal ha sido vinculada con éxito.', 'success');
   (window as any).closeModal();
@@ -357,7 +358,7 @@ function openRegisterForm(reg: PosRegister | null = null) {
   });
 }
 
-(window as any).editPosRegister = async function(id: string) {
+(window as any).editPosRegister = async function (id: string) {
   try {
     const reg = await (window as any).pb.get('pos_registers', id);
     openRegisterForm(reg);
@@ -366,7 +367,7 @@ function openRegisterForm(reg: PosRegister | null = null) {
   }
 };
 
-(window as any).deletePosRegister = function(id: string, name: string) {
+(window as any).deletePosRegister = function (id: string, name: string) {
   (window as any).confirmDialog(
     'Eliminar Caja Registradora',
     `¿Estás seguro de eliminar la caja <strong>${(window as any).esc(name)}</strong>? Las resoluciones asociadas quedarán huérfanas.`,
@@ -391,9 +392,14 @@ function openRegisterForm(reg: PosRegister | null = null) {
 };
 
 // Formulario de Resolución
-function openResolutionForm(res: DianResolution | null = null, registers: PosRegister[] = []) {
+function openResolutionForm(res: DianResolution | null = null, registers: PosRegister[] = [], readOnly: boolean = false) {
+  if (!readOnly && typeof (window as any).can === 'function' && !(window as any).can('canWrite')) {
+    (window as any).showToast('No tienes permisos para gestionar resoluciones DIAN', 'error');
+    return;
+  }
   const formHtml = `
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm" style="color:#374151">
+    ${readOnly ? `<div class="flex items-center gap-2 px-3 py-2 mb-3 rounded-lg border text-xs font-semibold" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF;"><i class="fas fa-eye"></i><span>Modo Consulta (Solo Lectura)</span></div>` : ''}
+    <div id="res-form-container" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm" style="color:#374151">
       <div class="form-group col-span-2">
         <label class="form-label">Número de Resolución DIAN <span style="color:#EF4444">*</span></label>
         <input id="res-number" class="form-input font-mono" value="${res ? (window as any).esc(res.resolution_number) : ''}" placeholder="Ej: 18764000001254">
@@ -445,12 +451,22 @@ function openResolutionForm(res: DianResolution | null = null, registers: PosReg
     </div>
   `;
 
-  const footer = `
+  const footer = readOnly
+    ? `<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>`
+    : `
     <button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
     <button class="btn btn-primary" id="btn-save-resolution">Guardar Resolución</button>
   `;
 
-  (window as any).openModal(res ? 'Editar Resolución DIAN' : 'Crear Resolución DIAN', formHtml, footer, false);
+  (window as any).openModal(readOnly ? `Ver Resolución DIAN: ${(window as any).esc(res?.prefix || '')}` : (res ? 'Editar Resolución DIAN' : 'Crear Resolución DIAN'), formHtml, footer, false);
+
+  if (readOnly) {
+    document.querySelectorAll('#res-form-container input, #res-form-container select, #res-form-container textarea').forEach((el: any) => {
+      el.disabled = true;
+      el.style.cursor = 'default';
+    });
+    return;
+  }
 
   document.getElementById('btn-save-resolution')?.addEventListener('click', async () => {
     const btnSaveRes = document.getElementById('btn-save-resolution') as HTMLButtonElement | null;
@@ -520,26 +536,30 @@ function openResolutionForm(res: DianResolution | null = null, registers: PosReg
   });
 }
 
-(window as any).editDianResolution = async function(id: string) {
+(window as any).editDianResolution = async function (id: string, readOnly: boolean = false) {
   try {
     const [res, registers] = await Promise.all([
       (window as any).pb.get('dian_resolutions', id),
       (window as any).pb.listAll('pos_registers')
     ]);
-    openResolutionForm(res, registers);
+    openResolutionForm(res, registers, readOnly);
   } catch (err: any) {
     (window as any).showToast('Error al cargar resolución.', 'error');
   }
 };
 
-(window as any).deleteDianResolution = async function(id: string, prefix: string) {
+(window as any).viewDianResolution = async function (id: string) {
+  return (window as any).editDianResolution(id, true);
+};
+
+(window as any).deleteDianResolution = async function (id: string, prefix: string) {
   try {
     const rec = await (window as any).pb.get('dian_resolutions', id);
     if (rec && Number(rec.current_number || 0) >= Number(rec.number_from || 1) && Number(rec.current_number || 0) > 0) {
       (window as any).showToast('No se puede eliminar una resolución que ya tiene consecutivos consumidos. Desactívala en su lugar.', 'warning', 6000);
       return;
     }
-  } catch (_) {}
+  } catch (_) { }
   (window as any).confirmDialog(
     'Eliminar Resolución',
     `¿Estás seguro de eliminar la resolución con prefijo <strong>${(window as any).esc(prefix || 'Genérico')}</strong>? Esta acción no se puede deshacer.`,

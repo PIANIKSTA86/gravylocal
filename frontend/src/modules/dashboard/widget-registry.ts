@@ -75,30 +75,30 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
       c.innerHTML = `
         <div class="dash-kpi-card anim-slide-up" style="display:flex;flex-direction:column;justify-content:space-between">
           <div>
-            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#0D9488,#10B981)"></div>
+            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#059669,#10B981)"></div>
             <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px">
-              <div style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#0D9488,#14B8A6);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(13,148,136,.25)">
-                <i class="fas fa-hand-holding-dollar" style="font-size:16px;color:#fff"></i>
+              <div style="width:40px;height:40px;border-radius:12px;background:#ECFDF5;border:1px solid #A7F3D0;display:flex;align-items:center;justify-content:center">
+                <i class="fas fa-hand-holding-dollar" style="font-size:16px;color:#059669"></i>
               </div>
               ${trendHTML}
             </div>
-            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#0F766E;letter-spacing:-1px;line-height:1;margin-bottom:6px">
+            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#0F172A;letter-spacing:-1px;line-height:1;margin-bottom:6px">
               ${h.fmt(cur)}
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-              <p style="font-size:12px;font-weight:700;color:#0D9488;margin:0">Ventas del Mes</p>
+              <p style="font-size:12px;font-weight:700;color:#475569;margin:0">Ventas del Mes</p>
               ${prev > 0 ? `<span style="font-size:10px;color:#94A3B8;white-space:nowrap">Ant: ${h.fmt(prev)}</span>` : ''}
             </div>
           </div>
 
           ${sellers.length > 0 ? `
             <div style="margin-top:8px;display:flex;align-items:center;gap:6px">
-              <i class="fas fa-user-tie" style="font-size:11px;color:#0D9488;flex-shrink:0" title="Filtrar por asesor comercial"></i>
+              <i class="fas fa-user-tie" style="font-size:11px;color:#7C3AED;flex-shrink:0" title="Filtrar por asesor comercial"></i>
               <select class="dash-kpi-seller-select" title="Seleccionar asesor comercial" style="
                 width:100%;font-size:11px;font-weight:600;color:#334155;background:#F8FAFC;
                 border:1px solid #CBD5E1;border-radius:8px;padding:3px 8px;cursor:pointer;outline:none;
                 font-family:inherit;transition:all .15s;text-overflow:ellipsis
-              " onfocus="this.style.borderColor='#0D9488'" onblur="this.style.borderColor='#CBD5E1'">
+              " onfocus="this.style.borderColor='#7C3AED'" onblur="this.style.borderColor='#CBD5E1'">
                 <option value="">Todos los Asesores</option>
                 ${sellers.map((s: any) => `
                   <option value="${h.esc(s.id)}" ${s.id === currentAdvisorId ? 'selected' : ''}>
@@ -110,7 +110,7 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
           ` : `
             <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">
               <span style="font-size:11px;color:#94A3B8">${prev > 0 ? '' : 'Mes en curso'}</span>
-              <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#0D9488;background:none;border:none;cursor:pointer;padding:0">
+              <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#7C3AED;background:none;border:none;cursor:pointer;padding:0">
                 Ver Detalle →
               </button>
             </div>
@@ -136,21 +136,21 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
       c.innerHTML = `
         <div class="dash-kpi-card anim-slide-up" style="display:flex;flex-direction:column;justify-content:space-between">
           <div>
-            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#2563EB,#1D4ED8)"></div>
+            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#2563EB,#3B82F6)"></div>
             <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px">
-              <div style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#3B82F6,#1D4ED8);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(37,99,235,.25)">
-                <i class="fas fa-wallet" style="font-size:16px;color:#fff"></i>
+              <div style="width:40px;height:40px;border-radius:12px;background:#EFF6FF;border:1px solid #BFDBFE;display:flex;align-items:center;justify-content:center">
+                <i class="fas fa-wallet" style="font-size:16px;color:#2563EB"></i>
               </div>
-              <span style="font-size:10px;font-weight:700;padding:3px 8px;border-radius:20px;background:rgba(37,99,235,.1);color:#1D4ED8">DISPONIBLE</span>
+              <span style="font-size:10px;font-weight:700;padding:3px 8px;border-radius:20px;background:#EFF6FF;color:#1D4ED8">DISPONIBLE</span>
             </div>
-            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#1E3A8A;letter-spacing:-1px;line-height:1;margin-bottom:6px">
+            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#0F172A;letter-spacing:-1px;line-height:1;margin-bottom:6px">
               ${h.fmt(liq)}
             </div>
-            <p style="font-size:12px;font-weight:700;color:#1D4ED8;margin:0 0 2px">Bancos y Caja General</p>
+            <p style="font-size:12px;font-weight:700;color:#475569;margin:0 0 2px">Bancos y Caja General</p>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">
             <span style="font-size:11px;color:#94A3B8">Cuentas 11 (Efectivo)</span>
-            <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#1D4ED8;background:none;border:none;cursor:pointer;padding:0">
+            <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#7C3AED;background:none;border:none;cursor:pointer;padding:0">
               Ver Cuentas →
             </button>
           </div>
@@ -177,23 +177,23 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
       c.innerHTML = `
         <div class="dash-kpi-card anim-slide-up" style="display:flex;flex-direction:column;justify-content:space-between">
           <div>
-            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#F59E0B,#D97706)"></div>
+            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#7C3AED,#8B5CF6)"></div>
             <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px">
-              <div style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#F59E0B,#D97706);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(245,158,11,.3)">
-                <i class="fas fa-file-invoice-dollar" style="font-size:16px;color:#fff"></i>
+              <div style="width:40px;height:40px;border-radius:12px;background:#F5F3FF;border:1px solid #DDD6FE;display:flex;align-items:center;justify-content:center">
+                <i class="fas fa-file-invoice-dollar" style="font-size:16px;color:#7C3AED"></i>
               </div>
-              <div style="padding:3px 8px;border-radius:20px;background:rgba(239,68,68,.1);color:#DC2626;font-size:10px;font-weight:700">
+              <div style="padding:3px 8px;border-radius:20px;background:${pctVenc > 0 ? '#FEF2F2' : '#ECFDF5'};color:${pctVenc > 0 ? '#DC2626' : '#059669'};font-size:10px;font-weight:700">
                 ${pctVenc}% vencida
               </div>
             </div>
-            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#78350F;letter-spacing:-1px;line-height:1;margin-bottom:6px">
+            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#0F172A;letter-spacing:-1px;line-height:1;margin-bottom:6px">
               ${h.fmt(tot)}
             </div>
-            <p style="font-size:12px;font-weight:700;color:#B45309;margin:0 0 2px">Cartera Neta por Cobrar</p>
+            <p style="font-size:12px;font-weight:700;color:#475569;margin:0 0 2px">Cartera Neta por Cobrar</p>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">
             <span style="font-size:11px;color:#94A3B8">Mora: <b>${h.fmt(venc)}</b>${(kpis.carteraAnticipos || 0) > 0 ? ` · <span style="color:#059669" title="Anticipos cruzables">Ant: -${h.fmt(kpis.carteraAnticipos)}</span>` : ''}</span>
-            <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#D97706;background:none;border:none;cursor:pointer;padding:0">
+            <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#7C3AED;background:none;border:none;cursor:pointer;padding:0">
               Ver Saldos →
             </button>
           </div>
@@ -219,21 +219,21 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
       c.innerHTML = `
         <div class="dash-kpi-card anim-slide-up" style="display:flex;flex-direction:column;justify-content:space-between">
           <div>
-            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#EF4444,#DC2626)"></div>
+            <div class="dash-kpi-accent" style="background:linear-gradient(90deg,#7C3AED,#2563EB)"></div>
             <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px">
-              <div style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#EF4444,#DC2626);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(239,68,68,.3)">
-                <i class="fas fa-receipt" style="font-size:16px;color:#fff"></i>
+              <div style="width:40px;height:40px;border-radius:12px;background:#F5F3FF;border:1px solid #DDD6FE;display:flex;align-items:center;justify-content:center">
+                <i class="fas fa-calendar-week" style="font-size:16px;color:#7C3AED"></i>
               </div>
-              <span style="font-size:10px;font-weight:700;padding:3px 8px;border-radius:20px;background:rgba(239,68,68,.1);color:#DC2626">URGENTE</span>
+              <span style="font-size:10px;font-weight:700;padding:3px 8px;border-radius:20px;background:#FEF2F2;color:#DC2626">URGENTE</span>
             </div>
-            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#7F1D1D;letter-spacing:-1px;line-height:1;margin-bottom:6px">
+            <div id="val-${c.id}" style="font-size:26px;font-weight:900;color:#0F172A;letter-spacing:-1px;line-height:1;margin-bottom:6px">
               ${h.fmt(cxpWeek)}
             </div>
-            <p style="font-size:12px;font-weight:700;color:#B91C1C;margin:0 0 2px">CxP Próximos 7 Días</p>
+            <p style="font-size:12px;font-weight:700;color:#475569;margin:0 0 2px">CxP Próximos 7 Días</p>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">
             <span style="font-size:11px;color:#94A3B8">Total: <b>${h.fmt(cxpTot)}</b></span>
-            <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#DC2626;background:none;border:none;cursor:pointer;padding:0">
+            <button onclick="navigate('reportes')" style="font-size:11px;font-weight:700;color:#7C3AED;background:none;border:none;cursor:pointer;padding:0">
               Ver Saldos →
             </button>
           </div>
@@ -294,7 +294,7 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
           <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px">
             <div>
               <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-                <span style="width:10px;height:10px;border-radius:50%;background:linear-gradient(135deg,#10B981,#6366F1);display:inline-block;box-shadow:0 0 8px rgba(16,185,129,.4)"></span>
+                <span style="width:10px;height:10px;border-radius:50%;background:linear-gradient(135deg,#059669,#7C3AED);display:inline-block;box-shadow:0 0 8px rgba(124,58,237,.3)"></span>
                 <h3 style="font-size:15px;font-weight:800;color:#0F172A;margin:0;letter-spacing:-.2px">
                   Evolución Integral de Ventas, Costos y Gastos
                 </h3>
@@ -308,12 +308,12 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <button id="btn-goto-er-${uid}" title="Abrir Estado de Resultados mensual en el módulo de reportes" style="
                 display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:10px;
-                background:linear-gradient(135deg,rgba(16,185,129,.08),rgba(99,102,241,.08));
-                border:1px solid rgba(16,185,129,.25);color:#065F46;font-size:11px;font-weight:700;
+                background:#F5F3FF;
+                border:1px solid #DDD6FE;color:#6D28D9;font-size:11px;font-weight:700;
                 cursor:pointer;transition:all .18s;font-family:inherit;box-shadow:0 1px 3px rgba(0,0,0,.03)
-              " onmouseover="this.style.background='linear-gradient(135deg,rgba(16,185,129,.16),rgba(99,102,241,.14))';this.style.transform='translateY(-1px)'"
-                 onmouseout="this.style.background='linear-gradient(135deg,rgba(16,185,129,.08),rgba(99,102,241,.08))';this.style.transform='none'">
-                <i class="fas fa-file-invoice-dollar" style="color:#059669;font-size:12px"></i>
+              " onmouseover="this.style.background='#EDE9FE';this.style.transform='translateY(-1px)'"
+                 onmouseout="this.style.background='#F5F3FF';this.style.transform='none'">
+                <i class="fas fa-file-invoice-dollar" style="color:#7C3AED;font-size:12px"></i>
                 <span>Ver Estado de Resultados Completo →</span>
               </button>
 
@@ -442,14 +442,14 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
           ds.push({
             label: 'Ventas (Clase 4)',
             data: sliceRev,
-            borderColor: '#10B981',
-            backgroundColor: 'rgba(16,185,129,0.06)',
+            borderColor: '#059669',
+            backgroundColor: 'rgba(5,150,105,0.06)',
             borderWidth: 2.8,
             fill: viewMode === 'gross' || viewMode === 'all',
             tension: 0.35,
             pointRadius: 3.5,
             pointHoverRadius: 6,
-            pointBackgroundColor: '#10B981',
+            pointBackgroundColor: '#059669',
             order: 1
           });
 
@@ -458,15 +458,15 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
             ds.push({
               label: 'Costos de Venta (Clase 6/7)',
               data: sliceCosts,
-              borderColor: '#F59E0B',
-              backgroundColor: 'rgba(245,158,11,0.05)',
+              borderColor: '#2563EB',
+              backgroundColor: 'rgba(37,99,235,0.05)',
               borderWidth: 2.4,
               borderDash: viewMode === 'all' ? [4, 4] : [],
               fill: false,
               tension: 0.35,
               pointRadius: 3.5,
               pointHoverRadius: 6,
-              pointBackgroundColor: '#F59E0B',
+              pointBackgroundColor: '#2563EB',
               order: 2
             });
           }
@@ -476,15 +476,15 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
             ds.push({
               label: 'Gastos Operacionales (Clase 5)',
               data: sliceOpExp,
-              borderColor: '#EF4444',
-              backgroundColor: 'rgba(239,68,68,0.04)',
+              borderColor: '#64748B',
+              backgroundColor: 'rgba(100,116,139,0.05)',
               borderWidth: 2.2,
               borderDash: [3, 3],
               fill: false,
               tension: 0.35,
               pointRadius: 3.5,
               pointHoverRadius: 6,
-              pointBackgroundColor: '#EF4444',
+              pointBackgroundColor: '#64748B',
               order: 3
             });
           }
@@ -494,14 +494,14 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
             ds.push({
               label: 'Utilidad Neta (Resultado)',
               data: sliceProfit,
-              borderColor: '#6366F1',
-              backgroundColor: 'rgba(99,102,241,0.08)',
+              borderColor: '#7C3AED',
+              backgroundColor: 'rgba(124,58,237,0.08)',
               borderWidth: 2.2,
               fill: viewMode === 'profit',
               tension: 0.35,
               pointRadius: 3.5,
               pointHoverRadius: 6,
-              pointBackgroundColor: '#6366F1',
+              pointBackgroundColor: '#7C3AED',
               order: 4
             });
           }
@@ -676,15 +676,15 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
     render: (c, data, h) => {
       const canvasId = `chart-aging-${Math.random().toString(36).substring(2, 7)}`;
       c.innerHTML = `
-        <div class="dash-chart-panel anim-slide-up" style="min-height:300px">
+        <div class="dash-chart-panel anim-slide-up" style="min-height:360px;height:100%;display:flex;flex-direction:column">
           <div style="margin-bottom:12px">
             <h3 style="font-size:14px;font-weight:800;color:#0F172A;margin:0 0 3px;display:flex;align-items:center;gap:8px">
-              <span style="width:8px;height:8px;border-radius:50%;background:linear-gradient(135deg,#38BDF8,#10B981);display:inline-block"></span>
+              <span style="width:8px;height:8px;border-radius:50%;background:linear-gradient(135deg,#2563EB,#7C3AED);display:inline-block"></span>
               Cartera por Edades
             </h3>
             <p style="font-size:11px;color:#94A3B8;margin:0">Cuentas por cobrar clasificadas por vencimiento</p>
           </div>
-          <div style="flex:1;display:flex;align-items:center;justify-content:center;position:relative;max-height:220px">
+          <div style="flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-height:280px;height:290px">
             <canvas id="${canvasId}"></canvas>
           </div>
         </div>`;
@@ -694,7 +694,7 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
           const buckets = data.carteraBuckets || { porVencer: 0, c0_30: 0, c31_60: 0, c61_90: 0, cMayor90: 0 };
           const labels = ['Por Vencer', '0-30 días', '31-60 días', '61-90 días', '+90 días'];
           const values = [buckets.porVencer || 0, buckets.c0_30 || 0, buckets.c31_60 || 0, buckets.c61_90 || 0, buckets.cMayor90 || 0];
-          const colors = ['#10B981', '#F59E0B', '#EF4444', '#DC2626', '#991B1B'];
+          const colors = ['#10B981', '#3B82F6', '#8B5CF6', '#F59E0B', '#E11D48'];
           new Chart(ctx, {
             type: 'doughnut',
             data: {
@@ -704,9 +704,9 @@ export const WIDGET_REGISTRY: Record<string, DashboardWidget> = {
             options: {
               responsive: true,
               maintainAspectRatio: false,
-              cutout: '65%',
+              cutout: '58%',
               plugins: {
-                legend: { position: 'bottom', labels: { boxWidth: 8, font: { size: 10 } } },
+                legend: { position: 'bottom', labels: { boxWidth: 10, padding: 12, font: { size: 11 } } },
                 tooltip: { callbacks: { label: (ctx: any) => ` ${ctx.label}: ${h.fmt(ctx.parsed)}` } }
               }
             }

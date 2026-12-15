@@ -181,6 +181,18 @@ const pb = {
     return res.json();
   },
 
+  /** Resuelve el branch_id efectivo: explícito > selector activo > default_branch_id del usuario */
+  resolveDefaultBranchId(explicitBranchId?: any): string | null {
+    const raw = String(explicitBranchId || '').trim();
+    if (raw && /^[a-z0-9]{15}$/.test(raw)) return raw;
+    const activeBranchId = localStorage.getItem('active_branch_id');
+    if (activeBranchId && activeBranchId !== 'TODAS' && activeBranchId !== 'ALL' && /^[a-z0-9]{15}$/.test(activeBranchId)) {
+      return activeBranchId;
+    }
+    const userDef = String(this.currentUser?.default_branch_id || '').trim();
+    return /^[a-z0-9]{15}$/.test(userDef) ? userDef : null;
+  },
+
   /** POST  crear registro */
   async create(collection, data) {
     if (data && typeof data === 'object' && !(data instanceof FormData)) {
@@ -192,22 +204,16 @@ const pb = {
       }
     }
 
-    const branchScoped = ['transactions', 'invoices', 'purchase_invoices', 'inventory_movements', 'payroll_periods', 'pos_registers', 'pos_shifts', 'sales_orders', 'purchase_orders'];
+    const branchScoped = [
+      'transactions', 'tx_lines', 'invoices', 'purchase_invoices',
+      'inventory_movements', 'payroll_periods', 'pos_registers',
+      'pos_shifts', 'sales_orders', 'purchase_orders',
+      'support_documents', 'ph_invoices', 'inmo_invoices',
+      'merchandise_returns', 'financial_notes'
+    ];
     if (branchScoped.includes(collection) && data && typeof data === 'object' && !(data instanceof FormData)) {
-      const activeBranchId = localStorage.getItem('active_branch_id');
-      const user = this.currentUser;
-      const targetBranchId = (activeBranchId && activeBranchId !== 'TODAS' && activeBranchId !== 'ALL')
-        ? activeBranchId
-        : (user?.default_branch_id || null);
-
-      if (targetBranchId && !data.branch_id) {
-        data.branch_id = targetBranchId;
-      }
-
-      // Clean up invalid branch_id relation value (must be 15 alphanumeric characters)
-      if (data.branch_id !== undefined && data.branch_id !== null && data.branch_id !== '' && !/^[a-z0-9]{15}$/.test(String(data.branch_id))) {
-        data.branch_id = null;
-      }
+      const resolvedBranchId = this.resolveDefaultBranchId(data.branch_id);
+      data.branch_id = resolvedBranchId;
     }
 
     if (data && typeof data === 'object' && !(data instanceof FormData)) {
@@ -732,7 +738,7 @@ const API = {
     // con comprobantes de muchas líneas (ej: saldos iniciales con 100+ cuentas).
     // Si el endpoint no está disponible, hace fallback al método línea-por-línea.
 
-    const txBranchId = txData.branch_id || null;
+    const txBranchId = pb.resolveDefaultBranchId(txData.branch_id);
     const isUpdateMode = Boolean(txData.id || txData.allow_update);
 
     // Generar o preservar clave de idempotencia determinista (solo para creaciones puras)
@@ -10845,7 +10851,9 @@ const API = {
     let filter = activeOnly ? 'active=true' : '';
     const selectedType = typeFilter || 'EMITIDO';
     if (selectedType !== 'ALL') {
-      const typeExpr = `type="${selectedType}"`;
+      const typeExpr = selectedType === 'EMITIDO'
+        ? 'type != "RECIBIDO"'
+        : `type="${selectedType}"`;
       filter = filter ? `(${filter}) && ${typeExpr}` : typeExpr;
     }
     return pb.listAll('inmo_contracts', {
@@ -11079,6 +11087,147 @@ const API = {
     }
 
     return created;
+  },
+
+  async sendInmoInvoicesToSales(period) {
+    const safePeriod = pb.escapeFilterValue(period);
+    const inmoList = await pb.listAll('inmo_invoices', {
+      filter: `period="${safePeriod}"`,
+      expand: 'contract_id,contract_id.property_id,contract_id.property_id.owner_id,contract_id.tenant_id',
+      perPage: 200,
+    });
+    const validInmo = inmoList.filter((i: any) => i.status !== 'voided');
+    if (!validInmo.length) {
+      throw new Error(`No hay facturas de arrendamiento para el período ${period}.`);
+    }
+
+    const [fvTypesRes, fvResList, warehousesRes, productsRes, existingSales] = await Promise.all([
+      pb.list('transaction_types', { filter: 'code="FV" && active=true', perPage: 1 }).catch(() => ({ items: [] })),
+      pb.listAll('dian_resolutions', { filter: 'document_type="FV" && active=true' }).catch(() => []),
+      pb.list('warehouses', { perPage: 10 }).catch(() => ({ items: [] })),
+      pb.list('products', { filter: 'active=true', perPage: 50 }).catch(() => ({ items: [] })),
+      pb.listAll('invoices', { fields: 'id,number,cross_doc_ref', perPage: 500 }).catch(() => []),
+    ]);
+
+    const fvTxType = fvTypesRes.items?.[0];
+    if (!fvTxType) throw new Error('No se encontró un tipo de transacción FV activo para Facturación Comercial.');
+
+    const fvRes = fvResList?.[0] || null;
+    const prefix = (fvRes?.prefix || fvTxType.prefix || 'FE').trim();
+    let nextNum = Math.max(Number(fvRes?.current_number || 0), 0) + 1;
+    const usedNumbers = new Set(existingSales.map((s: any) => String(s.number || '').trim()));
+    const alreadySentRefs = new Set(existingSales.map((s: any) => String(s.cross_doc_ref || '').trim()).filter(Boolean));
+
+    const prodItems = productsRes.items || [];
+    const defaultServiceProd = prodItems.find((p: any) => String(p.type || p.product_type || '').toUpperCase() === 'SERVICIO') || prodItems[0] || null;
+    const defaultWh = warehousesRes.items?.[0]?.id || '';
+
+    const calcDv = (nitRaw: string) => {
+      const clean = String(nitRaw || '').replace(/[^0-9]/g, '');
+      if (!clean) return '';
+      const weights = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
+      let sum = 0;
+      for (let i = 0; i < clean.length && i < weights.length; i++) {
+        sum += parseInt(clean.charAt(clean.length - 1 - i), 10) * weights[i];
+      }
+      const rem = sum % 11;
+      return String(rem > 1 ? 11 - rem : rem);
+    };
+
+    let created = 0;
+    let skipped = 0;
+
+    for (const inv of validInmo) {
+      if (alreadySentRefs.has(inv.number)) {
+        skipped++;
+        continue;
+      }
+
+      const contract = inv.expand?.contract_id;
+      const prop = contract?.expand?.property_id;
+      const owner = prop?.expand?.owner_id;
+      const tenantId = contract?.tenant_id || contract?.expand?.tenant_id?.id;
+      if (!tenantId) continue;
+
+      while (usedNumbers.has(`${prefix}-${String(nextNum).padStart(8, '0')}`)) {
+        nextNum++;
+      }
+      const feNumber = `${prefix}-${String(nextNum).padStart(8, '0')}`;
+      usedNumbers.add(feNumber);
+      nextNum++;
+
+      const isMandate = (inv.commission_amount || 0) > 0 && owner;
+      let specialTag = '';
+      if (isMandate) {
+        const mNit = String(owner.doc_number || '').split('-')[0].replace(/[^0-9]/g, '');
+        const mDv = owner.dv ? String(owner.dv) : calcDv(mNit);
+        const mandateObj = {
+          type: 'mandate',
+          mandanteNit: mNit,
+          mandanteDv: mDv,
+          mandanteName: owner.name || 'Mandante',
+          incomeCode: '1',
+          contractNumber: contract?.number || '',
+          contractDate: (contract?.start_date || '').slice(0, 10)
+        };
+        specialTag = `[DIAN_SPECIAL_OP:${JSON.stringify(mandateObj)}] `;
+      }
+
+      const inmoLines = await this.getInmoInvoiceLines(inv.id);
+      const rentAmt = Number(inv.rent_amount || 0) + Number(inv.other_amount || 0);
+      const ivaAmt = isMandate ? 0 : Number(inv.iva_amount || 0);
+      const totalAmt = isMandate ? rentAmt : Number(inv.total || (rentAmt + ivaAmt));
+
+      const salesInv = await pb.create('invoices', {
+        number: feNumber,
+        date: inv.date || `${period}-01`,
+        due_date: inv.due_date || `${period}-10`,
+        customer_id: tenantId,
+        warehouse_id: defaultWh || null,
+        tx_type_id: fvTxType.id,
+        status: 'draft',
+        is_electronic: true,
+        payment_method: 'CREDITO',
+        payment_form: '2',
+        payment_dian_code: '42',
+        subtotal: rentAmt,
+        iva_total: ivaAmt,
+        discount_amount: 0,
+        total: totalAmt,
+        payable_total: totalAmt,
+        cross_doc_ref: inv.number,
+        notes: `${specialTag}Arrendamiento ${prop?.title || ''} (${inv.number}) — Período ${period}`
+      });
+
+      const linesToCreate = inmoLines.length > 0
+        ? inmoLines
+        : [{ description: `Canon de arrendamiento ${prop?.title || ''} (${period})`, amount: rentAmt }];
+
+      for (let i = 0; i < linesToCreate.length; i++) {
+        const l = linesToCreate[i];
+        const lAmt = Number(l.amount || 0);
+        const lIvaRate = (!isMandate && ivaAmt > 0 && rentAmt > 0) ? Math.round((ivaAmt / rentAmt) * 100) : 0;
+        const lIvaAmt = lIvaRate > 0 ? Math.round((lAmt * lIvaRate / 100) * 100) / 100 : 0;
+        await pb.create('invoice_lines', {
+          invoice_id: salesInv.id,
+          product_id: defaultServiceProd?.id || null,
+          description: l.description || 'Canon de arrendamiento',
+          qty: 1,
+          unit_price: lAmt,
+          discount_pct: 0,
+          discount_rate: 0,
+          subtotal: lAmt,
+          iva_rate: lIvaRate,
+          iva_amount: lIvaAmt,
+          total: Math.round((lAmt + lIvaAmt) * 100) / 100,
+          line_order: i + 1
+        });
+      }
+
+      created++;
+    }
+
+    return { created, skipped };
   },
 
   async postInmoInvoicesByPeriod(period) {

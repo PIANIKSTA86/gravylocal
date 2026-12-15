@@ -939,6 +939,13 @@ async function selectCompany(co: CompanyAccess) {
     ENABLED_MODULES = new Set(['core', ...(co.modules || [])]);
     (window as any).ENABLED_MODULES = ENABLED_MODULES;
     localStorage.setItem('gravy_active_company', JSON.stringify(co));
+    localStorage.removeItem('active_branch_id');
+    localStorage.removeItem('active_cost_center_id');
+    if (pb?._catalogCache instanceof Map) pb._catalogCache.clear();
+    if (pb?._inFlightListAll instanceof Map) pb._inFlightListAll.clear();
+    if (typeof (window as any).clearTabsState === 'function') {
+      (window as any).clearTabsState();
+    }
     if (typeof (window as any).syncActiveCompanyCache === 'function') {
       (window as any).syncActiveCompanyCache({
         clear: true,
@@ -1204,13 +1211,15 @@ async function initGlobalBranchSelector() {
       selector.appendChild(opt);
     });
 
-    // 4. Determinar selección activa
+    // 4. Determinar selección activa (priorizando sucursal predefinida del usuario)
     let activeBranchId = localStorage.getItem('active_branch_id');
 
     // Validar que la opción guardada sea válida
     const options = Array.from(selector.options).map(o => o.value);
     if (!activeBranchId || !options.includes(activeBranchId)) {
-      if (options.length > 0) {
+      if (user.default_branch_id && options.includes(user.default_branch_id)) {
+        activeBranchId = user.default_branch_id;
+      } else if (options.length > 0) {
         activeBranchId = options[0];
       } else {
         activeBranchId = 'TODAS';
@@ -1430,10 +1439,10 @@ async function showApp() {
   if (typeof (window as any).restoreTabsState === 'function') {
     const restored = (window as any).restoreTabsState();
     if (!restored) {
-      navigate('dashboard');
+      navigate('dashboard', true);
     }
   } else {
-    navigate('dashboard');
+    navigate('dashboard', true);
   }
 }
 

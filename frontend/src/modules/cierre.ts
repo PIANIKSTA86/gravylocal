@@ -60,7 +60,7 @@ async function renderCierre(c) {
             howItWorks: 'Habilita períodos para operar, ejecuta el cierre consolidado y genera automáticamente el comprobante de cierre.',
           })}
         </div>
-        ${(can('canWrite') && isGlobal) ? `
+        ${(can('canApprove') && isGlobal) ? `
           <div class="flex gap-2 flex-wrap">
             <button class="btn btn-outline" id="btn-enable-period"><i class="fas fa-calendar-plus"></i> Habilitar Período</button>
             <button class="btn btn-primary" id="btn-new-cierre"><i class="fas fa-calendar-check"></i> Realizar Cierre</button>
@@ -114,7 +114,7 @@ async function renderCierre(c) {
               <p class="font-semibold" style="color:#C46516">Período ${currentKey} no está habilitado</p>
               <p class="text-sm" style="color:#6B7280">No se pueden registrar transacciones en este mes hasta que el administrador lo habilite.</p>
             </div>
-            ${(can('canWrite') && isGlobal) ? `<button class="btn btn-primary btn-sm ml-auto" id="btn-enable-period-inline"><i class="fas fa-calendar-plus"></i> Habilitar ahora</button>` : ''}
+            ${(can('canApprove') && isGlobal) ? `<button class="btn btn-primary btn-sm ml-auto" id="btn-enable-period-inline"><i class="fas fa-calendar-plus"></i> Habilitar ahora</button>` : ''}
           </div>`
         : isCurrentClosed
           ? `<div class="mb-4 p-4 rounded-2xl border flex items-center gap-3" style="background:#FEF2F2;border-color:#FECACA">
@@ -123,7 +123,7 @@ async function renderCierre(c) {
               <p class="font-semibold" style="color:#B91C1C">Período ${currentKey} CERRADO</p>
               <p class="text-sm" style="color:#6B7280">No se pueden crear ni anular transacciones en este período.</p>
             </div>
-            ${(can('canWrite') && isGlobal) ? `<button class="btn btn-outline btn-sm ml-auto" onclick="reOpenPeriod('${currentKey}')"><i class="fas fa-lock-open"></i> Re-abrir</button>` : ''}
+            ${(can('canApprove') && isGlobal) ? `<button class="btn btn-outline btn-sm ml-auto" onclick="reOpenPeriod('${currentKey}')"><i class="fas fa-lock-open"></i> Re-abrir</button>` : ''}
           </div>`
           : `<div class="mb-4 p-4 rounded-2xl border flex items-center gap-3" style="background:#F0FFF4;border-color:#BBF7D0">
             <i class="fas fa-lock-open text-xl" style="color:#15803D"></i>
@@ -145,7 +145,7 @@ async function renderCierre(c) {
             <i class="fas fa-calendar-xmark text-3xl mb-3" style="color:#D1D5DB"></i>
             <p class="font-semibold" style="color:#374151">No hay períodos habilitados</p>
             <p class="text-sm mt-1 mb-4" style="color:#9CA3AF">Habilita al menos el período actual para comenzar a registrar transacciones.</p>
-            ${(can('canWrite') && isGlobal) ? `<button class="btn btn-primary" id="btn-enable-period-empty"><i class="fas fa-calendar-plus"></i> Habilitar Período Actual</button>` : ''}
+            ${(can('canApprove') && isGlobal) ? `<button class="btn btn-primary" id="btn-enable-period-empty"><i class="fas fa-calendar-plus"></i> Habilitar Período Actual</button>` : ''}
           </div>` : `
         <div class="overflow-x-auto">
           <table class="data-table">
@@ -162,8 +162,8 @@ async function renderCierre(c) {
                   <td class="text-sm" style="color:#6B7280">${esc(p.note || '—')}</td>
                   <td>
                     <div class="flex gap-1">
-                      ${p.closed && can('canWrite') && isGlobal ? `<button class="btn btn-outline btn-sm" title="Re-abrir período" onclick="reOpenPeriod('${esc(p.key)}')"><i class="fas fa-lock-open"></i></button>` : ''}
-                      ${!p.closed && can('canWrite') && isGlobal ? `<button class="btn btn-danger btn-sm" title="Cerrar período" onclick="closePeriod('${esc(p.key)}')"><i class="fas fa-lock"></i></button>` : ''}
+                      ${p.closed && can('canApprove') && isGlobal ? `<button class="btn btn-outline btn-sm" title="Re-abrir período" onclick="reOpenPeriod('${esc(p.key)}')"><i class="fas fa-lock-open"></i></button>` : ''}
+                      ${!p.closed && can('canApprove') && isGlobal ? `<button class="btn btn-danger btn-sm" title="Cerrar período" onclick="closePeriod('${esc(p.key)}')"><i class="fas fa-lock"></i></button>` : ''}
                     </div>
                   </td>
                 </tr>`).join('')}
@@ -206,7 +206,7 @@ async function renderCierre(c) {
         : ''
       }
         </div>
-        ${can('canWrite') && !isCurrentClosed && isGlobal
+        ${can('canApprove') && !isCurrentClosed && isGlobal
         ? `<div class="mt-4 flex items-center gap-3">
               <button class="btn ${currentKey.endsWith('-12') ? 'btn-primary' : 'btn-outline'}" id="btn-gen-cierre-entries">
                 <i class="fas fa-magic mr-1"></i> ${currentKey.endsWith('-12') ? 'Generar Asiento de Cierre Anual' : 'Generar Asiento (Solo Cierre Anual)'}
@@ -228,6 +228,7 @@ async function renderCierre(c) {
 }
 
 function openCierreForm(periodos, targetKey = null) {
+  if (!can('canApprove')) return showToast('Sin permisos para cerrar períodos (requiere Contador o Administrador)', 'error');
   const now = new Date();
   const defaultKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const keyToUse = targetKey || defaultKey;
@@ -366,6 +367,7 @@ async function closePeriod(key) {
 }
 
 async function reOpenPeriod(key) {
+  if (!can('canApprove')) return showToast('Sin permisos para re-abrir períodos (requiere Contador o Administrador)', 'error');
   confirmDialog('Re-abrir Periodo', `Confirmas re-abrir el Periodo ${key}? Las transacciones volveran a ser posibles.`, async () => {
     try {
       const periodosRaw = await API.getSetting(CIERRE_SETTING_KEY);
@@ -379,7 +381,7 @@ async function reOpenPeriod(key) {
 }
 
 async function generateCierreEntries(accounts, saldos, utilidad) {
-  if (!can('canWrite')) return showToast('Sin permisos para generar asientos', 'error');
+  if (!can('canApprove')) return showToast('Sin permisos para generar asientos', 'error');
 
   const nowMonth = new Date().getMonth() + 1;
   if (nowMonth !== 12) {
@@ -524,7 +526,7 @@ function gastoTotal(accounts, saldos) {
 
 // ── Habilitar un período para digitación ─────────────────────────────────────
 function openEnablePeriodForm(periodos) {
-  if (!can('canWrite')) return showToast('No tienes permisos para habilitar períodos', 'error');
+  if (!can('canApprove')) return showToast('No tienes permisos para habilitar períodos', 'error');
   const now = new Date();
   const defaultKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   openModal(

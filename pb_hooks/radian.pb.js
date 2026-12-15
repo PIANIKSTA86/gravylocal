@@ -294,9 +294,60 @@ routerAdd('POST', '/api/radian/sync-email', (c) => {
 
     const hubData = JSON.parse(hubRes.raw);
     const invoices = hubData.invoices || [];
+    const orphanPdfCount = Number(hubData.orphanPdfCount || 0);
+    const hubWarnings = Array.isArray(hubData.warnings) ? hubData.warnings : [];
     let importedCount = 0;
     let existingCount = 0;
     let foreignCount = 0;
+    let enrichedPdfCount = 0;
+
+    const b64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+    function b64ToByteArray(b64) {
+      const str = String(b64).replace(/[\r\n\s]/g, '').replace(/=+$/, '');
+      const bytes = [];
+      let bc = 0, bs = 0;
+      for (let idx = 0; idx < str.length; idx++) {
+        const buffer = b64Chars.indexOf(str.charAt(idx));
+        if (buffer === -1) continue;
+        bs = bc % 4 ? bs * 64 + buffer : buffer;
+        if (bc++ % 4) {
+          bytes.push(255 & bs >> (-2 * bc & 6));
+        }
+      }
+      return bytes;
+    }
+
+    function sanitizeFilename(rawName, fallbackExt) {
+      const clean = String(rawName || ('documento' + fallbackExt)).replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+      return clean.toLowerCase().endsWith(fallbackExt) ? clean : (clean + fallbackExt);
+    }
+
+    function attachFilesToDoc(doc, inv) {
+      let attachedPdf = false;
+      let attachedXml = false;
+      try {
+        if (!doc.get("pdf_file") && inv.pdfBase64) {
+          const pdfBytes = b64ToByteArray(inv.pdfBase64);
+          if (pdfBytes.length > 0) {
+            const pdfName = sanitizeFilename(inv.pdfFilename || ('factura_' + (inv.number || inv.cufe.slice(0, 12))), '.pdf');
+            doc.set("pdf_file", $filesystem.fileFromBytes(pdfBytes, pdfName));
+            attachedPdf = true;
+          }
+        }
+      } catch (pdfErr) {
+        console.warn("[GRAVY RADIAN] Advertencia adjuntando pdf_file: " + pdfErr.message);
+      }
+      try {
+        if (!doc.get("xml_file") && inv.xmlContent) {
+          const xmlName = sanitizeFilename(inv.xmlFilename || ('factura_' + (inv.number || inv.cufe.slice(0, 12))), '.xml');
+          doc.set("xml_file", $filesystem.fileFromBytes(inv.xmlContent, xmlName));
+          attachedXml = true;
+        }
+      } catch (xmlErr) {
+        console.warn("[GRAVY RADIAN] Advertencia adjuntando xml_file: " + xmlErr.message);
+      }
+      return { attachedPdf, attachedXml };
+    }
 
     // Obtener NIT de nuestra empresa para filtrar documentos ajenos
     let companyNit = "";
@@ -339,6 +390,17 @@ routerAdd('POST', '/api/radian/sync-email', (c) => {
       } catch (_) {}
 
       if (existingRecord) {
+        // Enriquecer archivos (PDF/XML) si aún no los tiene registrados
+        const fileRes = attachFilesToDoc(existingRecord, inv);
+        if (fileRes.attachedPdf || fileRes.attachedXml) {
+          try {
+            $app.save(existingRecord);
+            if (fileRes.attachedPdf) enrichedPdfCount++;
+          } catch (saveFileErr) {
+            console.warn("[GRAVY RADIAN] Advertencia guardando archivos en documento existente: " + saveFileErr.message);
+          }
+        }
+
         // Enriquecer ítems e impuestos si aún no los tiene registrados
         try {
           let hasItem = null;
@@ -426,6 +488,7 @@ routerAdd('POST', '/api/radian/sync-email', (c) => {
         radian_031_status: "none"
       });
 
+      attachFilesToDoc(newDoc, inv);
       $app.save(newDoc);
 
       // 5. Guardar cada ítem del documento
@@ -467,8 +530,14 @@ routerAdd('POST', '/api/radian/sync-email', (c) => {
     }
 
     let summaryMsg = `Buzón sincronizado. Facturas nuevas: ${importedCount}, existentes: ${existingCount}.`;
+    if (enrichedPdfCount > 0) {
+      summaryMsg += ` PDFs adjuntados a existentes: ${enrichedPdfCount}.`;
+    }
     if (foreignCount > 0) {
       summaryMsg += ` Omitidas de otra empresa/NIT: ${foreignCount}.`;
+    }
+    if (orphanPdfCount > 0) {
+      summaryMsg += ` PDFs sueltos sin XML omitidos: ${orphanPdfCount}.`;
     }
 
     return c.json(200, {
@@ -476,7 +545,10 @@ routerAdd('POST', '/api/radian/sync-email', (c) => {
       foundCount: invoices.length,
       importedCount: importedCount,
       existingCount: existingCount,
+      enrichedPdfCount: enrichedPdfCount,
       foreignCount: foreignCount,
+      orphanPdfCount: orphanPdfCount,
+      warnings: hubWarnings,
       message: summaryMsg
     });
   } catch (err) {

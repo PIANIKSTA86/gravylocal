@@ -114,7 +114,16 @@ routerAdd("POST", "/api/const/acts/{id}/invoice", (e) => {
       invRec.set("number", "BORR-ACTA-" + act.getString("code"));
       invRec.set("customer_id", project.getString("client_id"));
       invRec.set("warehouse_id", warehouseId);
-      if (project.getString("branch_id")) invRec.set("branch_id", project.getString("branch_id"));
+      const authDefaultBranchId = (() => {
+        try {
+          const b = String(authRecord ? authRecord.getString("default_branch_id") : "").trim();
+          return /^[a-z0-9]{15}$/.test(b) ? b : "";
+        } catch (_) {
+          return "";
+        }
+      })();
+      const effectiveBranchId = String(project.getString("branch_id") || authDefaultBranchId || "").trim();
+      if (effectiveBranchId) invRec.set("branch_id", effectiveBranchId);
       if (project.getString("cost_center_id")) invRec.set("cost_center_id", project.getString("cost_center_id"));
       invRec.set("date", act.getString("date"));
       invRec.set("due_date", act.getString("date"));
@@ -125,9 +134,22 @@ routerAdd("POST", "/api/const/acts/{id}/invoice", (e) => {
       invRec.set("ret_total", retefuenteAmount);
       invRec.set("total", totalFactura);
       invRec.set("payable_total", netPayable);
+      const aiuMeta = contractType === "AIU" ? {
+        type: "aiu",
+        contractObject: project.getString("name") || "Contrato de Obra",
+        contractNumber: project.getString("contract_number") || project.getString("code") || "",
+        contractDate: (project.getString("start_date") || project.getString("created") || "").slice(0, 10),
+        workType: project.getString("work_type") || "Obra Civil / Construcción",
+        actNumber: act.getInt("act_number"),
+        pctA: pctA,
+        pctI: pctI,
+        pctU: pctU,
+        baseCost: grossAmount
+      } : null;
+      const aiuTag = aiuMeta ? "[DIAN_SPECIAL_OP:" + JSON.stringify(aiuMeta) + "] " : "";
       invRec.set(
         "notes",
-        "Factura Acta #" + act.getInt("act_number") + " - Obra: " + project.getString("name") +
+        aiuTag + "Factura Acta #" + act.getInt("act_number") + " - Obra: " + project.getString("name") +
         " | Modalidad: " + contractType +
         (contractType === "AIU" ? " (IVA 19% sobre Utilidad Art. 462-1 ET)" : "") +
         " | Amort. Anticipo: $" + advAmortization + " | Retegarantía: $" + retentionAmount

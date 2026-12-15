@@ -1200,7 +1200,8 @@ async function _loadOpenItemsForModal(thirdPartyId: string, isRecaudo: boolean, 
     const docs = new Map();
     
     for (const l of allLines) {
-      if (l.expand?.tx_id?.status === 'voided') continue;
+      const txStatus = String(l.expand?.tx_id?.status || '').toLowerCase();
+      if (txStatus === 'voided' || txStatus === 'draft') continue;
       let ref = (l.cross_doc_ref || '').trim();
 
       const code = (l.expand?.account_id?.code || '').trim();

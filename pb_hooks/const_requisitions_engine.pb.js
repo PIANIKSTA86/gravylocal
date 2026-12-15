@@ -113,6 +113,16 @@ routerAdd("POST", "/api/const/requisitions/{id}/approve", (e) => {
         });
       }
 
+      const authDefaultBranchId = (() => {
+        try {
+          const b = String(authRecord ? authRecord.getString("default_branch_id") : "").trim();
+          return /^[a-z0-9]{15}$/.test(b) ? b : "";
+        } catch (_) {
+          return "";
+        }
+      })();
+      const effectiveBranchId = String(projectRec.getString("branch_id") || authDefaultBranchId || "").trim();
+
       const movCol = txApp.findCollectionByNameOrId("inventory_movements");
       const movRec = new Record(movCol);
       movRec.set("number", "REQ-" + reqRec.getString("number"));
@@ -121,7 +131,7 @@ routerAdd("POST", "/api/const/requisitions/{id}/approve", (e) => {
       movRec.set("warehouse_id", warehouseId);
       movRec.set("notes", "Salida de obra " + projectRec.getString("code") + " - Req " + reqRec.getString("number"));
       movRec.set("status", "applied");
-      if (projectRec.getString("branch_id")) movRec.set("branch_id", projectRec.getString("branch_id"));
+      if (effectiveBranchId) movRec.set("branch_id", effectiveBranchId);
       txApp.save(movRec);
 
       const movLineCol = txApp.findCollectionByNameOrId("inventory_movement_lines");
@@ -152,7 +162,7 @@ routerAdd("POST", "/api/const/requisitions/{id}/approve", (e) => {
         txRec.set("description", "Consumo materiales obra " + projectRec.getString("name") + " (" + reqRec.getString("number") + ")");
         txRec.set("status", "active");
         if (txTypeId) txRec.set("tx_type_id", txTypeId);
-        if (projectRec.getString("branch_id")) txRec.set("branch_id", projectRec.getString("branch_id"));
+        if (effectiveBranchId) txRec.set("branch_id", effectiveBranchId);
         if (projectRec.getString("cost_center_id")) txRec.set("cost_center_id", projectRec.getString("cost_center_id"));
         txApp.save(txRec);
         createdTxId = txRec.id;
@@ -168,6 +178,7 @@ routerAdd("POST", "/api/const/requisitions/{id}/approve", (e) => {
         debitLine.set("description", "Costo materiales obra " + projectRec.getString("code"));
         debitLine.set("line_order", 1);
         if (ccId) debitLine.set("cost_center_id", ccId);
+        if (effectiveBranchId) debitLine.set("branch_id", effectiveBranchId);
         txApp.save(debitLine);
 
         const creditLine = new Record(txLineCol);
@@ -178,6 +189,7 @@ routerAdd("POST", "/api/const/requisitions/{id}/approve", (e) => {
         creditLine.set("description", "Salida almacén de obra " + projectRec.getString("code"));
         creditLine.set("line_order", 2);
         if (ccId) creditLine.set("cost_center_id", ccId);
+        if (effectiveBranchId) creditLine.set("branch_id", effectiveBranchId);
         txApp.save(creditLine);
 
         movRec.set("tx_id", createdTxId);

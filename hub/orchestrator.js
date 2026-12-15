@@ -1885,16 +1885,29 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         lineExtension = 0;
         taxAmount = 0;
         lines = (invoiceData.lines || []).map(l => {
-          const lineSubtotal = (l.qty || 0) * (l.unitPrice || 0);
+          const lineGross = (l.qty || 0) * (l.unitPrice || 0);
+          const lineSubtotal = l.subtotal != null ? Number(l.subtotal) : Math.max(0, lineGross - (l.discountAmount || 0));
+          const lineIva = l.ivaAmount != null ? Number(l.ivaAmount) : ((l.lineTotal || 0) - lineSubtotal - (l.incAmount || 0) - (l.bagTaxAmount || 0) - (l.otherTaxAmount || 0));
           lineExtension += lineSubtotal;
-          taxAmount += (l.lineTotal || 0) - lineSubtotal;
+          taxAmount += Math.max(0, lineIva);
           return {
             desc: l.desc || '',
             code: l.code || '—',
             qty: l.qty || 0,
             unitPrice: l.unitPrice || 0,
+            subtotal: lineSubtotal,
             lineTotal: l.lineTotal || 0,
-            ivaRate: l.ivaRate || 0
+            ivaRate: l.ivaRate || 0,
+            ivaAmount: Math.max(0, lineIva),
+            discountPct: l.discountPct || 0,
+            discountAmount: l.discountAmount || 0,
+            incRate: l.incRate || 0,
+            incAmount: l.incAmount || 0,
+            bagTaxPerUnit: l.bagTaxPerUnit || 0,
+            bagTaxAmount: l.bagTaxAmount || 0,
+            otherTaxRate: l.otherTaxRate || 0,
+            otherTaxAmount: l.otherTaxAmount || 0,
+            unitCode: l.unitCode || '94'
           };
         });
         
@@ -1904,6 +1917,7 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         const isPosNDS = !isPosDS && !!((invoiceData && (invoiceData.isNDS || invoiceData.docType === 'NDS')) || rawUpperName.includes('NDS') || rawUpperDocId.includes('NDS'));
         const isNC = !isPosNDS && rawUpperName.includes('NC');
         const isND = !isPosNDS && rawUpperName.includes('ND');
+        const isPOS = !isPosDS && !isPosNDS && !isNC && !isND && !!((invoiceData && (invoiceData.isPOS || invoiceData.docType === 'POS')) || rawUpperName.includes('POS') || rawUpperDocId.includes('DPOS'));
         docTypeLabel = isPosNDS 
           ? 'Nota de Ajuste al Documento Soporte Electrónico' 
           : isPosDS 
@@ -2030,26 +2044,52 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
       const fmt = (n) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0 }).format(n || 0);
 
       // --- Build PDF ---
-      const isPosReceipt = xmlContent.includes('PuntoVenta') || filename.toUpperCase().includes('POS') || xmlContent.includes('languageLocaleID="PuntoVenta"');
+      const isPosReceipt = !!(invoiceData && (invoiceData.isPOS || invoiceData.docType === 'POS')) || xmlContent.includes('PuntoVenta') || filename.toUpperCase().includes('POS') || xmlContent.includes('languageLocaleID="PuntoVenta"');
       
       let doc;
+      let posTotalInc = 0;
+      let posTotalBag = 0;
+      let posTotalOther = 0;
+      let posTotalDiscount = 0;
+      let totalCantidades = 0;
+      let signatureVal = '';
+      let certDateStr = '';
       if (isPosReceipt) {
         // Group taxes by rate to compute base and tax totals
         const taxGroups = {};
+        let posLineDiscount = 0;
         lines.forEach(line => {
-          const rate = line.ivaRate || 0;
-          if (!taxGroups[rate]) {
-            taxGroups[rate] = { base: 0, tax: 0 };
+          const isIncLine = (line.incAmount > 0 || line.incRate > 0);
+          const lineSub = line.subtotal != null ? line.subtotal : ((line.qty || 0) * (line.unitPrice || 0));
+          const lineIva = line.ivaAmount != null ? line.ivaAmount : Math.max(0, (line.lineTotal || 0) - lineSub - (line.incAmount || 0) - (line.bagTaxAmount || 0) - (line.otherTaxAmount || 0));
+          if (!isIncLine) {
+            const rate = line.ivaRate || 0;
+            if (!taxGroups[rate]) {
+              taxGroups[rate] = { base: 0, tax: 0 };
+            }
+            taxGroups[rate].base += lineSub;
+            taxGroups[rate].tax += lineIva;
           }
-          const lineSubtotal = (line.qty || 0) * (line.unitPrice || 0);
-          taxGroups[rate].base += lineSubtotal;
-          taxGroups[rate].tax += (line.lineTotal || 0) - lineSubtotal;
+          posTotalInc += (line.incAmount || 0);
+          posTotalBag += (line.bagTaxAmount || 0);
+          posTotalOther += (line.otherTaxAmount || 0);
+          posLineDiscount += (line.discountAmount || 0);
         });
+        const posGlobalDiscount = (invoiceData && invoiceData.discountAmount) || 0;
+        posTotalDiscount = posLineDiscount + posGlobalDiscount;
+        totalCantidades = lines.reduce((acc, l) => acc + Number(l.qty || 0), 0);
+
+        // Extract Digital Signature & Certification Date from signed XML
+        const sigMatch = rawXml.match(/<(?:[a-zA-Z0-9_-]+:)?SignatureValue(?:\s[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?SignatureValue>/i);
+        signatureVal = sigMatch ? sigMatch[1].replace(/\s+/g, '').trim() : '';
+        const signingTimeMatch = rawXml.match(/<(?:[a-zA-Z0-9_-]+:)?SigningTime(?:\s[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?SigningTime>/i);
+        certDateStr = (invoiceData && invoiceData.certificationDate) || (signingTimeMatch ? signingTimeMatch[1].trim() : '') || (issueDate ? `${issueDate.slice(0, 10)}T${(issueTime || '12:00:00').slice(0, 8)}` : '');
 
         // Compute page height dynamically
-        const itemHeight = 35;
+        const itemHeight = 42;
         const taxGroupsCount = Object.keys(taxGroups).length;
-        const baseHeight = 520 + (taxGroupsCount * 10) + (companyLogo ? 55 : 0) + (isCredit ? 25 : 0);
+        const extraRows = (posTotalDiscount > 0 ? 24 : 0) + (posTotalInc > 0 ? 24 : 0) + (posTotalBag > 0 ? 24 : 0) + (posTotalOther > 0 ? 24 : 0) + (signatureVal ? 55 : 0);
+        const baseHeight = 720 + extraRows + (taxGroupsCount * 11) + (companyLogo ? 55 : 0) + (isCredit ? 25 : 0);
         const pageHeight = baseHeight + (lines.length * itemHeight);
         
         doc = new PDFDocument({ margin: 10, size: [226, pageHeight] });
@@ -2079,21 +2119,27 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
           }
         }
 
+        const drawCentered = (txt, fontName, fontSize, colorHex = '#000000', gap = 2.5) => {
+          const s = String(txt || '').trim();
+          if (!s) return;
+          doc.fillColor(colorHex).font(fontName).fontSize(fontSize);
+          const h = doc.heightOfString(s, { width: W, align: 'center' });
+          doc.text(s, L, y, { width: W, align: 'center' });
+          y += h + gap;
+        };
+
         // --- Company info (Supplier) ---
-        doc.fillColor('#000000').font('Helvetica-Bold').fontSize(10)
-           .text(supplierName || 'Razón Social Emisor', L, y, { width: W, align: 'center' });
-        y += 14;
-        
-        doc.font('Helvetica').fontSize(8.5)
-           .text(`NIT: ${supplierNit}`, L, y, { width: W, align: 'center' });
-        y += 11;
+        drawCentered(supplierName || 'Razón Social Emisor', 'Helvetica-Bold', 10, '#000000', 3);
+        drawCentered(`NIT: ${supplierNit}`, 'Helvetica', 8.5, '#000000', 2);
+        const supplierTaxRegime = (invoiceData && invoiceData.supplierTaxRegime) || extractField('AccountingSupplierParty', 'TaxLevelCode') || '';
+        if (supplierTaxRegime) {
+          drawCentered(supplierTaxRegime, 'Helvetica-Bold', 7.5, '#1F2937', 2.5);
+        }
         if (supplierAddress) {
-          doc.text(supplierAddress, L, y, { width: W, align: 'center' });
-          y += 11;
+          drawCentered(supplierAddress, 'Helvetica', 8.5, '#000000', 2);
         }
         if (supplierPhone) {
-          doc.text(`Teléfono: ${supplierPhone}`, L, y, { width: W, align: 'center' });
-          y += 12;
+          drawCentered(`Teléfono: ${supplierPhone}`, 'Helvetica', 8.5, '#000000', 4);
         }
 
         // Solid Line
@@ -2101,23 +2147,24 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         y += 6;
 
         // Document Info
-        doc.font('Helvetica-Bold').fontSize(9)
-           .text(docTypeLabel.toUpperCase(), L, y, { width: W, align: 'center' });
-        y += 11;
-        doc.text(docId, L, y, { width: W, align: 'center' });
-        y += 12;
+        drawCentered(docTypeLabel.toUpperCase(), 'Helvetica-Bold', 9, '#000000', 2.5);
+        drawCentered(docId, 'Helvetica-Bold', 9, '#000000', 4);
 
         // Solid Line
         doc.moveTo(L, y).lineTo(L + W, y).strokeColor('#000000').lineWidth(0.5).stroke();
         y += 6;
 
         // --- Transaction Info ---
-        doc.font('Helvetica').fontSize(8.5)
-           .text(`Fecha: ${issueDate} ${issueTime.slice(0, 5)}`, L, y)
-           .text(`Cajero: ${cajero}`, L, y + 11)
-           .text(`Cliente: ${customerName}`, L, y + 22)
-           .text(`NIT/C.C: ${customerNit}`, L, y + 33);
-        y += 46;
+        const cajaLabel = (invoiceData && invoiceData.caja) || 'Principal';
+        const turnoLabel = (invoiceData && invoiceData.turno) || '—';
+        const condPagoLabel = isCredit ? 'CRÉDITO' : 'CONTADO';
+        doc.font('Helvetica').fontSize(8)
+           .text(`Caja: ${cajaLabel}  |  Turno: ${turnoLabel}`, L, y)
+           .text(`Fecha: ${issueDate} ${(issueTime || '').slice(0, 5)}  |  ${condPagoLabel}`, L, y + 10)
+           .text(`Cajero: ${cajero}`, L, y + 20)
+           .text(`Cliente: ${customerName}`, L, y + 30)
+           .text(`NIT/C.C: ${customerNit}`, L, y + 40);
+        y += 52;
 
         // Solid Line
         doc.moveTo(L, y).lineTo(L + W, y).strokeColor('#000000').lineWidth(0.5).stroke();
@@ -2125,7 +2172,7 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
 
         // --- Items Table Header ---
         doc.font('Helvetica-Bold').fontSize(8.5);
-        doc.text('DETALLE', L, y)
+        doc.text('REG  DETALLE', L, y)
            .text('TOTAL', L, y, { width: W, align: 'right' });
         y += 11;
 
@@ -2133,26 +2180,43 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         doc.moveTo(L, y).lineTo(L + W, y).strokeColor('#000000').lineWidth(0.5).dash(2, { space: 2 }).stroke().undash();
         y += 6;
 
+        const mapUnitLabel = (u) => {
+          const s = String(u || '94').toUpperCase();
+          if (s === '94' || s === 'EA' || s === 'UND') return 'UN';
+          if (s === 'KGM' || s === 'KG') return 'kg';
+          if (s === 'GRM' || s === 'GR') return 'gr';
+          if (s === 'LTR' || s === 'LT') return 'lt';
+          if (s === 'MTR' || s === 'MT') return 'mt';
+          if (s === 'BX' || s === 'CJ') return 'CJ';
+          return s;
+        };
+
         // --- Items Table Rows ---
-        lines.forEach(line => {
+        lines.forEach((line, idx) => {
+          const regNo = String(idx + 1).padStart(3, '0');
           // Description line
-          doc.font('Helvetica-Bold').fontSize(8.5)
-             .text(line.desc, L, y, { width: W });
+          doc.font('Helvetica-Bold').fontSize(8)
+             .text(`${regNo}  ${line.desc}`, L, y, { width: W });
           y += 11;
           
-          // Code & IVA line
+          // Code & tax line
           const codeVal = line.code || '—';
+          const taxTags = [`IVA: ${line.ivaRate || 0}%`];
+          if (line.incRate > 0 || line.incAmount > 0) taxTags.push(`INC: ${line.incRate || 8}%`);
+          if (line.bagTaxAmount > 0) taxTags.push(`Bolsa: ${fmt(line.bagTaxAmount)}`);
+          if (line.discountAmount > 0) taxTags.push(`Dcto: -${fmt(line.discountAmount)}`);
           doc.font('Helvetica').fontSize(7.5).fillColor('#4B5563')
-             .text(`Cód: ${codeVal} | IVA: ${line.ivaRate}%`, L, y);
+             .text(`Cód: ${codeVal} | ${taxTags.join(' | ')}`, L, y);
           y += 10;
 
           // Qty x Price and Line Total
-          const qtyText = `${line.qty} UND x ${fmt(line.unitPrice)}`;
-          doc.font('Helvetica').fontSize(8.5).fillColor('#000000')
+          const uLabel = mapUnitLabel(line.unitCode);
+          const qtyText = `${line.qty} ${uLabel} x ${fmt(line.unitPrice)}`;
+          doc.font('Helvetica').fontSize(8).fillColor('#000000')
              .text(qtyText, L, y);
           doc.font('Helvetica-Bold')
              .text(fmt(line.lineTotal), L, y, { width: W, align: 'right' });
-          y += 14;
+          y += 13;
         });
 
         // Dashed Line
@@ -2166,9 +2230,24 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
              .text(value, L, y, { width: W, align: 'right' });
           y += isBold ? 12 : 11;
         };
-        drawTotalLine('Subtotal:', fmt(lineExtension));
+        if (posTotalDiscount > 0) {
+          drawTotalLine('Subtotal Bruto:', fmt(lineExtension + posTotalDiscount));
+          drawTotalLine('Dscto Promoción:', `-${fmt(posTotalDiscount)}`);
+        }
+        drawTotalLine('TOTAL SIN IVA:', fmt(lineExtension));
         drawTotalLine('IVA:', fmt(taxAmount));
+        if (posTotalInc > 0) drawTotalLine('IMPOCONSUMO:', fmt(posTotalInc));
+        if (posTotalBag > 0) drawTotalLine('Imp. Bolsas Plásticas:', fmt(posTotalBag));
+        if (posTotalOther > 0) drawTotalLine('ICUI / IBUA:', fmt(posTotalOther));
         drawTotalLine('TOTAL:', fmt(payableAmount), true);
+        doc.font('Helvetica').fontSize(7.5).fillColor('#374151')
+           .text('Total Registros:', L, y)
+           .text(String(lines.length).padStart(4, '0'), L, y, { width: W, align: 'right' });
+        y += 10;
+        doc.text('Total Cantidades:', L, y)
+           .text(Number(totalCantidades).toFixed(3), L, y, { width: W, align: 'right' });
+        y += 12;
+        doc.fillColor('#000000');
         
         // Dashed Line
         doc.moveTo(L, y).lineTo(L + W, y).strokeColor('#000000').lineWidth(0.5).dash(2, { space: 2 }).stroke().undash();
@@ -2177,29 +2256,52 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         // --- Tax Breakdown ---
         const taxGroups = {};
         lines.forEach(line => {
+          const isIncLine = (line.incAmount > 0 || line.incRate > 0);
+          if (isIncLine) return;
           const rate = line.ivaRate || 0;
           if (!taxGroups[rate]) {
             taxGroups[rate] = { base: 0, tax: 0 };
           }
-          const lineSubtotal = (line.qty || 0) * (line.unitPrice || 0);
-          taxGroups[rate].base += lineSubtotal;
-          taxGroups[rate].tax += (line.lineTotal || 0) - lineSubtotal;
+          const lineSub = line.subtotal != null ? line.subtotal : ((line.qty || 0) * (line.unitPrice || 0));
+          const lineIva = line.ivaAmount != null ? line.ivaAmount : Math.max(0, (line.lineTotal || 0) - lineSub - (line.incAmount || 0) - (line.bagTaxAmount || 0) - (line.otherTaxAmount || 0));
+          taxGroups[rate].base += lineSub;
+          taxGroups[rate].tax += lineIva;
         });
 
         doc.font('Helvetica-Bold').fontSize(8)
-           .text('DESGLOSE DE IMPUESTOS (IVA)', L, y, { width: W, align: 'center' });
+           .text('INFORMACIÓN TRIBUTARIA', L, y, { width: W, align: 'center' });
         y += 11;
         doc.font('Helvetica-Bold').fontSize(7.5)
            .text('Tarifa', L, y)
            .text('Base', L + W * 0.35, y, { width: W * 0.3, align: 'right' })
-           .text('Impuesto', L + W * 0.65, y, { width: W * 0.35, align: 'right' });
+           .text('Valor', L + W * 0.65, y, { width: W * 0.35, align: 'right' });
         y += 10;
         doc.font('Helvetica').fontSize(7.5);
         for (const rate of Object.keys(taxGroups).map(Number).sort((a,b)=>a-b)) {
           const group = taxGroups[rate];
-          doc.text(`IVA ${rate}%`, L, y)
+          const lbl = rate === 0 ? 'Vta Exc (0%)' : `Vta ${rate}%`;
+          doc.text(lbl, L, y)
              .text(fmt(group.base), L + W * 0.35, y, { width: W * 0.3, align: 'right' })
              .text(fmt(group.tax), L + W * 0.65, y, { width: W * 0.35, align: 'right' });
+          y += 10;
+        }
+        if (posTotalInc > 0) {
+          const incBase = lines.reduce((a, l) => a + ((l.incAmount > 0 || l.incRate > 0) ? (l.subtotal || 0) : 0), 0);
+          doc.text('Impoconsumo', L, y)
+             .text(fmt(incBase), L + W * 0.35, y, { width: W * 0.3, align: 'right' })
+             .text(fmt(posTotalInc), L + W * 0.65, y, { width: W * 0.35, align: 'right' });
+          y += 10;
+        }
+        if (posTotalBag > 0) {
+          doc.text('INC Bolsas', L, y)
+             .text(fmt(0), L + W * 0.35, y, { width: W * 0.3, align: 'right' })
+             .text(fmt(posTotalBag), L + W * 0.65, y, { width: W * 0.35, align: 'right' });
+          y += 10;
+        }
+        if (posTotalOther > 0) {
+          doc.text('ICUI / IBUA', L, y)
+             .text('—', L + W * 0.35, y, { width: W * 0.3, align: 'right' })
+             .text(fmt(posTotalOther), L + W * 0.65, y, { width: W * 0.35, align: 'right' });
           y += 10;
         }
 
@@ -2208,9 +2310,10 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         y += 6;
 
         // --- Payment Details ---
-        doc.font('Helvetica').fontSize(8.5)
-           .text('Método Pago:', L, y)
-           .text(isCredit ? 'Crédito' : paymentMethod, L, y, { width: W, align: 'right' });
+        const payCode = (invoiceData && invoiceData.paymentDianCode) || '10';
+        doc.font('Helvetica').fontSize(8)
+           .text('Medio Pago:', L, y)
+           .text(isCredit ? 'Crédito' : `${payCode} ${paymentMethod}`, L, y, { width: W, align: 'right' });
         y += 11;
         if (isCredit) {
           doc.text('Vence:', L, y)
@@ -2235,24 +2338,33 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         y += 6;
 
         // --- Resolution and legal info ---
-        doc.font('Helvetica-Bold').fontSize(8)
-           .text(resolutionName, L, y, { width: W, align: 'center' });
-        y += 11;
+        const swName = (invoiceData && invoiceData.softwareName) || 'GRAVY POS';
+        const swMaker = (invoiceData && invoiceData.softwareManufacturerCompany) || 'JULIAN ESPINOSA ARRUBLA';
+        const swMakerNit = (invoiceData && invoiceData.softwareManufacturerNit) || '1130636393-2';
+        const isFtech = (invoiceData && invoiceData.einvoiceMethod === 'facturatech');
+        const provLabel = isFtech
+          ? 'Proveedor Tecnológico: CADENA S.A. NIT 890.930.534-0'
+          : `Proveedor Tecnológico (Software Propio): ${supplierName} NIT ${supplierNit}`;
+
+        drawCentered(resolutionName, 'Helvetica-Bold', 8, '#000000', 3);
         if (resolutionNumber) {
-          doc.font('Helvetica').fontSize(7).fillColor('#4B5563')
-             .text(`Autorización Facturación POS No. ${resolutionNumber}`, L, y, { width: W, align: 'center' });
-          y += 10;
-          doc.text(`Fecha Res: ${resolutionDate} | Vigencia hasta: ${resolutionExpiry}`, L, y, { width: W, align: 'center' });
-          y += 10;
+          let monthsStr = '';
+          if (resolutionDate && resolutionExpiry) {
+            try {
+              const d1 = new Date(resolutionDate);
+              const d2 = new Date(resolutionExpiry);
+              const m = (d2.getFullYear() - d1.getFullYear()) * 12 + (d2.getMonth() - d1.getMonth());
+              if (m > 0) monthsStr = ` - ${m} meses`;
+            } catch (_) {}
+          }
+          drawCentered(`Autorización Numeración Facturación No. ${resolutionNumber}`, 'Helvetica', 7, '#4B5563', 2);
+          drawCentered(`Vigente desde ${resolutionDate} hasta ${resolutionExpiry}${monthsStr}`, 'Helvetica', 7, '#4B5563', 2);
           const rPrefix = resolutionPrefix ? resolutionPrefix + ' ' : '';
-          doc.text(`Rango: ${rPrefix}${resolutionRangeFrom} al ${rPrefix}${resolutionRangeTo}`, L, y, { width: W, align: 'center' });
-          y += 10;
+          drawCentered(`Numeración: AUTORIZADA | Prefijo ${rPrefix}del ${resolutionRangeFrom} al ${resolutionRangeTo}`, 'Helvetica', 7, '#4B5563', 3);
         }
-        doc.font('Helvetica').fontSize(7).fillColor('#4B5563')
-           .text('Software: GRAVY POS | Fabricante: JULIAN ESPINOSA ARRUBLA,', L, y, { width: W, align: 'center' });
-        y += 10;
-        doc.text('NIT. 1130636393-2', L, y, { width: W, align: 'center' });
-        y += 12;
+        drawCentered(`Software: ${swName}`, 'Helvetica', 7, '#4B5563', 2);
+        drawCentered(`Fabricante: ${swMaker} (NIT ${swMakerNit})`, 'Helvetica', 7, '#4B5563', 2);
+        drawCentered(provLabel, 'Helvetica', 7, '#4B5563', 5);
 
         // Solid Line
         doc.moveTo(L, y).lineTo(L + W, y).strokeColor('#000000').lineWidth(0.5).stroke();
@@ -2277,12 +2389,23 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
           }
         }
 
-        // --- CUFE Text ---
+        // --- CUFE / CUDE, Certification Date & Digital Signature ---
         doc.fillColor('#000000').font('Helvetica-Bold').fontSize(7.5)
-           .text('CUFE:', L, y, { width: W, align: 'center' });
+           .text('CUDE:', L, y, { width: W, align: 'center' });
         y += 10;
         doc.font('Helvetica').fontSize(6)
             .text(cufe, L, y, { width: W, align: 'center' });
+        y += 18;
+        if (certDateStr) {
+          doc.font('Helvetica').fontSize(6.5).fillColor('#374151')
+             .text(`Fecha de certificación: ${certDateStr}`, L, y, { width: W, align: 'center' });
+          y += 10;
+        }
+        if (signatureVal) {
+          const sigShort = signatureVal.length > 140 ? `${signatureVal.slice(0, 140)}...` : signatureVal;
+          doc.font('Helvetica').fontSize(5.5).fillColor('#4B5563')
+             .text(`Firma digital: ${sigShort}`, L, y, { width: W, align: 'center' });
+        }
 
         doc.end();
             } else {
@@ -2481,7 +2604,7 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
           if (isDS || isNDS) {
             configFooter = 'Este documento es la representación gráfica de un Documento Soporte Electrónico en adquisiciones efectuadas a sujetos no obligados a expedir factura de venta o documento equivalente, transmitido conforme a la Resolución 000167 de 2021 de la DIAN. La validez fiscal recae exclusivamente sobre el archivo XML firmado digitalmente.';
           } else {
-            configFooter = 'Este documento es la representación gráfica de una Factura Electrónica de Venta generada conforme al Decreto 358 de 2020 y la Resolución 000042 de 2020 de la DIAN. La validez fiscal recae exclusivamente sobre el archivo XML firmado digitalmente.';
+            configFooter = 'Esta factura es un título valor según art. 774 del C.C. Factura generada por Software GRAVY / Autoriza Julian Espinosa Arrubla / NIT. 1130636393-2 / Cali - Colombia.';
           }
         }
 
@@ -2854,7 +2977,14 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         const dueDateStr = (isCredit && dueDate) ? (fmtDate(dueDate) || dueDate.slice(0, 10)) : genDateStr;
 
         // Build metadata rows — add referenced doc row for NC/ND/NDS
-        const opTypeStr = isNDS ? 'Nota Ajuste Doc. Soporte' : isDS ? 'Documento Soporte' : isNC ? 'Nota Crédito' : isND ? 'Nota Débito' : 'Estandar';
+        const specialOp = (invoiceData && invoiceData.specialOp) || null;
+        const opTypeStr = isNDS ? 'Nota Ajuste Doc. Soporte'
+          : isDS ? 'Documento Soporte'
+          : isNC ? 'Nota Crédito'
+          : isND ? 'Nota Débito'
+          : (specialOp && specialOp.type === 'mandate') ? 'Mandato'
+          : (specialOp && specialOp.type === 'aiu') ? 'Servicios AIU'
+          : 'Estándar';
         const metaRows = [
           ['Tipo de Operación', opTypeStr],
           ['Fecha de Generación', genDateStr],
@@ -2980,6 +3110,44 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
 
         y += detailsBoxHeight + 8;
 
+        if (specialOp && specialOp.type === 'mandate') {
+          const mandNitFull = specialOp.mandanteDv ? `${specialOp.mandanteNit}-${specialOp.mandanteDv}` : (specialOp.mandanteNit || 'N/A');
+          const mandName = specialOp.mandanteName || 'Mandante';
+          const mandIncomeLabel = String(specialOp.incomeCode) === '0' ? '0 - Ingreso propio (Mandatario)' : '1 - Ingreso para terceros (Mandante)';
+          const mandLine1 = `Mandante: ${mandName}  |  NIT/CC: ${mandNitFull}  |  Tipo Ingreso: ${mandIncomeLabel}`;
+          const mandLegend = `Operación efectuada bajo contrato de mandato (Art. 1.6.1.4.9 Decreto 1625/2016 y Res. DIAN 000165/2023) por cuenta y representación de ${mandName} (NIT/CC ${mandNitFull}).`;
+          const mandBoxText = `${mandLine1}\n${mandLegend}`;
+          doc.font('Helvetica').fontSize(7.5);
+          const mTextH = doc.heightOfString(mandBoxText, { width: W - 16 });
+          const mBoxH = 22 + mTextH;
+          doc.rect(L, y, W, mBoxH).fillAndStroke('#F5F3FF', '#C4B5FD');
+          doc.fillColor('#4C1D95').font('Helvetica-Bold').fontSize(8)
+             .text('FACTURACIÓN POR MANDATO / INTERMEDIACIÓN COMERCIAL (OPERACIÓN DIAN 11)', L + 8, y + 5, { width: W - 16 });
+          doc.fillColor('#1F2937').font('Helvetica').fontSize(7.5)
+             .text(mandBoxText, L + 8, y + 17, { width: W - 16 });
+          y += mBoxH + 8;
+        } else if (specialOp && specialOp.type === 'aiu') {
+          const cObj = specialOp.contractObject || 'Servicios integrales AIU';
+          const cNum = specialOp.contractNumber ? `Contrato/Acta: ${specialOp.contractNumber}  |  ` : '';
+          const cDate = specialOp.contractDate ? `Fecha: ${specialOp.contractDate}  |  ` : '';
+          const cWork = specialOp.workType ? `Tipo de Obra/Servicio: ${specialOp.workType}` : '';
+          const line1 = `${cNum}${cDate}${cWork || `Objeto: ${cObj}`}`;
+          const line2 = cWork ? `Objeto del Contrato: ${cObj}` : '';
+          const pctLine = (specialOp.pctA != null || specialOp.pctI != null || specialOp.pctU != null)
+            ? `Porcentajes A.I.U.: Administración ${specialOp.pctA ?? 0}%  |  Imprevistos ${specialOp.pctI ?? 0}%  |  Utilidad ${specialOp.pctU ?? 0}% (IVA 19% s/ Utilidad Art. 462-1 E.T.)`
+            : 'IVA liquidado únicamente sobre la Utilidad / Base Gravable AIU (Art. 462-1 E.T.)';
+          const boxText = [line1, line2, pctLine].filter(Boolean).join('\n');
+          doc.font('Helvetica').fontSize(7.5);
+          const textH = doc.heightOfString(boxText, { width: W - 16 });
+          const boxH = 22 + textH;
+          doc.rect(L, y, W, boxH).fillAndStroke('#EEF2FF', '#A5B4FC');
+          doc.fillColor('#312E81').font('Helvetica-Bold').fontSize(8)
+             .text('FACTURA DE SERVICIOS AIU - ADMINISTRACIÓN, IMPREVISTOS Y UTILIDAD (OPERACIÓN DIAN 09)', L + 8, y + 5, { width: W - 16 });
+          doc.fillColor('#1F2937').font('Helvetica').fontSize(7.5)
+             .text(boxText, L + 8, y + 17, { width: W - 16 });
+          y += boxH + 8;
+        }
+
         // --- 5. ITEMS TABLE HEADER ---
         doc.moveTo(L, y).lineTo(L + W, y).strokeColor('#000000').lineWidth(0.75).stroke();
         y += 2.5;
@@ -3021,8 +3189,43 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
 
         // --- 6. ITEMS ROWS ---
         doc.font('Helvetica').fontSize(6.5).fillColor('#1F2937');
+
+        const isAiuDoc = !!(specialOp && specialOp.type === 'aiu');
+        let orderedLines = lines;
+        let aiuSplitIdx = -1;
+        let aiuBaseSum = 0;
+        if (isAiuDoc && lines.length > 0) {
+          const isAiuFee = (d) => {
+            const s = String(d || '').toLowerCase();
+            return s.includes('administraci') || s.includes('imprevisto') || s.includes('utilidad');
+          };
+          const baseItems = lines.filter(l => !isAiuFee(l.desc));
+          const feeItems = lines.filter(l => isAiuFee(l.desc));
+          if (baseItems.length > 0 && feeItems.length > 0) {
+            orderedLines = [...baseItems, ...feeItems];
+            aiuSplitIdx = baseItems.length;
+            aiuBaseSum = baseItems.reduce((acc, l) => acc + Number(l.lineTotal || 0), 0);
+          }
+        }
         
-        lines.forEach((line, idx) => {
+        orderedLines.forEach((line, idx) => {
+          if (isAiuDoc && aiuSplitIdx > 0 && idx === aiuSplitIdx) {
+            if (y > doc.page.height - 140) {
+              doc.addPage();
+              y = 40;
+            }
+            doc.moveTo(L, y).lineTo(L + W, y).strokeColor('#CBD5E1').lineWidth(0.5).stroke();
+            y += 4;
+            doc.font('Helvetica-Bold').fontSize(6.5).fillColor('#312E81')
+               .text('SUBTOTAL VALOR BRUTO / COSTO BASE AIU (EXENTO DE IVA)', cols.desc, y, { width: 250 })
+               .text(fmt(aiuBaseSum), cols.total, y, { width: 112, align: 'right' });
+            y += 10;
+            doc.font('Helvetica-Bold').fontSize(6.5).fillColor('#4338CA')
+               .text('DESGLOSE A.I.U. (ADMINISTRACIÓN, IMPREVISTOS Y UTILIDAD)', cols.desc, y, { width: 280 });
+            y += 10;
+            doc.font('Helvetica').fontSize(6.5).fillColor('#1F2937');
+          }
+
           if (y > doc.page.height - 130) {
             doc.addPage();
             y = 40;
@@ -3044,12 +3247,17 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
             doc.font('Helvetica').fontSize(6.5).fillColor('#1F2937');
           }
 
-          const descHeight = doc.heightOfString(line.desc, { width: 95 });
+          const isMandateDoc = !!(specialOp && specialOp.type === 'mandate');
+          const mLineCodes = (isMandateDoc && Array.isArray(specialOp.lineCodes)) ? specialOp.lineCodes : [];
+          const mCode = isMandateDoc ? String(mLineCodes[idx] != null ? mLineCodes[idx] : (specialOp.incomeCode != null ? specialOp.incomeCode : '1')) : '';
+          const mTag = isMandateDoc ? (mCode === '0' ? ' [Propio]' : ' [Mandante]') : '';
+          const displayDesc = `${line.desc}${mTag}`;
+          const descHeight = doc.heightOfString(displayDesc, { width: 95 });
           
           doc.text(String(idx + 1), cols.no, y)
              .text(line.code || '—', cols.ref, y, { width: 42 })
              .text(line.standardId || '—', cols.ean, y, { width: 52 })
-             .text(line.desc, cols.desc, y, { width: 95 })
+             .text(displayDesc, cols.desc, y, { width: 95 })
              .text(line.um || 'EA', cols.um, y, { width: 22, align: 'right' })
              .text(String(line.qty), cols.qty, y, { width: 22, align: 'right' })
              .text(fmt(line.unitPrice), cols.price, y, { width: 42, align: 'right' })
@@ -3178,9 +3386,72 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         rightY += 6;
 
         doc.font('Helvetica').fontSize(8.5).fillColor('#000000');
-        doc.text('Subtotal', rightColX, rightY)
+        if (specialOp && specialOp.type === 'aiu') {
+          let aiuBaseCost = 0;
+          let aiuAdmin = 0;
+          let aiuImprev = 0;
+          let aiuUtil = 0;
+          lines.forEach(l => {
+            const d = String(l.desc || '').toLowerCase();
+            const sub = l.subtotal != null ? Number(l.subtotal) : (Number(l.qty || 0) * Number(l.unitPrice || 0));
+            if (d.includes('administraci')) aiuAdmin += sub;
+            else if (d.includes('imprevisto')) aiuImprev += sub;
+            else if (d.includes('utilidad')) aiuUtil += sub;
+            else aiuBaseCost += sub;
+          });
+          if (aiuBaseCost > 0) {
+            doc.text('Costo Base AIU (Exento)', rightColX, rightY)
+               .text(fmt(aiuBaseCost), rightColX + 115, rightY, { width: rightColW - 115, align: 'right' });
+            rightY += 12;
+          }
+          if (aiuAdmin > 0) {
+            const pA = specialOp.pctA != null ? ` (${specialOp.pctA}%)` : '';
+            doc.text(`Administración${pA}`, rightColX, rightY)
+               .text(fmt(aiuAdmin), rightColX + 115, rightY, { width: rightColW - 115, align: 'right' });
+            rightY += 12;
+          }
+          if (aiuImprev > 0) {
+            const pI = specialOp.pctI != null ? ` (${specialOp.pctI}%)` : '';
+            doc.text(`Imprevistos${pI}`, rightColX, rightY)
+               .text(fmt(aiuImprev), rightColX + 115, rightY, { width: rightColW - 115, align: 'right' });
+            rightY += 12;
+          }
+          if (aiuUtil > 0) {
+            const pU = specialOp.pctU != null ? ` (${specialOp.pctU}%)` : '';
+            doc.text(`Utilidad${pU} (Base IVA)`, rightColX, rightY)
+               .text(fmt(aiuUtil), rightColX + 115, rightY, { width: rightColW - 115, align: 'right' });
+            rightY += 12;
+          }
+          doc.moveTo(rightColX, rightY).lineTo(L + W, rightY).strokeColor('#E5E7EB').lineWidth(0.5).stroke();
+          rightY += 4;
+        } else if (specialOp && specialOp.type === 'mandate') {
+          let mandTerceros = 0;
+          let mandPropios = 0;
+          const mLineCodes = Array.isArray(specialOp.lineCodes) ? specialOp.lineCodes : [];
+          lines.forEach((l, idx) => {
+            const sub = l.subtotal != null ? Number(l.subtotal) : (Number(l.qty || 0) * Number(l.unitPrice || 0));
+            const codeVal = String(mLineCodes[idx] != null ? mLineCodes[idx] : (specialOp.incomeCode != null ? specialOp.incomeCode : '1'));
+            if (codeVal === '0') mandPropios += sub;
+            else mandTerceros += sub;
+          });
+          if (mandTerceros > 0) {
+            doc.text('Ingresos Terceros (Mandante)', rightColX, rightY)
+               .text(fmt(mandTerceros), rightColX + 125, rightY, { width: rightColW - 125, align: 'right' });
+            rightY += 12;
+          }
+          if (mandPropios > 0) {
+            doc.text('Ingresos Propios (Mandatario)', rightColX, rightY)
+               .text(fmt(mandPropios), rightColX + 125, rightY, { width: rightColW - 125, align: 'right' });
+            rightY += 12;
+          }
+          doc.moveTo(rightColX, rightY).lineTo(L + W, rightY).strokeColor('#E5E7EB').lineWidth(0.5).stroke();
+          rightY += 4;
+        }
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#000000');
+        doc.text('Subtotal General', rightColX, rightY)
            .text(fmt(lineExtension), rightColX + 90, rightY, { width: rightColW - 90, align: 'right' });
         rightY += 13;
+        doc.font('Helvetica').fontSize(8.5).fillColor('#000000');
         
         if (taxAmount > 0) {
           doc.text('IVA', rightColX, rightY)
@@ -3232,18 +3503,27 @@ function generateInvoicePdf(xmlContent, filename, invoiceData) {
         // --- 9. FOOTER SECTION ---
         const pageH = doc.page.height;
         doc.page.margins.bottom = 10;
-        
-        const cudeLabel = (isDS || isNDS) ? 'CUDS: ' : 'CUFE: ';
+
+        const cudeLabel = (isDS || isNDS || isNC || isND) ? 'CUDE: ' : 'CUFE: ';
+        doc.font('Helvetica').fontSize(7);
+        const footerH = doc.heightOfString(configFooter, { width: W, align: 'center' });
+        doc.font('Helvetica').fontSize(6.5);
+        const cufeH = doc.heightOfString(cudeLabel + cufe, { width: W });
+
+        const pageNumY = pageH - 20;
+        const footerY = pageNumY - footerH - 6;
+        const cufeY = footerY - cufeH - 6;
+
         doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000')
-           .text(cudeLabel, L, pageH - 62, { continued: true })
+           .text(cudeLabel, L, cufeY, { continued: true })
            .font('Helvetica').fontSize(6.5).fillColor('#1F2937')
            .text(cufe, { width: W });
-        
+
         doc.font('Helvetica').fontSize(7).fillColor('#4B5563')
-           .text(configFooter, L, pageH - 45, { width: W, align: 'center' });
+           .text(configFooter, L, footerY, { width: W, align: 'center' });
 
         doc.font('Helvetica').fontSize(7.5).fillColor('#000000')
-           .text('PÁGINA 1 / 1', L + W - 60, pageH - 35, { width: 60, align: 'right' });
+           .text('PÁGINA 1 / 1', L + W - 70, pageNumY, { width: 70, align: 'right' });
 
         doc.end();
       }

@@ -7,6 +7,8 @@
  * - Actas de Avance y AIU (`const-actas`)
  */
 
+import { printPresupuestoPDF, printRequisicionPDF, printActaAiuPDF } from './construccion_print';
+
 declare const pb: any;
 declare const showToast: (msg: string, type?: string) => void;
 declare const formatCOP: (v: number) => string;
@@ -103,10 +105,24 @@ async function renderProyectosPage(container: HTMLElement) {
             <h3 class="text-sm font-bold text-slate-800">${escHtml(p.name)}</h3>
             <p class="text-xs text-slate-500">${escHtml(clientName)}</p>
           </div>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
-            p.contract_type === 'AIU' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-sky-50 text-sky-700 border border-sky-200'
-          }">${escHtml(p.contract_type)}</span>
+          <div class="flex items-center gap-1">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              p.contract_type === 'AIU' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-sky-50 text-sky-700 border border-sky-200'
+            }">${escHtml(p.contract_type)}</span>
+            <button type="button" data-edit-proj="${escHtml(p.id)}" title="Editar obra y porcentajes AIU" class="p-1 text-slate-400 hover:text-indigo-600 rounded">
+              <i class="fas fa-pen-to-square"></i>
+            </button>
+            <button type="button" data-del-proj="${escHtml(p.id)}" title="Eliminar obra" class="p-1 text-slate-400 hover:text-rose-600 rounded">
+              <i class="fas fa-trash"></i>
+            </button>
+          </div>
         </div>
+        ${p.contract_type === 'AIU' ? `
+          <div class="text-[11px] bg-amber-50/70 border border-amber-200/70 text-amber-900 rounded-lg px-2.5 py-1.5 mb-2 flex items-center justify-between">
+            <span><strong>AIU:</strong> A ${Number(p.pct_admin || 0)}% · I ${Number(p.pct_imprevistos || 0)}% · U ${Number(p.pct_utilidad || 0)}%</span>
+            <span class="font-bold">${(Number(p.pct_admin || 0) + Number(p.pct_imprevistos || 0) + Number(p.pct_utilidad || 0)).toFixed(1)}%</span>
+          </div>
+        ` : ''}
         <div class="grid grid-cols-2 gap-2 text-xs my-3 bg-slate-50 p-2.5 rounded-lg">
           <div>
             <span class="text-slate-400 block text-[10px]">Valor Contrato</span>
@@ -151,7 +167,38 @@ async function renderProyectosPage(container: HTMLElement) {
     }
   `;
 
-  container.querySelector('[data-new-const-project]')?.addEventListener('click', () => openNewProjectModal(container));
+  container.querySelector('[data-new-const-project]')?.addEventListener('click', () => openProjectModal(container));
+  container.querySelectorAll('[data-edit-proj]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const proj = cachedProjects.find((p) => p.id === (btn as HTMLElement).dataset.editProj);
+      if (proj) openProjectModal(container, proj);
+    });
+  });
+  container.querySelectorAll('[data-del-proj]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = (btn as HTMLElement).dataset.delProj!;
+      const proj = cachedProjects.find((p) => p.id === id);
+      try {
+        const [ch, reqs, acts] = await Promise.all([
+          pb.collection('const_chapters').getList(1, 1, { filter: `project_id = "${safeId(id)}"` }),
+          pb.collection('const_requisitions').getList(1, 1, { filter: `project_id = "${safeId(id)}"` }),
+          pb.collection('const_progress_acts').getList(1, 1, { filter: `project_id = "${safeId(id)}"` }),
+        ]);
+        if ((ch.totalItems || 0) > 0 || (reqs.totalItems || 0) > 0 || (acts.totalItems || 0) > 0) {
+          showToast('No puedes eliminar una obra con capítulos, requisiciones o actas asociadas. Cámbiala a estado Cerrada o Suspendida.', 'error');
+          return;
+        }
+        if (!confirm(`¿Eliminar la obra "${proj?.code || ''} — ${proj?.name || ''}"?`)) return;
+        await pb.collection('const_projects').delete(id);
+        if (selectedProjectId === id) selectedProjectId = '';
+        showToast('Obra eliminada correctamente', 'success');
+        await ensureBaseCatalogs();
+        await renderProyectosPage(container);
+      } catch (err: any) {
+        showToast(err?.message || 'Error eliminando obra', 'error');
+      }
+    });
+  });
   container.querySelectorAll('[data-open-proj-budget]').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedProjectId = (btn as HTMLElement).dataset.openProjBudget!;
@@ -283,6 +330,9 @@ async function renderPresupuestoPage(container: HTMLElement) {
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
       <h3 class="text-sm font-bold text-slate-800">Capítulos e Ítems APU (${chapters.length} capítulos)</h3>
       <div class="flex gap-2">
+        <button type="button" data-print-budget class="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg">
+          <i class="fas fa-file-pdf text-rose-600 mr-1"></i> Exportar PDF
+        </button>
         <button type="button" data-new-chapter class="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg">
           <i class="fas fa-folder-plus mr-1"></i> Capítulo
         </button>
@@ -315,6 +365,10 @@ async function renderPresupuestoPage(container: HTMLElement) {
   `;
 
   bindProjectSelector(container, () => renderPresupuestoPage(container));
+  container.querySelector('[data-print-budget]')?.addEventListener('click', () => {
+    const proj = cachedProjects.find((p) => p.id === selectedProjectId);
+    printPresupuestoPDF(proj, data);
+  });
   container.querySelector('[data-new-chapter]')?.addEventListener('click', () => openChapterModal(container, undefined, chapters));
   container.querySelector('[data-new-apu-item]')?.addEventListener('click', () => openNewApuItemModal(container, chapters, undefined, undefined, items));
   container.querySelectorAll('[data-add-item-chapter]').forEach((btn) => {
@@ -557,6 +611,9 @@ async function renderRequisicionesPage(container: HTMLElement) {
         <td class="py-2.5 px-3 text-center">${statusBadge}</td>
         <td class="py-2.5 px-3 text-right">
           <div class="inline-flex items-center gap-1">
+            <button type="button" data-print-req="${escHtml(r.id)}" title="Imprimir / Exportar PDF" class="p-1.5 text-slate-500 hover:text-rose-600 rounded">
+              <i class="fas fa-file-pdf"></i>
+            </button>
             <button type="button" data-view-req="${escHtml(r.id)}" title="Ver detalle" class="p-1.5 text-slate-500 hover:text-indigo-600 rounded">
               <i class="fas fa-eye"></i>
             </button>
@@ -599,6 +656,18 @@ async function renderRequisicionesPage(container: HTMLElement) {
   bindProjectSelector(container, () => renderRequisicionesPage(container));
   container.querySelector('[data-config-req-num]')?.addEventListener('click', () => openReqNumberingModal(container));
   container.querySelector('[data-new-req]')?.addEventListener('click', () => openRequisitionModal(container));
+  container.querySelectorAll('[data-print-req]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = (btn as HTMLElement).dataset.printReq!;
+      const req = reqs.find((x: any) => x.id === id);
+      const proj = cachedProjects.find((p) => p.id === selectedProjectId);
+      const rLines = await pb.collection('const_requisition_lines').getFullList({
+        filter: `requisition_id = "${safeId(id)}"`,
+        expand: 'product_id,apu_item_id',
+      }).catch(() => []);
+      printRequisicionPDF(proj, req, rLines);
+    });
+  });
   container.querySelectorAll('[data-view-req]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const r = reqs.find((x: any) => x.id === (btn as HTMLElement).dataset.viewReq);
@@ -695,6 +764,9 @@ async function renderActasPage(container: HTMLElement) {
         <td class="py-2.5 px-3 text-center">${statusBadge}</td>
         <td class="py-2.5 px-3 text-right">
           <div class="inline-flex items-center gap-1">
+            <button type="button" data-print-act="${escHtml(a.id)}" title="Imprimir / Exportar PDF" class="p-1.5 text-slate-500 hover:text-rose-600 rounded">
+              <i class="fas fa-file-pdf"></i>
+            </button>
             <button type="button" data-view-act="${escHtml(a.id)}" title="Ver detalle" class="p-1.5 text-slate-500 hover:text-indigo-600 rounded">
               <i class="fas fa-eye"></i>
             </button>
@@ -742,6 +814,18 @@ async function renderActasPage(container: HTMLElement) {
   bindProjectSelector(container, () => renderActasPage(container));
   container.querySelector('[data-config-act-num]')?.addEventListener('click', () => openActNumberingModal(container));
   container.querySelector('[data-new-act]')?.addEventListener('click', () => openActModal(container, acts));
+  container.querySelectorAll('[data-print-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = (btn as HTMLElement).dataset.printAct!;
+      const act = acts.find((x: any) => x.id === id);
+      const proj = cachedProjects.find((p) => p.id === selectedProjectId);
+      const aLines = await pb.collection('const_progress_act_lines').getFullList({
+        filter: `act_id = "${safeId(id)}"`,
+        expand: 'apu_item_id',
+      }).catch(() => []);
+      printActaAiuPDF(proj, act, aLines);
+    });
+  });
   container.querySelectorAll('[data-view-act]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const a = acts.find((x: any) => x.id === (btn as HTMLElement).dataset.viewAct);
@@ -798,17 +882,22 @@ async function renderActasPage(container: HTMLElement) {
 // ─────────────────────────────────────────────────────────────────────────────
 // MODALES DE CREACIÓN
 // ─────────────────────────────────────────────────────────────────────────────
-function showSimpleModal(title: string, bodyHtml: string, onSave: (modalEl: HTMLElement) => Promise<void>) {
+function showSimpleModal(
+  title: string,
+  bodyHtml: string,
+  onSave: (modalEl: HTMLElement) => Promise<void>,
+  maxWidthClass = 'max-w-lg'
+) {
   const wrap = document.createElement('div');
-  wrap.className = 'fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4';
+  wrap.className = 'fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto';
   wrap.innerHTML = `
-    <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
-      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+    <div class="bg-white rounded-2xl shadow-xl w-full ${maxWidthClass} max-h-[92vh] flex flex-col overflow-hidden my-auto">
+      <div class="px-5 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
         <h3 class="text-sm font-bold text-slate-800">${escHtml(title)}</h3>
-        <button type="button" data-close-modal class="text-slate-400 hover:text-slate-600">&times;</button>
+        <button type="button" data-close-modal class="text-slate-400 hover:text-slate-600 text-lg leading-none px-1">&times;</button>
       </div>
-      <div class="p-5 space-y-3 max-h-[75vh] overflow-y-auto">${bodyHtml}</div>
-      <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+      <div class="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1">${bodyHtml}</div>
+      <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2 shrink-0">
         <button type="button" data-close-modal class="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-300 rounded-lg">Cancelar</button>
         <button type="button" data-save-modal class="px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg">Guardar</button>
       </div>
@@ -828,67 +917,126 @@ function showSimpleModal(title: string, bodyHtml: string, onSave: (modalEl: HTML
       showToast((err?.message || 'Error guardando registro') + (detail ? ` (${detail})` : ''), 'error');
     }
   });
+  return wrap;
 }
 
-function openNewProjectModal(container: HTMLElement) {
-  const clientOpts = cachedClients.map((c) => `<option value="${escHtml(c.id)}">${escHtml(c.name)}</option>`).join('');
-  const ccOpts = cachedCostCenters.map((c) => `<option value="${escHtml(c.id)}">${escHtml(c.code)} - ${escHtml(c.name)}</option>`).join('');
-  const whOpts = cachedWarehouses.map((w) => `<option value="${escHtml(w.id)}">${escHtml(w.name)}</option>`).join('');
-  const accOpts = cachedAccounts.map((a) => `<option value="${escHtml(a.id)}">${escHtml(a.code)} - ${escHtml(a.name)}</option>`).join('');
+function openProjectModal(container: HTMLElement, existing?: any) {
+  const isEdit = !!existing;
+  const clientOpts = cachedClients.map((c) => `<option value="${escHtml(c.id)}" ${c.id === existing?.client_id ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('');
+  const ccOpts = cachedCostCenters.map((c) => `<option value="${escHtml(c.id)}" ${c.id === existing?.cost_center_id ? 'selected' : ''}>${escHtml(c.code)} - ${escHtml(c.name)}</option>`).join('');
+  const whOpts = cachedWarehouses.map((w) => `<option value="${escHtml(w.id)}" ${w.id === existing?.warehouse_id ? 'selected' : ''}>${escHtml(w.name)}</option>`).join('');
+  const accOpts = (selId: string) => cachedAccounts.map((a) => `<option value="${escHtml(a.id)}" ${a.id === selId ? 'selected' : ''}>${escHtml(a.code)} - ${escHtml(a.name)}</option>`).join('');
+  const cType = existing?.contract_type || 'AIU';
+  const curStatus = existing?.status || 'active';
 
-  showSimpleModal('Nueva Obra / Contrato', `
-    <div class="grid grid-cols-2 gap-3 text-xs">
-      <div><label class="font-semibold block mb-1">Código</label><input id="m-code" class="w-full border rounded-lg px-2.5 py-1.5" placeholder="OBR-001"></div>
-      <div><label class="font-semibold block mb-1">Modalidad ${tip('Modalidad', 'Tipo tributario del contrato.', 'Define si el IVA aplica sobre la Utilidad (AIU) o total.', 'AIU grava 19% solo sobre Utilidad; Todo Costo sobre el total.')}</label>
-        <select id="m-type" class="w-full border rounded-lg px-2.5 py-1.5"><option value="AIU">AIU</option><option value="TODO_COSTO">Todo Costo</option></select>
+  const modal = showSimpleModal(isEdit ? 'Editar Obra / Contrato y AIU' : 'Nueva Obra / Contrato', `
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div><label class="font-semibold block mb-1">Código</label><input id="m-code" class="w-full border rounded-lg px-2.5 py-1.5" placeholder="OBR-001" value="${escHtml(existing?.code || '')}"></div>
+      <div class="sm:col-span-2"><label class="font-semibold block mb-1">Nombre de la Obra</label><input id="m-name" class="w-full border rounded-lg px-2.5 py-1.5" placeholder="Ej. Edificio Parque Central" value="${escHtml(existing?.name || '')}"></div>
+      <div><label class="font-semibold block mb-1">Estado</label>
+        <select id="m-status" class="w-full border rounded-lg px-2.5 py-1.5">
+          <option value="planning" ${curStatus === 'planning' ? 'selected' : ''}>Planeación</option>
+          <option value="active" ${curStatus === 'active' ? 'selected' : ''}>Activa</option>
+          <option value="suspended" ${curStatus === 'suspended' ? 'selected' : ''}>Suspendida</option>
+          <option value="closed" ${curStatus === 'closed' ? 'selected' : ''}>Cerrada</option>
+        </select>
       </div>
-      <div class="col-span-2"><label class="font-semibold block mb-1">Nombre de la Obra</label><input id="m-name" class="w-full border rounded-lg px-2.5 py-1.5" placeholder="Ej. Edificio Parque Central"></div>
-      <div class="col-span-2"><label class="font-semibold block mb-1">Cliente</label><select id="m-client" class="w-full border rounded-lg px-2.5 py-1.5">${clientOpts}</select></div>
+
+      <div class="sm:col-span-2"><label class="font-semibold block mb-1">Cliente</label><select id="m-client" class="w-full border rounded-lg px-2.5 py-1.5">${clientOpts}</select></div>
       <div><label class="font-semibold block mb-1">Centro Costos</label><select id="m-cc" class="w-full border rounded-lg px-2.5 py-1.5"><option value="">-- Opcional --</option>${ccOpts}</select></div>
       <div><label class="font-semibold block mb-1">Bodega Obra</label><select id="m-wh" class="w-full border rounded-lg px-2.5 py-1.5"><option value="">-- Opcional --</option>${whOpts}</select></div>
-      <div><label class="font-semibold block mb-1">% Admin (A)</label><input id="m-a" type="number" step="0.1" value="10" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">% Imprev. (I)</label><input id="m-i" type="number" step="0.1" value="5" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">% Utilidad (U)</label><input id="m-u" type="number" step="0.1" value="5" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">Valor Contrato</label><input id="m-val" type="number" value="0" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">% Anticipo ${tip('Anticipo', 'Porcentaje de amortización por acta.', 'Reduce el saldo del pasivo 2805 en cada cobro.', 'Se descuenta en cada acta hasta completar el anticipo recibido.')}</label><input id="m-adv-pct" type="number" step="0.1" value="20" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">Anticipo Recibido $</label><input id="m-adv-tot" type="number" value="0" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">% Retegarantía ${tip('Retegarantía', 'Garantía retenida por el cliente.', 'Asegura calidad de obra hasta la liquidación final.', 'Se descuenta del neto a pagar en cada acta (PUC 1345/1380).')}</label><input id="m-ret" type="number" step="0.1" value="5" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">% ReteFuente</label><input id="m-rf" type="number" step="0.1" value="2" class="w-full border rounded-lg px-2.5 py-1.5"></div>
-      <div><label class="font-semibold block mb-1">Cuenta Costo (71xx)</label><select id="m-acc-cost" class="w-full border rounded-lg px-2.5 py-1.5"><option value="">-- Opcional --</option>${accOpts}</select></div>
-      <div><label class="font-semibold block mb-1">Cuenta Inventario (14xx)</label><select id="m-acc-inv" class="w-full border rounded-lg px-2.5 py-1.5"><option value="">-- Opcional --</option>${accOpts}</select></div>
+
+      <div><label class="font-semibold block mb-1">Modalidad ${tip('Modalidad', 'Tipo tributario del contrato.', 'Define si el IVA aplica sobre la Utilidad (AIU) o total.', 'AIU grava 19% solo sobre Utilidad; Todo Costo sobre el total.')}</label>
+        <select id="m-type" class="w-full border rounded-lg px-2.5 py-1.5">
+          <option value="AIU" ${cType === 'AIU' ? 'selected' : ''}>AIU (IVA s/ Utilidad)</option>
+          <option value="TODO_COSTO" ${cType === 'TODO_COSTO' ? 'selected' : ''}>Todo Costo (IVA Gen.)</option>
+        </select>
+      </div>
+      <div id="m-aiu-box" class="sm:col-span-3 bg-amber-50/60 border border-amber-200 rounded-xl p-2.5 grid grid-cols-3 gap-2.5 items-end">
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="font-semibold text-amber-900">% Admin (A) ${tip('AIU Variable', 'Porcentajes pactados por contrato (A + I + U).', 'Cada obra puede tener su propio % de Administración, Imprevistos y Utilidad.', 'Se aplican automáticamente al liquidar Actas y exportar PDF.')}</label>
+          </div>
+          <input id="m-a" type="number" step="0.1" min="0" max="100" value="${Number(existing?.pct_admin ?? 10)}" class="w-full border rounded-lg px-2.5 py-1.5 bg-white">
+        </div>
+        <div>
+          <label class="font-semibold text-amber-900 block mb-1">% Imprev. (I)</label>
+          <input id="m-i" type="number" step="0.1" min="0" max="100" value="${Number(existing?.pct_imprevistos ?? 5)}" class="w-full border rounded-lg px-2.5 py-1.5 bg-white">
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="font-semibold text-amber-900">% Utilidad (U)</label>
+            <span id="m-aiu-total" class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900">AIU: 20.0%</span>
+          </div>
+          <input id="m-u" type="number" step="0.1" min="0" max="100" value="${Number(existing?.pct_utilidad ?? 5)}" class="w-full border rounded-lg px-2.5 py-1.5 bg-white">
+        </div>
+      </div>
+
+      <div><label class="font-semibold block mb-1">Valor Contrato</label><input id="m-val" type="number" min="0" value="${Number(existing?.contract_value ?? 0)}" class="w-full border rounded-lg px-2.5 py-1.5"></div>
+      <div><label class="font-semibold block mb-1">% Anticipo ${tip('Anticipo', 'Porcentaje de amortización por acta.', 'Reduce el saldo del pasivo 2805 en cada cobro.', 'Se descuenta en cada acta hasta completar el anticipo recibido.')}</label><input id="m-adv-pct" type="number" step="0.1" min="0" max="100" value="${Number(existing?.advance_pct ?? 20)}" class="w-full border rounded-lg px-2.5 py-1.5"></div>
+      <div><label class="font-semibold block mb-1">Anticipo Recibido $</label><input id="m-adv-tot" type="number" min="0" value="${Number(existing?.advance_total ?? 0)}" class="w-full border rounded-lg px-2.5 py-1.5"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="font-semibold block mb-1">% Retegar. ${tip('Retegarantía', 'Garantía retenida por el cliente.', 'Asegura calidad de obra hasta la liquidación final.', 'Se descuenta del neto a pagar en cada acta (PUC 1345/1380).')}</label><input id="m-ret" type="number" step="0.1" min="0" max="100" value="${Number(existing?.retention_pct ?? 5)}" class="w-full border rounded-lg px-2 py-1.5"></div>
+        <div><label class="font-semibold block mb-1">% ReteFte</label><input id="m-rf" type="number" step="0.1" min="0" max="100" value="${Number(existing?.retefuente_pct ?? 2)}" class="w-full border rounded-lg px-2 py-1.5"></div>
+      </div>
+
+      <div class="sm:col-span-2"><label class="font-semibold block mb-1">Cuenta Costo (71xx)</label><select id="m-acc-cost" class="w-full border rounded-lg px-2.5 py-1.5"><option value="">-- Opcional --</option>${accOpts(existing?.account_cost_id || '')}</select></div>
+      <div class="sm:col-span-2"><label class="font-semibold block mb-1">Cuenta Inventario (14xx)</label><select id="m-acc-inv" class="w-full border rounded-lg px-2.5 py-1.5"><option value="">-- Opcional --</option>${accOpts(existing?.account_inv_id || '')}</select></div>
     </div>
   `, async (m) => {
     const val = (id: string) => (m.querySelector(`#${id}`) as HTMLInputElement | HTMLSelectElement)?.value || '';
     const code = val('m-code').trim();
     const name = val('m-name').trim();
     const client = val('m-client').trim();
+    const contractType = val('m-type');
     if (!code || !name || !client) throw new Error('Código, Nombre y Cliente son obligatorios.');
     const clampPct = (n: number) => Math.max(0, Math.min(100, isNaN(n) ? 0 : n));
-    const created = await pb.collection('const_projects').create({
+    const payload: any = {
       code,
       name,
       client_id: client,
       cost_center_id: val('m-cc') || null,
       warehouse_id: val('m-wh') || null,
-      contract_type: val('m-type'),
-      pct_admin: clampPct(Number(val('m-a'))),
-      pct_imprevistos: clampPct(Number(val('m-i'))),
-      pct_utilidad: clampPct(Number(val('m-u'))),
+      contract_type: contractType,
+      pct_admin: contractType === 'AIU' ? clampPct(Number(val('m-a'))) : 0,
+      pct_imprevistos: contractType === 'AIU' ? clampPct(Number(val('m-i'))) : 0,
+      pct_utilidad: contractType === 'AIU' ? clampPct(Number(val('m-u'))) : 0,
       contract_value: Math.max(0, Number(val('m-val') || 0)),
       advance_pct: clampPct(Number(val('m-adv-pct'))),
       advance_total: Math.max(0, Number(val('m-adv-tot') || 0)),
-      advance_amortized: 0,
       retention_pct: clampPct(Number(val('m-ret'))),
       retefuente_pct: clampPct(Number(val('m-rf') || 2)),
       account_cost_id: val('m-acc-cost') || null,
       account_inv_id: val('m-acc-inv') || null,
-      status: 'active',
-    });
-    selectedProjectId = created.id;
-    showToast('Obra creada correctamente', 'success');
+      status: val('m-status') || 'active',
+    };
+    if (isEdit) {
+      await pb.collection('const_projects').update(existing.id, payload);
+      showToast('Obra actualizada correctamente', 'success');
+    } else {
+      payload.advance_amortized = 0;
+      const created = await pb.collection('const_projects').create(payload);
+      selectedProjectId = created.id;
+      showToast('Obra creada correctamente', 'success');
+    }
     await ensureBaseCatalogs();
     await renderProyectosPage(container);
-  });
+  }, 'max-w-4xl');
+
+  const syncAiuUi = () => {
+    const typeEl = modal.querySelector('#m-type') as HTMLSelectElement;
+    const boxEl = modal.querySelector('#m-aiu-box') as HTMLElement;
+    const totEl = modal.querySelector('#m-aiu-total') as HTMLElement;
+    const a = Number((modal.querySelector('#m-a') as HTMLInputElement)?.value || 0);
+    const i = Number((modal.querySelector('#m-i') as HTMLInputElement)?.value || 0);
+    const u = Number((modal.querySelector('#m-u') as HTMLInputElement)?.value || 0);
+    const isAiu = typeEl?.value === 'AIU';
+    if (boxEl) boxEl.style.display = isAiu ? 'grid' : 'none';
+    if (totEl) totEl.textContent = `Total AIU: ${(a + i + u).toFixed(1)}%`;
+  };
+  modal.querySelector('#m-type')?.addEventListener('change', syncAiuUi);
+  ['#m-a', '#m-i', '#m-u'].forEach((id) => modal.querySelector(id)?.addEventListener('input', syncAiuUi));
+  syncAiuUi();
 }
 
 function suggestNextChapterCode(chapters: any[]): string {

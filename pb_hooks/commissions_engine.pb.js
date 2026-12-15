@@ -631,6 +631,15 @@
             const txTypeId = accCfg.tx_type_id || (txTypes.length > 0 ? txTypes[0].id : "");
 
             if (txTypeId) {
+              const authDefaultBranchId = (() => {
+                try {
+                  const b = String(authRecord ? authRecord.getString("default_branch_id") : "").trim();
+                  return /^[a-z0-9]{15}$/.test(b) ? b : "";
+                } catch (_) {
+                  return "";
+                }
+              })();
+
               const txCol = txApp.findCollectionByNameOrId("transactions");
               const txRec = new Record(txCol);
               txRec.set("tx_type_id", txTypeId);
@@ -640,6 +649,7 @@
               txRec.set("status", "active");
               txRec.set("third_party_id", sellerId);
               txRec.set("user_id", authRecord.id);
+              if (authDefaultBranchId) txRec.set("branch_id", authDefaultBranchId);
               txApp.save(txRec);
               txId = txRec.id;
 
@@ -653,6 +663,7 @@
                 l.set("credit", round2(cr));
                 l.set("description", `Comisiones ${code}`);
                 l.set("cross_doc_ref", code);
+                if (authDefaultBranchId) l.set("branch_id", authDefaultBranchId);
                 txApp.save(l);
               };
 

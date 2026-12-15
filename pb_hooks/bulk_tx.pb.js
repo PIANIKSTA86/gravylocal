@@ -179,7 +179,25 @@ routerAdd("POST", "/api/gravy/bulk-tx", (e) => {
     return /^[a-z0-9]{15}$/.test(s) ? s : null;
   };
 
-  const txBranchId = normalizeBranchId(txData.branch_id) || (txRecPre ? normalizeBranchId(txRecPre.getString("branch_id")) : null);
+  const authDefaultBranchId = (() => {
+    try {
+      return normalizeBranchId(authRecord ? authRecord.getString("default_branch_id") : "");
+    } catch (_) {
+      return null;
+    }
+  })();
+
+  const fallbackMainBranchId = (() => {
+    try {
+      const active = $app.findRecordsByFilter("branches", "active = true", "code ASC, created ASC", 1);
+      if (active && active.length > 0) return active[0].id;
+      const any = $app.findRecordsByFilter("branches", "", "created ASC", 1);
+      if (any && any.length > 0) return any[0].id;
+    } catch (_) {}
+    return null;
+  })();
+
+  const txBranchId = normalizeBranchId(txData.branch_id) || (txRecPre ? normalizeBranchId(txRecPre.getString("branch_id")) : null) || authDefaultBranchId || fallbackMainBranchId;
 
   // ─── 6. Crear o actualizar transacción + líneas en una única transacción SQLite
   let createdTx = null;
@@ -781,7 +799,25 @@ routerAdd("POST", "/api/gravy/bulk-tx-batch", (e) => {
     if (!txTypeId) throw new Error("tx_type_id es obligatorio.");
     if (!txDate) throw new Error("date es obligatorio (YYYY-MM-DD).");
 
-    const txBranchId = normalizeBranchId(txData.branch_id) || (txRec ? normalizeBranchId(txRec.getString("branch_id")) : null);
+    const authDefaultBranchId = (() => {
+      try {
+        return normalizeBranchId(authRecord ? authRecord.getString("default_branch_id") : "");
+      } catch (_) {
+        return null;
+      }
+    })();
+
+    const fallbackMainBranchId = (() => {
+      try {
+        const active = txApp.findRecordsByFilter("branches", "active = true", "code ASC, created ASC", 1);
+        if (active && active.length > 0) return active[0].id;
+        const any = txApp.findRecordsByFilter("branches", "", "created ASC", 1);
+        if (any && any.length > 0) return any[0].id;
+      } catch (_) {}
+      return null;
+    })();
+
+    const txBranchId = normalizeBranchId(txData.branch_id) || (txRec ? normalizeBranchId(txRec.getString("branch_id")) : null) || authDefaultBranchId || fallbackMainBranchId;
 
     if (txRec && (!txNumber || txNumber === "AUTO")) {
       txNumber = txRec.getString("number");

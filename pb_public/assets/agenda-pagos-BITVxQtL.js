@@ -1,4 +1,4 @@
-import{C as ae,b as fe}from"./main-CbS6wio7.js";import"./style-BGEaCBSK.js";ae.register(...fe);window.renderAgendaPagos=async function(N){N.innerHTML=`
+import{C as ae,b as fe}from"./main-DQ2h5Hj1.js";import"./style-bFom1tpi.js";ae.register(...fe);window.renderAgendaPagos=async function(N){N.innerHTML=`
     <div class="p-8 text-center" style="color:#9CA3AF">
       <i class="fas fa-spinner fa-spin mr-2"></i>Cargando agenda de pagos y flujo de caja...
     </div>

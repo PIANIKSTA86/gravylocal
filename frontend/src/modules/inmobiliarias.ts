@@ -2154,6 +2154,9 @@ async function renderInmoLiquidacion(c: HTMLElement) {
           <input id="inmo-period-filter" type="month" class="form-input" style="max-width:180px" value="${period}">
         </div>
         <div class="flex-1"></div>
+        <button class="btn btn-outline" id="inmo-send-sales-btn" style="color:#7C3AED;border-color:#7C3AED" title="Enviar a Ventas y Facturación Comercial como Borradores FV (con prefijo FE y datos de Mandato)">
+          <i class="fas fa-file-export"></i> Enviar a Facturación
+        </button>
         <button class="btn btn-outline" id="inmo-post-period-btn" style="color:#10B981;border-color:#10B981" title="Contabilizar lote">
           <i class="fas fa-layer-group"></i> Contabilizar período
         </button>
@@ -2220,6 +2223,7 @@ async function renderInmoLiquidacion(c: HTMLElement) {
     });
 
     document.getElementById('inmo-gen-btn')?.addEventListener('click', () => openInmoGenerateModal(c));
+    document.getElementById('inmo-send-sales-btn')?.addEventListener('click', () => sendInmoToSales(c));
     document.getElementById('inmo-post-period-btn')?.addEventListener('click', () => postInmoPeriod(c));
     document.getElementById('inmo-unpost-period-btn')?.addEventListener('click', () => unpostInmoPeriod(c));
     document.getElementById('inmo-delete-period-btn')?.addEventListener('click', () => deleteInmoPeriod(c));
@@ -2409,6 +2413,18 @@ async function openInmoGenerateModal(c: HTMLElement) {
       btn.innerHTML = '<i class="fas fa-wand-magic-sparkles mr-1"></i> Generar';
     }
   });
+}
+
+async function sendInmoToSales(c: HTMLElement) {
+  const period = (document.getElementById('inmo-period-filter') as HTMLInputElement).value;
+  if (!confirm(`¿Deseas enviar las facturas del período ${period} como Borradores al módulo de Ventas y Facturación Comercial (con numeración FV y datos de Mandato)?`)) return;
+  try {
+    const res = await (window as any).API.sendInmoInvoicesToSales(period);
+    (window as any).showToast(`Enviadas a Facturación: ${res.created} borradores creados${res.skipped ? `, ${res.skipped} ya existían` : ''}.`, 'success');
+    renderInmoLiquidacion(c);
+  } catch (err: any) {
+    (window as any).showToast(err.message, 'error');
+  }
 }
 
 async function postInmoPeriod(c: HTMLElement) {

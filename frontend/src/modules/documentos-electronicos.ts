@@ -120,9 +120,9 @@ async function loadCdePage(c: HTMLElement) {
     <div id="cde-drop-zone" class="border-2 border-dashed rounded-2xl p-8 mb-5 text-center cursor-pointer transition-all hover:bg-slate-50 flex flex-col items-center justify-center" 
          style="border-color: #CBD5E1; background: #FAFDFE;">
       <i class="fas fa-cloud-arrow-up text-4xl mb-3" style="color: #64748B;"></i>
-      <h4 class="font-bold text-sm" style="color: #334155;">Arrastra tus archivos XML o ZIP aquí</h4>
-      <p class="text-xs mt-1" style="color: #64748B;">O haz clic para seleccionar archivos desde tu equipo (soporta múltiples XML o ZIP comprimidos)</p>
-      <input type="file" id="cde-file-input" multiple accept=".xml,.zip" class="hidden">
+      <h4 class="font-bold text-sm" style="color: #334155;">Arrastra tus archivos XML, ZIP o PDF+XML aquí</h4>
+      <p class="text-xs mt-1" style="color: #64748B;">O haz clic para seleccionar archivos desde tu equipo (almacena automáticamente el XML y el PDF original del proveedor)</p>
+      <input type="file" id="cde-file-input" multiple accept=".xml,.zip,.pdf" class="hidden">
     </div>
 
     <!-- Progress Indicator -->
@@ -495,6 +495,15 @@ function renderDocRow(d: ElecDoc) {
           <button class="btn btn-outline btn-sm text-[11px] py-1 px-2" title="Ver Detalle XML" onclick="viewDocXmlDetails('${d.id}')">
             <i class="fas fa-eye"></i>
           </button>
+          ${d.pdf_file ? `
+            <a href="${((window as any).PB_URL || (window as any).pb?.baseUrl || '').replace(/\/+$/, '')}/api/files/electronic_documents/${d.id}/${encodeURIComponent(d.pdf_file)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm text-rose-600 hover:bg-rose-50 border-rose-200 text-[11px] py-1 px-2 transition" title="Ver PDF original del proveedor">
+              <i class="fas fa-file-pdf"></i>
+            </a>
+          ` : `
+            <button type="button" disabled class="btn btn-outline btn-sm text-slate-300 border-slate-200 text-[11px] py-1 px-2 cursor-not-allowed opacity-60" title="Sin PDF original adjunto">
+              <i class="fas fa-file-pdf"></i>
+            </button>
+          `}
 
           ${d.status !== 'contabilizado' ? `
             <button class="btn btn-primary btn-sm text-[11px] py-1 px-2" title="Homologar y Contabilizar en ERP" onclick="openDocHomologationModal('${d.id}')">
@@ -547,42 +556,132 @@ async function handleFilesSelected(files: FileList, c: HTMLElement) {
 
   let processedCount = 0;
   let skippedCount = 0;
+  let enrichedCount = 0;
+  let orphanPdfCount = 0;
   let errorCount = 0;
+  const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
-  const xmlFilesToProcess: { name: string; content: string }[] = [];
+  interface XmlToProcess {
+    name: string;
+    content: string;
+    parsedData: NonNullable<ReturnType<typeof parseDianXml>>;
+    pdfName?: string;
+    pdfBlob?: Blob;
+  }
+  interface PdfCandidate {
+    name: string;
+    blob: Blob;
+    used: boolean;
+  }
+
+  const getBaseName = (filePath: string) => {
+    const fileOnly = filePath.split('/').pop()?.split('\\').pop() || filePath;
+    return fileOnly.replace(/\.[^/.]+$/, '');
+  };
+
+  const matchPdfsInScope = (xmls: XmlToProcess[], pdfs: PdfCandidate[]) => {
+    if (!xmls.length || !pdfs.length) return;
+    const tryAttach = (x: XmlToProcess, p: PdfCandidate) => {
+      if (p.blob.size > MAX_PDF_BYTES) {
+        (window as any).showToast(`El PDF "${p.name}" supera los 20 MB y fue omitido.`, 'warning');
+        p.used = true;
+        return;
+      }
+      x.pdfName = p.name.split('/').pop()?.split('\\').pop() || p.name;
+      x.pdfBlob = p.blob;
+      p.used = true;
+    };
+
+    if (xmls.length === 1 && pdfs.length === 1) {
+      tryAttach(xmls[0], pdfs[0]);
+      return;
+    }
+
+    for (const x of xmls) {
+      const xmlBase = getBaseName(x.name).toLowerCase();
+      let matched = pdfs.find((p) => !p.used && getBaseName(p.name).toLowerCase() === xmlBase);
+      if (!matched) {
+        const invNum = String(x.parsedData.number || '').trim().toLowerCase();
+        const invNumClean = invNum.replace(/[^a-z0-9]/g, '');
+        if (invNum.length >= 3) {
+          matched = pdfs.find((p) => {
+            if (p.used) return false;
+            const pdfBase = getBaseName(p.name).toLowerCase();
+            return pdfBase.includes(invNum) || (invNumClean.length >= 3 && pdfBase.replace(/[^a-z0-9]/g, '').includes(invNumClean));
+          });
+        }
+      }
+      if (matched) tryAttach(x, matched);
+    }
+  };
+
+  const xmlFilesToProcess: XmlToProcess[] = [];
+  const looseXmls: XmlToProcess[] = [];
+  const loosePdfs: PdfCandidate[] = [];
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
+    const lowerName = f.name.toLowerCase();
     updateProgress(0, `Abriendo ${f.name}...`);
 
-    if (f.name.endsWith('.zip')) {
+    if (lowerName.endsWith('.zip')) {
       try {
         const zip = await JSZip.loadAsync(f);
-        const entries = Object.keys(zip.files).filter(name => name.endsWith('.xml'));
+        const zipXmls: XmlToProcess[] = [];
+        const zipPdfs: PdfCandidate[] = [];
+        const entries = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+
         for (const name of entries) {
-          const content = await zip.files[name].async('string');
-          xmlFilesToProcess.push({ name, content });
+          const entryLower = name.toLowerCase();
+          if (entryLower.endsWith('.xml')) {
+            const content = await zip.files[name].async('string');
+            try {
+              const parsedData = parseDianXml(content);
+              if (parsedData) zipXmls.push({ name, content, parsedData });
+              else errorCount++;
+            } catch {
+              errorCount++;
+            }
+          } else if (entryLower.endsWith('.pdf')) {
+            const blob = await zip.files[name].async('blob');
+            zipPdfs.push({ name, blob: new Blob([blob], { type: 'application/pdf' }), used: false });
+          }
         }
+
+        matchPdfsInScope(zipXmls, zipPdfs);
+        if (zipXmls.length === 0 && zipPdfs.length > 0) orphanPdfCount += zipPdfs.length;
+        xmlFilesToProcess.push(...zipXmls);
       } catch (err: any) {
         console.error(`Error descompresión ZIP ${f.name}:`, err);
         errorCount++;
       }
-    } else if (f.name.endsWith('.xml')) {
+    } else if (lowerName.endsWith('.xml')) {
       try {
         const content = await readFileAsText(f);
-        xmlFilesToProcess.push({ name: f.name, content });
+        const parsedData = parseDianXml(content);
+        if (parsedData) looseXmls.push({ name: f.name, content, parsedData });
+        else errorCount++;
       } catch (err: any) {
         console.error(`Error leyendo XML ${f.name}:`, err);
         errorCount++;
       }
+    } else if (lowerName.endsWith('.pdf')) {
+      loosePdfs.push({ name: f.name, blob: new Blob([f], { type: 'application/pdf' }), used: false });
     }
   }
+
+  matchPdfsInScope(looseXmls, loosePdfs);
+  if (looseXmls.length === 0 && loosePdfs.length > 0) orphanPdfCount += loosePdfs.length;
+  xmlFilesToProcess.push(...looseXmls);
 
   const totalXmls = xmlFilesToProcess.length;
   if (!totalXmls) {
     updateProgress(100, 'Completado');
-    (window as any).showToast('No se encontraron archivos XML válidos para importar', 'warning');
-    setTimeout(() => progressContainer?.classList.add('hidden'), 2000);
+    const msg = orphanPdfCount > 0
+      ? `Se omitieron ${orphanPdfCount} PDF(s) sin XML/CUFE válido.`
+      : 'No se encontraron archivos XML válidos para importar';
+    (window as any).showToast(msg, 'warning');
+    setTimeout(() => progressContainer?.classList.add('hidden'), 2500);
     return;
   }
 
@@ -594,11 +693,7 @@ async function handleFilesSelected(files: FileList, c: HTMLElement) {
     updateProgress(pct, `Procesando ${item.name} (${i + 1}/${totalXmls})...`);
 
     try {
-      const parsedData = parseDianXml(item.content);
-      if (!parsedData) {
-        errorCount++;
-        continue;
-      }
+      const parsedData = item.parsedData;
 
       const existing = await (window as any).pb.list('electronic_documents', {
         filter: `uuid = "${(window as any).pb.escapeFilterValue(parsedData.uuid)}"`,
@@ -606,6 +701,22 @@ async function handleFilesSelected(files: FileList, c: HTMLElement) {
       });
 
       if (existing.items.length) {
+        const existingDoc = existing.items[0];
+        const needsPdf = !existingDoc.pdf_file && item.pdfBlob;
+        const needsXml = !existingDoc.xml_file && item.content;
+        if (needsPdf || needsXml) {
+          const enrichForm = new FormData();
+          if (needsPdf && item.pdfBlob) {
+            const pdfFileName = (item.pdfName || `factura_${parsedData.number || parsedData.uuid.slice(0, 12)}.pdf`).replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+            enrichForm.append('pdf_file', item.pdfBlob, pdfFileName);
+          }
+          if (needsXml) {
+            const xmlFileName = (item.name.split('/').pop()?.split('\\').pop() || `factura_${parsedData.number || parsedData.uuid.slice(0, 12)}.xml`).replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+            enrichForm.append('xml_file', new Blob([item.content], { type: 'text/xml' }), xmlFileName);
+          }
+          await (window as any).pb.update('electronic_documents', existingDoc.id, enrichForm);
+          if (needsPdf) enrichedCount++;
+        }
         skippedCount++;
         continue;
       }
@@ -629,7 +740,18 @@ async function handleFilesSelected(files: FileList, c: HTMLElement) {
         supplier_details: JSON.stringify(parsedData.supplierDetails)
       };
 
-      const docRecord = await (window as any).pb.create('electronic_documents', docPayload);
+      const formData = new FormData();
+      Object.entries(docPayload).forEach(([k, v]) => {
+        if (v !== undefined && v !== null) formData.append(k, String(v));
+      });
+      const xmlFileName = (item.name.split('/').pop()?.split('\\').pop() || `factura_${parsedData.number || parsedData.uuid.slice(0, 12)}.xml`).replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+      formData.append('xml_file', new Blob([item.content], { type: 'text/xml' }), xmlFileName);
+      if (item.pdfBlob) {
+        const pdfFileName = (item.pdfName || `factura_${parsedData.number || parsedData.uuid.slice(0, 12)}.pdf`).replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+        formData.append('pdf_file', item.pdfBlob, pdfFileName);
+      }
+
+      const docRecord = await (window as any).pb.create('electronic_documents', formData);
 
       // Auto-encolar CUFE en el servicio de eventos DIAN para disponibilidad inmediata
       if (parsedData.uuid) {
@@ -675,8 +797,12 @@ async function handleFilesSelected(files: FileList, c: HTMLElement) {
     }
   }
 
-  updateProgress(100, `Importación finalizada. Nuevos: ${processedCount}, Omitidos: ${skippedCount}, Errores: ${errorCount}`);
-  (window as any).showToast(`Importación masiva: ${processedCount} nuevos importados, ${skippedCount} duplicados omitidos.`, 'success');
+  const extraInfo = [
+    enrichedCount > 0 ? `PDFs adjuntados a existentes: ${enrichedCount}` : '',
+    orphanPdfCount > 0 ? `PDFs sin XML omitidos: ${orphanPdfCount}` : ''
+  ].filter(Boolean).join(', ');
+  updateProgress(100, `Importación finalizada. Nuevos: ${processedCount}, Omitidos: ${skippedCount}, Errores: ${errorCount}${extraInfo ? ` (${extraInfo})` : ''}`);
+  (window as any).showToast(`Importación masiva: ${processedCount} nuevos, ${skippedCount} duplicados${extraInfo ? ` (${extraInfo})` : ''}.`, 'success');
 
   setTimeout(() => {
     progressContainer?.classList.add('hidden');

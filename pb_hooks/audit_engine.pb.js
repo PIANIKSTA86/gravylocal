@@ -126,6 +126,65 @@ function _auditWriteRecord(params) {
   }
 }
 
+function _auditResolveTxContext(tx) {
+  const ctx = {};
+  try {
+    const tpId = String(tx.getString("third_party_id") || "").trim();
+    if (tpId) {
+      try {
+        const tp = $app.findRecordById("third_parties", tpId);
+        if (tp) {
+          ctx.third_party = {
+            id: tp.id,
+            nit: String(tp.getString("nit") || ""),
+            dv: String(tp.getString("dv") || ""),
+            name: String(tp.getString("legal_name") || tp.getString("name") || ""),
+            phone: String(tp.getString("phone") || tp.getString("mobile") || ""),
+            email: String(tp.getString("email") || "")
+          };
+        }
+      } catch (_) {}
+    }
+
+    // Buscar Unidad Habitacional (Copropiedades) si aplica
+    let propId = "";
+    try {
+      const tesoRaw = tx.get("teso_params");
+      if (tesoRaw && typeof tesoRaw === "object" && tesoRaw.ph_property_id) {
+        propId = String(tesoRaw.ph_property_id || "").trim();
+      } else if (typeof tesoRaw === "string" && tesoRaw.includes("ph_property_id")) {
+        const parsed = JSON.parse(tesoRaw);
+        if (parsed && parsed.ph_property_id) propId = String(parsed.ph_property_id || "").trim();
+      }
+    } catch (_) {}
+
+    if (!propId && String(tx.getString("cross_type") || "") === "ph_invoices") {
+      try {
+        const phInv = $app.findFirstRecordByFilter("ph_invoices", "tx_id = '" + tx.id + "'");
+        if (phInv) propId = String(phInv.getString("property_id") || "").trim();
+      } catch (_) {}
+    }
+
+    if (propId) {
+      try {
+        const prop = $app.findRecordById("ph_properties", propId);
+        if (prop) {
+          ctx.ph_property = {
+            id: prop.id,
+            code: String(prop.getString("code") || ""),
+            name: String(prop.getString("name") || ""),
+            unit_type: String(prop.getString("unit_type") || ""),
+            tower: String(prop.getString("tower") || ""),
+            apartment: String(prop.getString("apartment") || ""),
+            coef_participacion: Number(prop.getFloat("coef_participacion") || 0)
+          };
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return Object.keys(ctx).length > 0 ? ctx : null;
+}
+
 // ─── 3. INTERCEPTOR: TRANSACCIONES Y ASIENTOS CONTABLES ──────────────────────
 
 onRecordAfterCreateSuccess((e) => {
@@ -153,6 +212,8 @@ onRecordAfterCreateSuccess((e) => {
       }
     } catch (_) {}
 
+    const txContext = _auditResolveTxContext(tx);
+
     _auditWriteRecord({
       user_id: actor.userId,
       username: actor.username,
@@ -168,7 +229,8 @@ onRecordAfterCreateSuccess((e) => {
         credit: sumCredit,
         total: sumDebit,
         balance: Math.abs(sumDebit - sumCredit)
-      }
+      },
+      snapshot: txContext
     });
   } catch (err) {
     console.log("[AuditEngine][Tx Create] Error: " + err);
@@ -203,6 +265,8 @@ onRecordAfterUpdateSuccess((e) => {
       }
     } catch (_) {}
 
+    const txContext = _auditResolveTxContext(tx);
+
     _auditWriteRecord({
       user_id: actor.userId,
       username: actor.username,
@@ -218,7 +282,8 @@ onRecordAfterUpdateSuccess((e) => {
         credit: sumCredit,
         total: sumDebit,
         balance: Math.abs(sumDebit - sumCredit)
-      }
+      },
+      snapshot: txContext
     });
   } catch (err) {
     console.log("[AuditEngine][Tx Update] Error: " + err);

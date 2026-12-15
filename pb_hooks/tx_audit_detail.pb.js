@@ -47,31 +47,46 @@ routerAdd("GET", "/api/gravy/tx-audit-detail", (e) => {
       console.log("[tx_audit_detail] Error leyendo audit_log directo:", err);
     }
 
-    // Si aún no encontramos el log de creación, buscar documento origen vinculado (invoices, purchase_invoices)
+    // Si aún no encontramos el log de creación, buscar documento origen vinculado (invoices, ph_invoices, purchase_invoices)
     let sourceInvoice = null;
+    let sourcePhInvoice = null;
+    const crossType = String(txRec.getString("cross_type") || "");
+    const crossNum = String(txRec.getString("cross_number") || "");
+
     if (!createLog) {
-      try {
-        sourceInvoice = $app.findFirstRecordByFilter("invoices", "tx_id = '" + txId + "'");
-      } catch (_) {
-        const crossNum = txRec.getString("cross_number");
-        if (crossNum) {
+      if (crossType === "ph_invoices") {
+        try {
+          sourcePhInvoice = $app.findFirstRecordByFilter("ph_invoices", "tx_id = '" + txId + "'");
+        } catch (_) {
+          if (crossNum) {
+            try {
+              sourcePhInvoice = $app.findFirstRecordByFilter("ph_invoices", "number = '" + crossNum.replace(/'/g, "''") + "'");
+            } catch (_) {}
+          }
+        }
+      } else {
+        try {
+          sourceInvoice = $app.findFirstRecordByFilter("invoices", "tx_id = '" + txId + "'");
+        } catch (_) {
+          if (crossNum) {
+            try {
+              sourceInvoice = $app.findFirstRecordByFilter("invoices", "number = '" + crossNum.replace(/'/g, "''") + "'");
+            } catch (_) {}
+          }
+        }
+
+        if (sourceInvoice) {
           try {
-            sourceInvoice = $app.findFirstRecordByFilter("invoices", "number = '" + crossNum + "'");
+            const invLogs = $app.findRecordsByFilter("audit_log", "entity_id = '" + sourceInvoice.id + "'", "event_at ASC", 10);
+            for (let k = 0; k < invLogs.length; k++) {
+              if (String(invLogs[k].getString("action") || "").toUpperCase() === "CREATE") {
+                createLog = invLogs[k];
+                break;
+              }
+            }
+            if (!createLog && invLogs.length > 0) createLog = invLogs[0];
           } catch (_) {}
         }
-      }
-
-      if (sourceInvoice) {
-        try {
-          const invLogs = $app.findRecordsByFilter("audit_log", "entity_id = '" + sourceInvoice.id + "'", "event_at ASC", 10);
-          for (let k = 0; k < invLogs.length; k++) {
-            if (String(invLogs[k].getString("action") || "").toUpperCase() === "CREATE") {
-              createLog = invLogs[k];
-              break;
-            }
-          }
-          if (!createLog && invLogs.length > 0) createLog = invLogs[0];
-        } catch (_) {}
       }
     }
 
@@ -118,8 +133,47 @@ routerAdd("GET", "/api/gravy/tx-audit-detail", (e) => {
       }
     }
 
+    // Fallback con sourcePhInvoice (Copropiedades) y log de período
+    if (sourcePhInvoice || crossType === "ph_invoices") {
+      if (!realCreatedAt && sourcePhInvoice) {
+        realCreatedAt = String(sourcePhInvoice.getString("created") || "");
+      }
+      if (!creatorName && sourcePhInvoice) {
+        const phPeriod = String(sourcePhInvoice.getString("period") || "");
+        if (phPeriod) {
+          try {
+            const batchLog = $app.findFirstRecordByFilter("audit_log", "entity = 'PhInvoices' && action = 'POST_PERIOD' && entity_id = '" + phPeriod.replace(/'/g, "''") + "'");
+            if (batchLog) {
+              const bUid = String(batchLog.getString("user_id") || "");
+              let execName = String(batchLog.getString("username") || "");
+              if (bUid) {
+                try {
+                  const u = $app.findRecordById("users", bUid);
+                  execName = String(u.getString("name") || u.getString("full_name") || execName);
+                  creatorEmail = String(u.getString("email") || "");
+                } catch (_) {}
+              }
+              if (execName) {
+                creatorName = "Sistema — ejecutado por " + execName;
+              }
+              if (!realCreatedAt) {
+                realCreatedAt = String(batchLog.getString("event_at") || batchLog.getString("created") || "");
+              }
+            }
+          } catch (_) {}
+        }
+      } else if (creatorName && !creatorName.startsWith("Sistema")) {
+        creatorName = "Sistema — ejecutado por " + creatorName;
+      }
+    }
+
+    // Fallback definitivo de fecha real de creación en base de datos
+    if (!realCreatedAt) {
+      realCreatedAt = String(txRec.getString("created") || txRec.getString("updated") || "");
+    }
+
     if (!creatorName) {
-      creatorName = creatorUsername || "Sistema";
+      creatorName = creatorUsername || "Proceso Automático (Sistema)";
     }
 
     // Resolver modificador

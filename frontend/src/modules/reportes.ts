@@ -3061,10 +3061,10 @@ function agingBucket(expiredDays) {
   return 'b90p';
 }
 
-async function buildOpenPortfolioDocs({ mode = 'cxc', asOfDate = todayStr(), thirdType = '', sellerId = '', accountCodes = '' } = {}) {
+async function buildOpenPortfolioDocs({ mode = 'cxc', asOfDate = todayStr(), thirdType = '', sellerId = '', accountCodes = '', bypassCache = false } = {}) {
   const scopeParams = getScopeQueryParams();
   const cacheKey = `${mode}|${asOfDate}|${thirdType}|${sellerId}|${accountCodes}|${scopeParams}`;
-  if (REPORT_STATE.portfolioCache[cacheKey]) {
+  if (!bypassCache && REPORT_STATE.portfolioCache[cacheKey]) {
     return REPORT_STATE.portfolioCache[cacheKey];
   }
 
@@ -7656,6 +7656,71 @@ async function renderJournalBook() {
     }
   });
 }
+
+/** Normaliza texto a ASCII compacto (PascalCase) seguro para nombres de archivo. */
+function toCompactAsciiSlug(raw: string, maxLen = 14): string {
+  const ascii = String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\/\\:*?"<>|]/g, ' ');
+  const tokens = ascii.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+  const compact = tokens
+    .map(t => t.charAt(0).toUpperCase() + t.slice(1))
+    .join('');
+  return compact.slice(0, maxLen);
+}
+
+/** Limpia códigos (PUC, NIT/CC, código de unidad) conservando alfanuméricos y guiones. */
+function sanitizeCodeSlug(raw: string, maxLen = 14): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, '')
+    .replace(/[^a-zA-Z0-9-]/g, '')
+    .slice(0, maxLen);
+}
+
+/** Construye un segmento corto tipo `cta_130505-ClientesNac` para nombres de exportación. */
+function formatShortFilterSlug(prefix: string, code: string, name: string, maxSegmentLen = 28): string {
+  const cleanCode = sanitizeCodeSlug(code, 14);
+  const cleanName = toCompactAsciiSlug(name, 14);
+  let body = '';
+  if (cleanCode && cleanName) body = `${cleanCode}-${cleanName}`;
+  else if (cleanCode) body = cleanCode;
+  else if (cleanName) body = cleanName;
+  if (!body) return '';
+  const full = `${prefix}_${body}`;
+  return full.slice(0, maxSegmentLen);
+}
+
+/** Construye el nombre base de exportación incluyendo filtros activos y respetando longitud segura. */
+function buildAuxiliaryExportBaseName(
+  baseName: string,
+  filters: {
+    account?: { code?: string; name?: string } | null;
+    third?: { doc_number?: string; name?: string } | null;
+    property?: { code?: string; name?: string } | null;
+  },
+  maxLength = 85
+): string {
+  const parts: string[] = [];
+  if (filters.account) {
+    const slug = formatShortFilterSlug('cta', filters.account.code || '', filters.account.name || '');
+    if (slug) parts.push(slug);
+  }
+  if (filters.third) {
+    const slug = formatShortFilterSlug('ter', filters.third.doc_number || '', filters.third.name || '');
+    if (slug) parts.push(slug);
+  }
+  if (filters.property) {
+    const slug = formatShortFilterSlug('uni', filters.property.code || '', filters.property.name || '');
+    if (slug) parts.push(slug);
+  }
+  if (parts.length === 0) return baseName;
+  const combined = `${baseName}_${parts.join('_')}`;
+  return combined.length <= maxLength ? combined : combined.slice(0, maxLength).replace(/[_-]+$/, '');
+}
+
 async function renderAuxiliaryBook() {
   const view = getReportViewHost();
   if (!view) return;
@@ -7679,7 +7744,7 @@ async function renderAuxiliaryBook() {
     }
 
     const phUnidadesOptions = phProperties.map(p =>
-      `<option value="${esc(p.id)}">[${esc(p.code)}] ${esc(p.name)}${p.tower ? ' — Torre ' + esc(p.tower) : ''}${p.apartment ? ' Apto ' + esc(p.apartment) : ''}</option>`
+      `<option value="${esc(p.id)}" data-code="${esc(p.code || '')}" data-name="${esc(p.name || '')}">[${esc(p.code)}] ${esc(p.name)}${p.tower ? ' — Torre ' + esc(p.tower) : ''}${p.apartment ? ' Apto ' + esc(p.apartment) : ''}</option>`
     ).join('');
 
     view.innerHTML = `
@@ -8347,6 +8412,18 @@ async function generateAuxiliaryRows() {
         const reportTypeLine = mode === 'cuenta-sin-tercero' ? 'Por Cuenta (Sin Terceros)' : `${primaryLabel} -> ${secondaryLabel}`;
         const reportDateLine = `Desde: ${dateFrom || 'Inicio'}  Hasta: ${dateTo || 'Hoy'}`;
         const selectedAcc = accountId ? accounts.find(a => a.id === accountId) : null;
+        const selectedThird = thirdId ? thirdParties.find(t => t.id === thirdId) : null;
+        const propSelectEl = document.getElementById('aux-property-id') as HTMLSelectElement | null;
+        const selectedPropOpt = auxPropId ? propSelectEl?.selectedOptions?.[0] : null;
+        const selectedProp = auxPropId ? {
+          code: selectedPropOpt?.dataset?.code || '',
+          name: selectedPropOpt?.dataset?.name || selectedPropOpt?.textContent || '',
+        } : null;
+        const auxExportBaseName = buildAuxiliaryExportBaseName('libro_auxiliar', {
+          account: selectedAcc,
+          third: selectedThird,
+          property: selectedProp,
+        });
         const selectedAccLabel = selectedAcc
           ? [selectedAcc.code, selectedAcc.name].map(v => String(v || '').trim()).filter(Boolean).join(' - ') || 'Cuenta seleccionada'
           : 'Todas';
@@ -8380,7 +8457,7 @@ async function generateAuxiliaryRows() {
           { key: 'debito', label: 'DEBITO' },
           { key: 'credito', label: 'CREDITO' },
           { key: 'nuevo_saldo', label: 'NUEVO SALDO' },
-        ], 'libro_auxiliar', {
+        ], auxExportBaseName, {
           title: 'LIBRO AUXILIAR',
           companyName: companyLine1,
           companyNit: companyLine2,
@@ -8418,6 +8495,18 @@ async function generateAuxiliaryRows() {
         const reportTypeLine = mode === 'cuenta-sin-tercero' ? 'Por Cuenta (Sin Terceros)' : `${primaryLabel} -> ${secondaryLabel}`;
         const reportDateLine = `Desde: ${dateFrom || 'Inicio'}  Hasta: ${dateTo || 'Hoy'}`;
         const selectedAcc = accountId ? accounts.find(a => a.id === accountId) : null;
+        const selectedThird = thirdId ? thirdParties.find(t => t.id === thirdId) : null;
+        const propSelectEl = document.getElementById('aux-property-id') as HTMLSelectElement | null;
+        const selectedPropOpt = auxPropId ? propSelectEl?.selectedOptions?.[0] : null;
+        const selectedProp = auxPropId ? {
+          code: selectedPropOpt?.dataset?.code || '',
+          name: selectedPropOpt?.dataset?.name || selectedPropOpt?.textContent || '',
+        } : null;
+        const auxExportBaseName = buildAuxiliaryExportBaseName('libro_auxiliar', {
+          account: selectedAcc,
+          third: selectedThird,
+          property: selectedProp,
+        });
         const selectedAccLabel = selectedAcc
           ? [selectedAcc.code, selectedAcc.name].map(v => String(v || '').trim()).filter(Boolean).join(' - ') || 'Cuenta seleccionada'
           : 'Todas';
@@ -8579,7 +8668,7 @@ async function generateAuxiliaryRows() {
           },
         });
 
-        doc.save(`libro_auxiliar_${todayStr()}.pdf`);
+        doc.save(`${auxExportBaseName}_${todayStr()}.pdf`);
       } catch (err) {
         showToast(`Error al generar PDF: ${err.message}`, 'error');
       }
@@ -9301,7 +9390,62 @@ async function renderPazYSalvoCertificate() {
     thirds
   );
 
-  let lastGeneratedData = null;
+  let lastGeneratedData: any = null;
+
+  const invalidatePazYSalvoResult = () => {
+    lastGeneratedData = null;
+    const b = document.getElementById('btn-pdf-paz-salvo') as HTMLButtonElement | null;
+    if (b) b.disabled = true;
+    const resEl = document.getElementById('paz-salvo-results');
+    if (resEl) {
+      resEl.innerHTML = '<i class="fas fa-check mr-2"></i>Selecciona filtros y pulsa Verificar y Generar.';
+    }
+  };
+
+  /** Consulta el saldo contable vigente en cuentas 13% (CxC) hasta la fecha de corte. */
+  const computeAuxCxcBalance = async (params: { cutoffDate: string; thirdId?: string; propertyId?: string }) => {
+    const { accounts } = await ensureAccountsSaldos();
+    const cxcAccIds = accounts
+      .filter((a: any) => String(a.code || '').startsWith('13'))
+      .map((a: any) => a.id)
+      .filter(Boolean);
+    if (cxcAccIds.length === 0) return { balance: 0, byAccount: [] as Array<{ code: string; name: string; balance: number }> };
+
+    const thirdParam = params.thirdId ? `&thirdId=${encodeURIComponent(params.thirdId)}` : '';
+    const propParam = params.propertyId ? `&propertyId=${encodeURIComponent(params.propertyId)}` : '';
+    const url = `/api/gravy/report-auxiliary?fromDate=1900-01-01&toDate=${encodeURIComponent(params.cutoffDate)}&accountIds=${encodeURIComponent(cxcAccIds.join(','))}${thirdParam}${propParam}${getScopeQueryParams()}`;
+    const res: any = await pb.send(url, { method: 'GET' });
+
+    const byAccountMap = new Map<string, { code: string; name: string; balance: number }>();
+    const addAcc = (code: string, name: string, delta: number) => {
+      const key = code || '13';
+      if (!byAccountMap.has(key)) byAccountMap.set(key, { code: key, name: name || 'Cartera', balance: 0 });
+      byAccountMap.get(key)!.balance += delta;
+    };
+
+    let total = 0;
+    for (const ob of (res?.openingBalances || [])) {
+      const val = Number(ob.balance || 0);
+      total += val;
+      if (Math.abs(val) > 0.001) addAcc(String(ob.accountCode || ''), String(ob.accountName || ''), val);
+    }
+    for (const l of (res?.periodLines || [])) {
+      const delta = Number(l.debito || 0) - Number(l.credito || 0);
+      total += delta;
+      if (Math.abs(delta) > 0.001) addAcc(String(l.accountCode || ''), String(l.accountName || ''), delta);
+    }
+
+    const byAccount = Array.from(byAccountMap.values()).filter(a => a.balance > 0.01);
+    return { balance: total, byAccount };
+  };
+
+  // Invalidar resultado previo si cambian los filtros
+  document.getElementById('paz-third-search')?.addEventListener('input', invalidatePazYSalvoResult);
+  document.getElementById('paz-cutoff')?.addEventListener('change', invalidatePazYSalvoResult);
+  document.getElementById('paz-property-id')?.addEventListener('change', invalidatePazYSalvoResult);
+  document.getElementById('paz-cutoff-ph')?.addEventListener('change', invalidatePazYSalvoResult);
+  document.getElementById('paz-mode-tercero')?.addEventListener('click', invalidatePazYSalvoResult);
+  document.getElementById('paz-mode-unidad')?.addEventListener('click', invalidatePazYSalvoResult);
 
   // ── Generador para modo TERCERO (general) ─────────────────────────────────
   const generateByTercero = async () => {
@@ -9316,28 +9460,67 @@ async function renderPazYSalvoCertificate() {
     if (!thirdId) return showToast('Seleccione un tercero.', 'warning');
     if (!cutoffDate) return showToast('Ingrese la fecha de corte.', 'warning');
 
-    results.innerHTML = '<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Verificando saldos en cartera...</div>';
+    results.innerHTML = '<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Verificando saldos en cartera y contabilidad...</div>';
 
     try {
-      const docs = await buildOpenPortfolioDocs({ mode: 'cxc', asOfDate: cutoffDate, thirdType: '' });
+      const ownedProps = isPhActive ? phProperties.filter(p => p.owner_id === thirdId) : [];
+      const [docs, auxCxc, ...phOwnerResults] = await Promise.all([
+        buildOpenPortfolioDocs({ mode: 'cxc', asOfDate: cutoffDate, thirdType: '', bypassCache: true }),
+        computeAuxCxcBalance({ cutoffDate, thirdId }),
+        ...ownedProps.map(p =>
+          pb.send(`/api/gravy/report-ph-cartera?cutoffDate=${encodeURIComponent(cutoffDate)}&propertyId=${encodeURIComponent(p.id)}`, { method: 'GET' })
+            .then((r: any) => ({ prop: p, total: Number(r?.totals?.grandTotal || 0), rows: (r?.rows || []) as any[] }))
+            .catch(() => ({ prop: p, total: 0, rows: [] as any[] }))
+        ),
+      ]);
+
       const clientDocs = docs.filter(d => d.third_id === thirdId);
       const totalOpen = clientDocs.reduce((s, r) => s + Number(r.open || 0), 0);
+      const phOwnerPendingTotal = phOwnerResults.reduce((s, r) => s + Number(r.total || 0), 0);
+      const phOwnerRows = phOwnerResults.flatMap(r => (r.rows || []).map((row: any) => ({ ...row, propCode: r.prop?.code || '' })));
       const selectedThird = thirds.find(t => t.id === thirdId);
+      if (!selectedThird) return showToast('Tercero no encontrado.', 'error');
 
-      if (totalOpen > 0.01) {
+      const hasPendingDebt = totalOpen > 0.01 || auxCxc.balance > 0.01 || phOwnerPendingTotal > 0.01;
+      if (hasPendingDebt) {
+        const docsSection = clientDocs.length > 0 ? `
+          <div class="text-left bg-white p-4 rounded-xl border mb-3 overflow-x-auto" style="border-color:#F87171;color:#374151">
+            <p class="font-bold text-xs uppercase mb-2" style="color:#991B1B">Detalle de Cartera Pendiente (Documentos con Cruce):</p>
+            <table class="w-full text-xs">
+              <thead><tr class="border-b" style="border-color:#E5E7EB"><th class="text-left pb-1">Doc. Ref</th><th class="text-left pb-1">Fecha</th><th class="text-right pb-1">Días Venc.</th><th class="text-right pb-1">Saldo Abierto</th></tr></thead>
+              <tbody>${clientDocs.map(d => `<tr class="border-b" style="border-color:#F3F4F6"><td class="py-1 font-mono">${esc(d.doc_ref)}</td><td class="py-1">${esc(d.doc_date)}</td><td class="py-1 text-right">${fmtN(d.expired_days)}</td><td class="py-1 text-right font-semibold">${fmt(d.open)}</td></tr>`).join('')}</tbody>
+              <tfoot><tr class="font-bold"><td colspan="3" class="pt-2 text-left">TOTAL CARTERA DOCS:</td><td class="pt-2 text-right" style="color:#DC2626">${fmt(totalOpen)}</td></tr></tfoot>
+            </table>
+          </div>` : '';
+
+        const auxSection = auxCxc.balance > 0.01 ? `
+          <div class="text-left bg-white p-4 rounded-xl border mb-3 overflow-x-auto" style="border-color:#F87171;color:#374151">
+            <p class="font-bold text-xs uppercase mb-2" style="color:#991B1B">Saldo Contable Vigente en Cuentas 13% (Libro Auxiliar):</p>
+            <table class="w-full text-xs">
+              <thead><tr class="border-b" style="border-color:#E5E7EB"><th class="text-left pb-1">Cuenta</th><th class="text-right pb-1">Saldo</th></tr></thead>
+              <tbody>${auxCxc.byAccount.map(a => `<tr class="border-b" style="border-color:#F3F4F6"><td class="py-1">${esc(a.code)} — ${esc(a.name)}</td><td class="py-1 text-right font-semibold">${fmt(a.balance)}</td></tr>`).join('')}</tbody>
+              <tfoot><tr class="font-bold"><td class="pt-2 text-left">TOTAL CONTABLE CXC:</td><td class="pt-2 text-right" style="color:#DC2626">${fmt(auxCxc.balance)}</td></tr></tfoot>
+            </table>
+          </div>` : '';
+
+        const phSection = phOwnerRows.length > 0 ? `
+          <div class="text-left bg-white p-4 rounded-xl border mb-3 overflow-x-auto" style="border-color:#F87171;color:#374151">
+            <p class="font-bold text-xs uppercase mb-2" style="color:#991B1B">Cuotas PH Pendientes en Unidades del Propietario:</p>
+            <table class="w-full text-xs">
+              <thead><tr class="border-b" style="border-color:#E5E7EB"><th class="text-left pb-1">Unidad</th><th class="text-left pb-1">Factura</th><th class="text-left pb-1">Período</th><th class="text-right pb-1">Saldo</th></tr></thead>
+              <tbody>${phOwnerRows.map(r => `<tr class="border-b" style="border-color:#F3F4F6"><td class="py-1 font-mono">${esc(r.propCode)}</td><td class="py-1 font-mono">${esc(r.invoice_number)}</td><td class="py-1">${esc(r.period)}</td><td class="py-1 text-right font-semibold">${fmt(r.saldo)}</td></tr>`).join('')}</tbody>
+              <tfoot><tr class="font-bold"><td colspan="3" class="pt-2 text-left">TOTAL PH PENDIENTE:</td><td class="pt-2 text-right" style="color:#DC2626">${fmt(phOwnerPendingTotal)}</td></tr></tfoot>
+            </table>
+          </div>` : '';
+
         results.innerHTML = `
           <div class="p-6 border rounded-2xl text-center max-w-xl mx-auto" style="border-color:#FCA5A5;background:#FEF2F2;color:#DC2626">
             <i class="fas fa-triangle-exclamation text-3xl mb-3"></i>
             <h4 class="font-bold text-base mb-2">No se puede generar el Paz y Salvo</h4>
-            <p class="text-sm mb-4" style="color:#374151">El tercero <strong>${esc(selectedThird.name)}</strong> presenta saldos vencidos en cartera a la fecha de corte.</p>
-            <div class="text-left bg-white p-4 rounded-xl border mb-3 overflow-x-auto" style="border-color:#F87171;color:#374151">
-              <p class="font-bold text-xs uppercase mb-2" style="color:#991B1B">Detalle de Cartera Pendiente:</p>
-              <table class="w-full text-xs">
-                <thead><tr class="border-b" style="border-color:#E5E7EB"><th class="text-left pb-1">Doc. Ref</th><th class="text-left pb-1">Fecha</th><th class="text-right pb-1">Días Venc.</th><th class="text-right pb-1">Saldo Abierto</th></tr></thead>
-                <tbody>${clientDocs.map(d => `<tr class="border-b" style="border-color:#F3F4F6"><td class="py-1 font-mono">${esc(d.doc_ref)}</td><td class="py-1">${esc(d.doc_date)}</td><td class="py-1 text-right">${fmtN(d.expired_days)}</td><td class="py-1 text-right font-semibold">${fmt(d.open)}</td></tr>`).join('')}</tbody>
-                <tfoot><tr class="font-bold"><td colspan="3" class="pt-2 text-left">TOTAL DEUDA:</td><td class="pt-2 text-right" style="color:#DC2626">${fmt(totalOpen)}</td></tr></tfoot>
-              </table>
-            </div>
+            <p class="text-sm mb-4" style="color:#374151">El tercero <strong>${esc(selectedThird.name)}</strong> presenta saldos vigentes pendientes a la fecha de corte.</p>
+            ${docsSection}
+            ${auxSection}
+            ${phSection}
             <p class="text-xs" style="color:#9CA3AF">El tercero debe regularizar todos sus saldos para poder expedir el paz y salvo.</p>
           </div>`;
         lastGeneratedData = null;
@@ -9390,14 +9573,14 @@ async function renderPazYSalvoCertificate() {
     const prop = phProperties.find(p => p.id === propId);
     if (!prop) return showToast('Unidad no encontrada.', 'error');
 
-    results.innerHTML = '<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Verificando cartera de la unidad...</div>';
+    results.innerHTML = '<div class="p-6 text-center" style="color:#9CA3AF"><i class="fas fa-spinner fa-spin mr-2"></i>Verificando cartera y contabilidad de la unidad...</div>';
 
     try {
-      // Consultar cartera del inmueble usando el endpoint optimizado
-      const phCartera: any = await pb.send(
-        `/api/gravy/report-ph-cartera?cutoffDate=${cutoffDate}&propertyId=${encodeURIComponent(propId)}`,
-        { method: 'GET' }
-      );
+      // Consultar cartera PH del inmueble + saldo contable en Libro Auxiliar (cuentas 13%)
+      const [phCartera, auxPropCxc]: [any, { balance: number; byAccount: Array<{ code: string; name: string; balance: number }> }] = await Promise.all([
+        pb.send(`/api/gravy/report-ph-cartera?cutoffDate=${encodeURIComponent(cutoffDate)}&propertyId=${encodeURIComponent(propId)}`, { method: 'GET' }),
+        computeAuxCxcBalance({ cutoffDate, propertyId: propId }),
+      ]);
       const saldoTotal = Number(phCartera?.totals?.grandTotal || 0);
       const rowsPendientes = (phCartera?.rows || []) as any[];
 
@@ -9419,8 +9602,8 @@ async function renderPazYSalvoCertificate() {
         if (ownerThird) { ownerName = ownerThird.name; ownerDoc = ownerThird.doc_number; }
       }
 
-      if (saldoTotal > 0.01) {
-        // Unidad con saldo pendiente — bloquear
+      if (saldoTotal > 0.01 || auxPropCxc.balance > 0.01) {
+        // Unidad con saldo pendiente en cartera PH o contabilidad — bloquear
         const detailRows = rowsPendientes.map(r => `
           <tr class="border-b" style="border-color:#F3F4F6">
             <td class="py-1 font-mono text-xs">${esc(r.invoice_number)}</td>
@@ -9430,6 +9613,26 @@ async function renderPazYSalvoCertificate() {
             <td class="py-1 text-right font-semibold text-xs">${fmt(r.saldo)}</td>
           </tr>`).join('');
 
+        const phCarteraBox = rowsPendientes.length > 0 ? `
+            <div class="text-left bg-white p-4 rounded-xl border mb-3 overflow-x-auto" style="border-color:#F87171;color:#374151">
+              <p class="font-bold text-xs uppercase mb-2" style="color:#991B1B">Cuotas Pendientes de Administración:</p>
+              <table class="w-full">
+                <thead><tr class="border-b" style="border-color:#E5E7EB"><th class="text-left text-xs pb-1">N° Factura</th><th class="text-left text-xs pb-1">Período</th><th class="text-left text-xs pb-1">Vcto.</th><th class="text-right text-xs pb-1">Días</th><th class="text-right text-xs pb-1">Saldo</th></tr></thead>
+                <tbody>${detailRows}</tbody>
+                <tfoot><tr class="font-bold"><td colspan="4" class="pt-2 text-sm">TOTAL PENDIENTE PH:</td><td class="pt-2 text-right text-sm" style="color:#DC2626">${fmt(saldoTotal)}</td></tr></tfoot>
+              </table>
+            </div>` : '';
+
+        const auxPropBox = auxPropCxc.balance > 0.01 ? `
+            <div class="text-left bg-white p-4 rounded-xl border mb-3 overflow-x-auto" style="border-color:#F87171;color:#374151">
+              <p class="font-bold text-xs uppercase mb-2" style="color:#991B1B">Saldo Contable Vigente en Cuentas 13% (Unidad):</p>
+              <table class="w-full text-xs">
+                <thead><tr class="border-b" style="border-color:#E5E7EB"><th class="text-left pb-1">Cuenta</th><th class="text-right pb-1">Saldo</th></tr></thead>
+                <tbody>${auxPropCxc.byAccount.map(a => `<tr class="border-b" style="border-color:#F3F4F6"><td class="py-1">${esc(a.code)} — ${esc(a.name)}</td><td class="py-1 text-right font-semibold">${fmt(a.balance)}</td></tr>`).join('')}</tbody>
+                <tfoot><tr class="font-bold"><td class="pt-2 text-left">TOTAL CONTABLE UNIDAD:</td><td class="pt-2 text-right" style="color:#DC2626">${fmt(auxPropCxc.balance)}</td></tr></tfoot>
+              </table>
+            </div>` : '';
+
         results.innerHTML = `
           <div class="p-6 border rounded-2xl max-w-2xl mx-auto" style="border-color:#FCA5A5;background:#FEF2F2;color:#DC2626">
             <div class="text-center mb-4">
@@ -9437,14 +9640,8 @@ async function renderPazYSalvoCertificate() {
               <h4 class="font-bold text-base mb-1">No se puede expedir el Paz y Salvo Notarial</h4>
               <p class="text-xs font-sans" style="color:#6B7280">Unidad: <strong style="color:#0D2137">[${esc(propCode)}] ${esc(propName)}</strong></p>
             </div>
-            <div class="text-left bg-white p-4 rounded-xl border mb-3 overflow-x-auto" style="border-color:#F87171;color:#374151">
-              <p class="font-bold text-xs uppercase mb-2" style="color:#991B1B">Cuotas Pendientes de Administración:</p>
-              <table class="w-full">
-                <thead><tr class="border-b" style="border-color:#E5E7EB"><th class="text-left text-xs pb-1">N° Factura</th><th class="text-left text-xs pb-1">Período</th><th class="text-left text-xs pb-1">Vcto.</th><th class="text-right text-xs pb-1">Días</th><th class="text-right text-xs pb-1">Saldo</th></tr></thead>
-                <tbody>${detailRows}</tbody>
-                <tfoot><tr class="font-bold"><td colspan="4" class="pt-2 text-sm">TOTAL PENDIENTE:</td><td class="pt-2 text-right text-sm" style="color:#DC2626">${fmt(saldoTotal)}</td></tr></tfoot>
-              </table>
-            </div>
+            ${phCarteraBox}
+            ${auxPropBox}
             <p class="text-xs text-center" style="color:#9CA3AF">La unidad debe estar a paz y salvo en cuotas ordinarias y extraordinarias para expedir este certificado (Ley 675 de 2001).</p>
           </div>`;
         lastGeneratedData = null;
@@ -9565,27 +9762,52 @@ async function renderPazYSalvoCertificate() {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
       doc.setTextColor(13, 33, 55);
-      doc.text('CERTIFICADO DE PAZ Y SALVO', doc.internal.pageSize.getWidth() / 2, 190, { align: 'center' });
+      const isPhCert = Boolean(lastGeneratedData.isPh);
+      doc.text(
+        isPhCert ? 'CERTIFICADO DE PAZ Y SALVO NOTARIAL (LEY 675)' : 'CERTIFICADO DE PAZ Y SALVO',
+        doc.internal.pageSize.getWidth() / 2,
+        190,
+        { align: 'center' }
+      );
 
       // Cuerpo
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10.5);
       doc.setTextColor(55, 55, 55);
 
-      const bodyText1 = `La administración y representación legal de la entidad, de conformidad con los registros contables vigentes en el sistema, certifica que el Sr(a). ${lastGeneratedData.third.name}, identificado(a) con Nit / Cédula No. ${lastGeneratedData.third.doc_number}, a la fecha de corte de ${lastGeneratedData.cutoffDate}, se encuentra a PAZ Y SALVO por todo concepto de obligaciones financieras y cartera.`;
+      let bodyText1 = '';
+      let extraOwnerLine = '';
+      if (isPhCert) {
+        const towerTxt = lastGeneratedData.prop?.tower ? `Torre ${lastGeneratedData.prop.tower}, ` : '';
+        const aptoTxt = lastGeneratedData.prop?.apartment ? `Apartamento/Local ${lastGeneratedData.prop.apartment}, ` : '';
+        bodyText1 = `La administración de la copropiedad, en uso de sus facultades legales y reglamentarias (Ley 675 de 2001), certifica que la unidad privada identificada como ${towerTxt}${aptoTxt}con nomenclatura ${lastGeneratedData.propCode} - ${lastGeneratedData.propName}, coeficiente de copropiedad del ${lastGeneratedData.propCoef}, se encuentra a PAZ Y SALVO por concepto de cuotas de administración ordinarias y extraordinarias, intereses de mora y demás obligaciones a la fecha de corte del ${lastGeneratedData.cutoffDate}.`;
+        if (lastGeneratedData.ownerName) {
+          extraOwnerLine = `Propietario registrado: ${lastGeneratedData.ownerName}${lastGeneratedData.ownerDoc ? ` (Doc. ${lastGeneratedData.ownerDoc})` : ''}.`;
+        }
+      } else {
+        bodyText1 = `La administración y representación legal de la entidad, de conformidad con los registros contables vigentes en el sistema, certifica que el Sr(a). ${lastGeneratedData.third.name}, identificado(a) con Nit / Cédula No. ${lastGeneratedData.third.doc_number}, a la fecha de corte de ${lastGeneratedData.cutoffDate}, se encuentra a PAZ Y SALVO por todo concepto de obligaciones financieras y cartera.`;
+      }
 
       const splitText1 = doc.splitTextToSize(bodyText1, width);
       doc.text(splitText1, left, 230);
 
+      let nextY = 230 + splitText1.length * 14 + 14;
+      if (extraOwnerLine) {
+        const splitOwner = doc.splitTextToSize(extraOwnerLine, width);
+        doc.text(splitOwner, left, nextY);
+        nextY += splitOwner.length * 14 + 10;
+      }
+
       const bodyText2 = `El presente certificado se expide a solicitud del interesado con destino a: ${lastGeneratedData.concept}.`;
       const splitText2 = doc.splitTextToSize(bodyText2, width);
-      doc.text(splitText2, left, 310);
+      doc.text(splitText2, left, nextY);
+      nextY += splitText2.length * 14 + 12;
 
       const bodyText3 = `Para constancia de lo anterior, se firma el presente documento en la ciudad de ${lastGeneratedData.city}.`;
-      doc.text(bodyText3, left, 350);
+      doc.text(bodyText3, left, nextY);
 
       // Firmas
-      const sigY = 480;
+      const sigY = Math.max(480, nextY + 90);
       doc.line(left, sigY, left + 160, sigY);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
@@ -9606,7 +9828,10 @@ async function renderPazYSalvoCertificate() {
       doc.setTextColor(120, 120, 120);
       doc.text(`Documento emitido electrónicamente por ${headerCtx.softwareName}`, left, doc.internal.pageSize.getHeight() - 30);
 
-      doc.save(`certificado_paz_y_salvo_${lastGeneratedData.third.doc_number}.pdf`);
+      const pazFileSlug = isPhCert
+        ? (formatShortFilterSlug('uni', lastGeneratedData.propCode || '', lastGeneratedData.propName || '') || 'unidad')
+        : (formatShortFilterSlug('ter', lastGeneratedData.third?.doc_number || '', lastGeneratedData.third?.name || '') || 'tercero');
+      doc.save(`paz_y_salvo_${pazFileSlug}_${lastGeneratedData.cutoffDate}.pdf`);
       showToast('Paz y salvo descargado.', 'success');
     } catch (err) {
       showToast(`Error al generar PDF: ${err.message}`, 'error');
@@ -19042,7 +19267,9 @@ async function exportAccountStatementPDF() {
       didDrawPage: (pageData: any) => drawPdfFooter(doc, pageData.pageNumber),
     });
 
-    const fileSlug = isProp ? (prop.code || 'unidad') : (third.doc_number || 'tercero');
+    const fileSlug = isProp
+      ? (formatShortFilterSlug('uni', prop.code || '', prop.name || '') || 'unidad')
+      : (formatShortFilterSlug('ter', third.doc_number || '', third.name || '') || 'tercero');
     doc.save(`estado_cuenta_${fileSlug}_${data.dateFrom}_${data.dateTo}.pdf`);
   } catch (err: any) {
     showToast(`Error al generar PDF: ${err.message}`, 'error');
@@ -19098,7 +19325,9 @@ function exportAccountStatementExcel() {
     const ws = (window as any).XLSX.utils.aoa_to_sheet(sheetRows);
     const wb = (window as any).XLSX.utils.book_new();
     (window as any).XLSX.utils.book_append_sheet(wb, ws, 'Estado de Cuenta');
-    const fileSlug = isProp ? (prop.code || 'unidad') : (third.doc_number || 'tercero');
+    const fileSlug = isProp
+      ? (formatShortFilterSlug('uni', prop.code || '', prop.name || '') || 'unidad')
+      : (formatShortFilterSlug('ter', third.doc_number || '', third.name || '') || 'tercero');
     (window as any).XLSX.writeFile(wb, `Estado_Cuenta_${fileSlug}_${data.dateFrom}_${data.dateTo}.xlsx`);
   } catch (err: any) {
     showToast(`Error al exportar Excel: ${err.message}`, 'error');

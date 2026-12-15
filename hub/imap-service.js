@@ -9,6 +9,55 @@
 const { ImapFlow } = require('imapflow');
 const { simpleParser } = require('mailparser');
 const AdmZip = require('adm-zip');
+const path = require('path');
+
+const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
+
+/**
+ * Empareja PDFs con facturas XML dentro de un mismo alcance (ZIP o correo) usando estrategia en cascada:
+ * 1) 1 XML + 1 PDF -> asociación directa.
+ * 2) Múltiples archivos -> coincidencia por nombre base o número de factura en el nombre del PDF.
+ */
+function matchPdfsToInvoices(xmlItems, pdfItems, warnings) {
+  if (!xmlItems.length || !pdfItems.length) return;
+
+  const attachPdf = (invData, pdfItem) => {
+    if (pdfItem.buffer.length > MAX_PDF_BYTES) {
+      warnings.push(`PDF "${path.basename(pdfItem.name)}" omitido por superar 20 MB.`);
+      pdfItem.used = true;
+      return;
+    }
+    invData.pdfBase64 = pdfItem.buffer.toString('base64');
+    invData.pdfFilename = path.basename(pdfItem.name);
+    pdfItem.used = true;
+  };
+
+  if (xmlItems.length === 1 && pdfItems.length === 1) {
+    attachPdf(xmlItems[0].invData, pdfItems[0]);
+    return;
+  }
+
+  for (const xItem of xmlItems) {
+    const xmlBase = path.basename(xItem.name, path.extname(xItem.name)).toLowerCase();
+    let matched = pdfItems.find(
+      (p) => !p.used && path.basename(p.name, path.extname(p.name)).toLowerCase() === xmlBase
+    );
+    if (!matched) {
+      const invNum = String(xItem.invData.number || '').trim().toLowerCase();
+      const invNumClean = invNum.replace(/[^a-z0-9]/g, '');
+      if (invNum.length >= 3) {
+        matched = pdfItems.find((p) => {
+          if (p.used) return false;
+          const pdfBase = path.basename(p.name, path.extname(p.name)).toLowerCase();
+          return pdfBase.includes(invNum) || (invNumClean.length >= 3 && pdfBase.replace(/[^a-z0-9]/g, '').includes(invNumClean));
+        });
+      }
+    }
+    if (matched) {
+      attachPdf(xItem.invData, matched);
+    }
+  }
+}
 
 /**
  * Valida la conexión con el servidor IMAP.
@@ -279,42 +328,91 @@ async function syncImapInvoices({ host, port, user, pass, tls = true, maxEmails 
     throw new Error(err.message || 'Error durante la conexión IMAP');
   }
 
-  // Analizar los adjuntos (.xml / .zip) en memoria
+  // Analizar los adjuntos (.xml / .pdf / .zip) en memoria
+  let orphanPdfCount = 0;
+  const warnings = [];
+
+  const pushOrEnrichInvoice = (invData) => {
+    const existing = parsedInvoices.find(i => i.cufe === invData.cufe);
+    if (!existing) {
+      parsedInvoices.push(invData);
+    } else if (!existing.pdfBase64 && invData.pdfBase64) {
+      existing.pdfBase64 = invData.pdfBase64;
+      existing.pdfFilename = invData.pdfFilename;
+    }
+  };
+
   for (const raw of rawMessages) {
     try {
       const parsed = await simpleParser(raw.source);
 
       if (parsed.attachments && parsed.attachments.length > 0) {
+        const looseXmls = [];
+        const loosePdfs = [];
+
         for (const att of parsed.attachments) {
-          const filename = (att.filename || '').toLowerCase();
+          const rawName = att.filename || 'adjunto';
+          const filename = rawName.toLowerCase();
 
           // Caso 1: Archivo XML directo
           if (filename.endsWith('.xml') || att.contentType === 'text/xml' || att.contentType === 'application/xml') {
             const xmlStr = att.content.toString('utf-8');
             const invData = parseInvoiceXml(xmlStr);
-            if (invData && !parsedInvoices.some(i => i.cufe === invData.cufe)) {
-              parsedInvoices.push(invData);
+            if (invData) {
+              invData.xmlFilename = path.basename(rawName);
+              looseXmls.push({ name: rawName, invData });
             }
           }
 
-          // Caso 2: Archivo ZIP contenedor (estándar AttachedDocument DIAN)
-          else if (filename.endsWith('.zip') || att.contentType.includes('zip')) {
+          // Caso 2: Archivo PDF directo
+          else if (filename.endsWith('.pdf') || att.contentType === 'application/pdf') {
+            loosePdfs.push({ name: rawName, buffer: att.content, used: false });
+          }
+
+          // Caso 3: Archivo ZIP contenedor (estándar AttachedDocument DIAN)
+          else if (filename.endsWith('.zip') || (att.contentType && att.contentType.includes('zip'))) {
             try {
               const zip = new AdmZip(att.content);
               const zipEntries = zip.getEntries();
+              const zipXmls = [];
+              const zipPdfs = [];
+
               for (const entry of zipEntries) {
-                if (entry.entryName.toLowerCase().endsWith('.xml')) {
+                if (entry.isDirectory) continue;
+                const entryLower = entry.entryName.toLowerCase();
+                if (entryLower.endsWith('.xml')) {
                   const xmlStr = entry.getData().toString('utf-8');
                   const invData = parseInvoiceXml(xmlStr);
-                  if (invData && !parsedInvoices.some(i => i.cufe === invData.cufe)) {
-                    parsedInvoices.push(invData);
+                  if (invData) {
+                    invData.xmlFilename = path.basename(entry.entryName);
+                    zipXmls.push({ name: entry.entryName, invData });
                   }
+                } else if (entryLower.endsWith('.pdf')) {
+                  zipPdfs.push({ name: entry.entryName, buffer: entry.getData(), used: false });
                 }
+              }
+
+              matchPdfsToInvoices(zipXmls, zipPdfs, warnings);
+              if (zipXmls.length === 0 && zipPdfs.length > 0) {
+                orphanPdfCount += zipPdfs.length;
+              }
+              for (const x of zipXmls) {
+                pushOrEnrichInvoice(x.invData);
               }
             } catch (zipErr) {
               console.warn(`[IMAP] No se pudo descomprimir adjunto ${filename}:`, zipErr.message);
+              warnings.push(`ZIP "${rawName}" dañado o protegido.`);
             }
           }
+        }
+
+        // Emparejar XMLs y PDFs sueltos del mismo correo
+        matchPdfsToInvoices(looseXmls, loosePdfs, warnings);
+        if (looseXmls.length === 0 && loosePdfs.length > 0) {
+          orphanPdfCount += loosePdfs.length;
+        }
+        for (const x of looseXmls) {
+          pushOrEnrichInvoice(x.invData);
         }
       }
     } catch (msgErr) {
@@ -325,6 +423,8 @@ async function syncImapInvoices({ host, port, user, pass, tls = true, maxEmails 
   return {
     success: true,
     foundCount: parsedInvoices.length,
+    orphanPdfCount,
+    warnings,
     invoices: parsedInvoices
   };
 }

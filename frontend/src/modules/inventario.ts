@@ -886,7 +886,7 @@ function renderMovRows(movs, salesMap = new Map(), purchaseMap = new Map()) {
             <button class="btn btn-outline btn-sm text-blue-600 border-blue-200 hover:bg-blue-50" title="Editar movimiento" onclick="editMovement('${esc(m.id)}')"><i class="fas fa-pen-to-square"></i></button>
           ` : ''}
           ${m.status === 'draft' && can('canWrite') ? `<button class="btn btn-primary btn-sm" title="Aplicar movimiento" onclick="applyMovement('${esc(m.id)}')"><i class="fas fa-check"></i></button>` : ''}
-          ${m.status === 'applied' && can('canWrite') ? `<button class="btn btn-outline btn-sm" title="Anular" onclick="voidMovement('${esc(m.id)}', '${esc(m.number)}')"><i class="fas fa-ban"></i></button>` : ''}
+          ${m.status === 'applied' && can('canDelete') ? `<button class="btn btn-outline btn-sm" title="Anular" onclick="voidMovement('${esc(m.id)}', '${esc(m.number)}')"><i class="fas fa-ban"></i></button>` : ''}
           ${(m.status === 'draft' || m.status === 'voided') && ['superadmin', 'admin'].includes(_pb().currentUser?.role) ? `
             <button class="btn btn-outline btn-sm text-red-600 border-red-200 hover:bg-red-50" title="Eliminar permanentemente" onclick="window._deleteInventoryMovement('${esc(m.id)}', '${esc(m.number)}')"><i class="fas fa-trash-can"></i></button>
           ` : ''}
@@ -1525,6 +1525,7 @@ async function applyMovement(id) {
 
 // ── Anular movimiento ─────────────────────────────────────────────────────────
 function voidMovement(id, number) {
+  if (!can('canDelete')) return showToast('No tienes permisos para anular movimientos de inventario', 'error');
   confirmDialog(
     'Anular movimiento',
     `¿Confirmas anular el movimiento <strong>${esc(number)}</strong>? El stock será revertido.`,

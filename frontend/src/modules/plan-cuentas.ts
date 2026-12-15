@@ -260,6 +260,7 @@ async function renderPlanCuentas(c) {
               <td>${badge}</td>
               <td>
                 <div class="flex gap-2">
+                  <button class="btn btn-outline btn-sm" onclick="viewAccount('${esc(a.id)}')" title="Ver cuenta (Solo lectura)"><i class="fas fa-eye"></i></button>
                   ${can('canWrite') ? `<button class="btn btn-outline btn-sm" onclick="editAccount('${esc(a.id)}')" title="Editar cuenta"><i class="fas fa-pen"></i></button>` : ''}
                   ${can('canDelete') ? `<button class="btn btn-danger btn-sm" onclick="toggleAccountActive('${esc(a.id)}', ${a.active ? 'false' : 'true'})" title="${a.active ? 'Inactivar cuenta' : 'Reactivar cuenta'}"><i class="fas ${a.active ? 'fa-ban' : 'fa-rotate-left'}"></i></button>` : ''}
                 </div>
@@ -349,8 +350,8 @@ async function renderPlanCuentas(c) {
  * Modal simplificado: sin Tipo, Nivel ni Código Padre manuales.
  * Esos campos se calculan automáticamente desde el código ingresado.
  * ─────────────────────────────────────────────────────────────────*/
-async function openAccountForm(allAccounts: any[] | null, accTypes: any[] | null, row: any = null) {
-  if (!can('canWrite')) return showToast('No tienes permisos para crear/editar cuentas', 'error');
+async function openAccountForm(allAccounts: any[] | null, accTypes: any[] | null, row: any = null, readOnly: boolean = false) {
+  if (!readOnly && !can('canWrite')) return showToast('No tienes permisos para crear/editar cuentas', 'error');
   if (!accTypes)    accTypes    = await pb.listAll('account_types', { sort: 'code' });
   if (!allAccounts) allAccounts = await API.getAccounts(false);
 
@@ -443,12 +444,22 @@ async function openAccountForm(allAccounts: any[] | null, accTypes: any[] | null
     </div>`;
 
   openModal(
-    row ? 'Editar Cuenta Contable' : 'Nueva Cuenta Contable',
-    bodyHtml,
-    `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
-     <button class="btn btn-primary" id="btn-save-account"><i class="fas fa-floppy-disk"></i> Guardar</button>`,
+    readOnly ? `Ver Cuenta Contable: ${esc(row?.code || '')}` : (row ? 'Editar Cuenta Contable' : 'Nueva Cuenta Contable'),
+    (readOnly ? `<div class="flex items-center gap-2 px-3 py-2 mb-3 rounded-lg border text-xs font-semibold" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF;"><i class="fas fa-eye"></i><span>Modo Consulta (Solo Lectura)</span></div>` : '') + bodyHtml,
+    readOnly
+      ? `<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>`
+      : `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+         <button class="btn btn-primary" id="btn-save-account"><i class="fas fa-floppy-disk"></i> Guardar</button>`,
     true
   );
+
+  if (readOnly) {
+    document.querySelectorAll('#modal-body input, #modal-body select, #modal-body textarea').forEach((el: any) => {
+      el.disabled = true;
+      el.style.cursor = 'default';
+    });
+    return;
+  }
 
   // Actualizar el panel de metadatos en tiempo real al escribir el código
   const codeInput = document.getElementById('ac-code') as HTMLInputElement | null;
@@ -581,17 +592,21 @@ async function openAccountForm(allAccounts: any[] | null, accTypes: any[] | null
   });
 }
 
-async function editAccount(id) {
+async function editAccount(id, readOnly: boolean = false) {
   try {
     const [row, accTypes, allAccounts] = await Promise.all([
       pb.get('accounts', id),
       pb.listAll('account_types', { sort: 'code' }),
       API.getAccounts(false),
     ]);
-    openAccountForm(allAccounts, accTypes, row);
+    openAccountForm(allAccounts, accTypes, row, readOnly);
   } catch (err) {
     showToast(err.message, 'error');
   }
+}
+
+async function viewAccount(id) {
+  return editAccount(id, true);
 }
 
 function toggleAccountActive(id, active) {
@@ -855,6 +870,7 @@ function exportPlanCuentasExcel(accounts: any[], accTypes: any[]) {
 // --- VITE MIGRATION GLOBALS ---
 (window as any).openAccountForm = openAccountForm;
 (window as any).editAccount = editAccount;
+(window as any).viewAccount = viewAccount;
 (window as any).renderPlanCuentas = renderPlanCuentas;
 (window as any).toggleAccountActive = toggleAccountActive;
 (window as any).exportPlanCuentasExcel = exportPlanCuentasExcel;

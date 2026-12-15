@@ -1352,6 +1352,7 @@ async function renderUtilidades(container) {
   const isAdmin = requireRole('admin') || isSuperAdmin;
   const userRole = String(pb.currentUser?.role || '').toLowerCase().trim();
   const isContador = userRole === 'contador' || requireRole('contador');
+  const canAdjustBranchCC = isAdmin || isContador;
   const canRenumber = isSuperAdmin;
 
   container.innerHTML = `
@@ -1813,6 +1814,34 @@ async function renderUtilidades(container) {
         </div>
         ` : ''}
 
+        ${canAdjustBranchCC ? `
+        <!-- ── Tarjeta: Ajuste y reasignación de Sucursal y Centro de Costo ── -->
+        <div class="stat-card teal" id="util-card-bulk-branch-cc" style="border-left-color: #0D9488;">
+          <div class="flex items-start justify-between mb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl flex items-center justify-center"
+                   style="background:rgba(13,148,136,.12)">
+                <i class="fas fa-code-branch" style="color:#0D9488;font-size:18px"></i>
+              </div>
+              <div>
+                <h3 class="font-bold text-base" style="color:#0D2137">Sucursales y Centros de Costo</h3>
+                <p class="text-xs" style="color:#0D9488;font-weight:600">CONTADOR / ADMIN / SUPERADMIN</p>
+              </div>
+            </div>
+          </div>
+
+          <p class="text-sm mb-4" style="color:#4B5563;line-height:1.6">
+            Ajusta o reasigna sucursales y centros de costo en grupos de comprobantes contables (incluyendo transacciones sin sucursal asignada), con previsualización selectiva, control de períodos cerrados y sincronización opcional al documento origen.
+          </p>
+
+          <div class="flex gap-3 flex-wrap">
+            <button id="btn-bulk-branch-cc-open" class="btn btn-primary btn-sm" style="background:#0D9488;border-color:#0D9488;color:#fff">
+              <i class="fas fa-code-branch mr-1"></i> Ajustar Sucursal / C.C.
+            </button>
+          </div>
+        </div>
+        ` : ''}
+
         <!-- ── Tarjeta: Toma de Inventario Físico (Ajuste Contable) ── -->
         <div class="stat-card blue" id="util-card-inv-physical-count" style="border-left-color: #2563EB;">
           <div class="flex items-start justify-between mb-4">
@@ -1957,6 +1986,9 @@ async function renderUtilidades(container) {
     $('#btn-clear-period-open')?.addEventListener('click', _handleClearPeriod);
     $('#btn-bulk-replace-open')?.addEventListener('click', _openBulkReplaceModal);
     $('#btn-bulk-replace-tp-open')?.addEventListener('click', _openBulkReplaceThirdPartyModal);
+  }
+  if (canAdjustBranchCC) {
+    $('#btn-bulk-branch-cc-open')?.addEventListener('click', _openBulkAssignBranchCcModal);
   }
 }
 
@@ -7820,7 +7852,476 @@ async function _openRenumberProductsModal() {
   });
 }
 
+/* ══════════════════════════════════════════════════════════
+   AJUSTE Y REASIGNACIÓN MASIVA DE SUCURSAL Y CENTRO DE COSTO
+══════════════════════════════════════════════════════════ */
+async function _openBulkAssignBranchCcModal() {
+  const userRole = String(pb.currentUser?.role || '').toLowerCase().trim();
+  const isSuperAdmin = userRole === 'superadmin' || requireRole('superadmin');
+  const isAllowed = isSuperAdmin || userRole === 'admin' || userRole === 'contador' || requireRole('admin') || requireRole('contador');
+  if (!isAllowed) {
+    showToast('Acceso denegado: Se requiere perfil Contador, Administrador o Superadmin.', 'error');
+    return;
+  }
+
+  let branches: any[] = [];
+  let costCenters: any[] = [];
+  let txTypes: any[] = [];
+  try {
+    [branches, costCenters, txTypes] = await Promise.all([
+      pb.listAll('branches', { sort: 'name' }),
+      pb.listAll('cost_centers', { sort: 'code' }),
+      pb.listAll('transaction_types', { sort: 'code' }),
+    ]);
+  } catch (err: any) {
+    showToast('Error cargando catálogos de sucursales/centros de costo: ' + (err?.message || err), 'error');
+    return;
+  }
+
+  const branchOptions = branches
+    .filter((b: any) => b.active !== false)
+    .map((b: any) => `<option value="${esc(b.id)}">${esc((b.code ? b.code + ' - ' : '') + (b.name || b.id))}</option>`)
+    .join('');
+
+  const allBranchFilterOptions = branches
+    .map((b: any) => `<option value="${esc(b.id)}">${esc((b.code ? b.code + ' - ' : '') + (b.name || b.id))}</option>`)
+    .join('');
+
+  const ccOptions = costCenters
+    .filter((c: any) => c.active !== false)
+    .map((c: any) => `<option value="${esc(c.id)}">${esc((c.code ? c.code + ' - ' : '') + (c.name || c.id))}</option>`)
+    .join('');
+
+  const allCcFilterOptions = costCenters
+    .map((c: any) => `<option value="${esc(c.id)}">${esc((c.code ? c.code + ' - ' : '') + (c.name || c.id))}</option>`)
+    .join('');
+
+  const txTypeOptions = txTypes
+    .map((t: any) => `<option value="${esc(t.id)}">${esc((t.code ? t.code + ' - ' : '') + (t.name || t.id))}</option>`)
+    .join('');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const firstDayOfMonth = today.slice(0, 8) + '01';
+
+  openModal(
+    '<i class="fas fa-code-branch mr-2" style="color:#0D9488"></i>Ajuste y Reasignación Masiva de Sucursal y Centro de Costo',
+    `
+      <div class="space-y-4 text-sm" style="color:#374151">
+        <p class="text-xs" style="color:#4B5563;line-height:1.5">
+          Filtra grupos de comprobantes contables (por ejemplo, documentos que quedaron <strong>sin sucursal</strong> o con un centro de costo errado), selecciona los registros en la tabla y reasigna la <strong>Sucursal</strong> y/o el <strong>Centro de Costo</strong> de forma segura.
+        </p>
+
+        <!-- ── Panel de Filtros ── -->
+        <div class="p-3.5 rounded-xl border space-y-3" style="background:#F8FAFC;border-color:#E2E8F0">
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Fecha Desde</label>
+              <input id="bcc-filter-date-from" type="date" class="form-input text-xs" value="${firstDayOfMonth}">
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Fecha Hasta</label>
+              <input id="bcc-filter-date-to" type="date" class="form-input text-xs" value="${today}">
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Tipo de Comprobante</label>
+              <select id="bcc-filter-tx-type" class="form-input text-xs">
+                <option value="">Todos los tipos</option>
+                ${txTypeOptions}
+              </select>
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Estado</label>
+              <select id="bcc-filter-status" class="form-input text-xs">
+                <option value="non_voided" selected>Activos y Borradores (sin anulados)</option>
+                <option value="active">Solo Activos</option>
+                <option value="draft">Solo Borradores</option>
+                <option value="all">Todos (incl. Anulados)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Sucursal Actual</label>
+              <select id="bcc-filter-branch" class="form-input text-xs">
+                <option value="__EMPTY__" selected>⚠ Sin sucursal asignada</option>
+                <option value="">Cualquier sucursal</option>
+                ${allBranchFilterOptions}
+              </select>
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Centro de Costo Actual</label>
+              <select id="bcc-filter-cc" class="form-input text-xs">
+                <option value="">Cualquier centro de costo</option>
+                <option value="__EMPTY__">⚠ Sin centro de costo</option>
+                ${allCcFilterOptions}
+              </select>
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Consecutivo (Desde / Hasta)</label>
+              <div class="flex gap-1.5">
+                <input id="bcc-filter-num-from" type="text" class="form-input text-xs" placeholder="Desde">
+                <input id="bcc-filter-num-to" type="text" class="form-input text-xs" placeholder="Hasta">
+              </div>
+            </div>
+            <div class="form-group mb-0">
+              <label class="form-label text-xs font-semibold">Búsqueda rápida</label>
+              <input id="bcc-filter-search" type="text" class="form-input text-xs" placeholder="Número, tercero o detalle...">
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 pt-1">
+            <span id="bcc-preview-status" class="text-xs" style="color:#64748B">Configura los filtros y presiona Previsualizar.</span>
+            <button type="button" id="btn-bcc-preview" class="btn btn-outline btn-sm" style="border-color:#0D9488;color:#0D9488">
+              <i class="fas fa-magnifying-glass mr-1"></i> Previsualizar documentos
+            </button>
+          </div>
+        </div>
+
+        <!-- ── Resumen y Alertas ── -->
+        <div id="bcc-results-wrap" class="hidden space-y-3">
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <div class="p-2 rounded-lg border bg-white">
+              <div class="text-[11px] text-gray-500">Documentos</div>
+              <div id="bcc-kpi-docs" class="font-bold text-sm text-gray-900">0</div>
+            </div>
+            <div class="p-2 rounded-lg border" style="background:#FEF2F2;border-color:#FECACA">
+              <div class="text-[11px]" style="color:#991B1B">Sin Sucursal</div>
+              <div id="bcc-kpi-no-branch" class="font-bold text-sm" style="color:#DC2626">0</div>
+            </div>
+            <div class="p-2 rounded-lg border" style="background:#FFFBEB;border-color:#FDE68A">
+              <div class="text-[11px]" style="color:#92400E">Líneas sin C.C.</div>
+              <div id="bcc-kpi-no-cc" class="font-bold text-sm" style="color:#D97706">0</div>
+            </div>
+            <div class="p-2 rounded-lg border" style="background:#F3F4F6;border-color:#D1D5DB">
+              <div class="text-[11px] text-gray-600">Período Cerrado</div>
+              <div id="bcc-kpi-closed" class="font-bold text-sm text-gray-800">0</div>
+            </div>
+            <div class="p-2 rounded-lg border" style="background:#EFF6FF;border-color:#BFDBFE">
+              <div class="text-[11px]" style="color:#1E40AF">Docs. DIAN</div>
+              <div id="bcc-kpi-dian" class="font-bold text-sm" style="color:#2563EB">0</div>
+            </div>
+          </div>
+
+          <div id="bcc-dian-alert" class="hidden p-2.5 rounded-lg text-xs flex gap-2 items-start" style="background:#EFF6FF;border:1px solid #BFDBFE;color:#1E40AF">
+            <i class="fas fa-circle-info mt-0.5"></i>
+            <div>
+              <strong>Documentos Electrónicos DIAN:</strong> Algunos comprobantes seleccionados corresponden a documentos transmitidos a la DIAN. Reasignar su sucursal o centro de costo interno no altera los valores fiscales ni el XML/CUFE validado.
+            </div>
+          </div>
+
+          <div id="bcc-closed-alert" class="hidden p-2.5 rounded-lg text-xs flex gap-2 items-start" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B">
+            <i class="fas fa-lock mt-0.5"></i>
+            <div>
+              <strong>Períodos Contables Cerrados:</strong> Hay documentos en períodos cerrados. Por normativa contable serán omitidos automáticamente${isSuperAdmin ? ' a menos que marques la casilla de autorización Superadmin' : ''}.
+            </div>
+          </div>
+
+          <!-- ── Tabla de Previsualización ── -->
+          <div class="border rounded-xl overflow-hidden" style="border-color:#E5E7EB">
+            <div class="flex items-center justify-between px-3 py-2 text-xs border-b" style="background:#F9FAFB;border-color:#E5E7EB">
+              <label class="flex items-center gap-2 cursor-pointer font-semibold" style="color:#0D2137">
+                <input type="checkbox" id="bcc-select-all" style="accent-color:#0D9488;width:15px;height:15px">
+                <span>Seleccionar todos los visibles</span>
+              </label>
+              <span id="bcc-selected-count" class="font-semibold" style="color:#0D9488">0 seleccionados</span>
+            </div>
+            <div class="max-h-64 overflow-y-auto">
+              <table class="w-full text-xs border-collapse">
+                <thead style="background:#F3F4F6;position:sticky;top:0;z-index:1">
+                  <tr class="text-left text-gray-600 border-b">
+                    <th class="p-2 w-8"></th>
+                    <th class="p-2">Fecha</th>
+                    <th class="p-2">Comprobante</th>
+                    <th class="p-2">Tercero / Detalle</th>
+                    <th class="p-2">Sucursal Actual</th>
+                    <th class="p-2">Centro de Costo</th>
+                    <th class="p-2">Control</th>
+                  </tr>
+                </thead>
+                <tbody id="bcc-table-body" class="divide-y divide-gray-100"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ── Panel de Destino y Opciones ── -->
+          <div class="p-3.5 rounded-xl border space-y-3" style="background:#F0FDFA;border-color:#99F6E4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div class="form-group mb-0">
+                <label class="form-label text-xs font-semibold" style="color:#0F766E">
+                  <i class="fas fa-building mr-1"></i>Nueva Sucursal Destino (Opcional)
+                </label>
+                <select id="bcc-target-branch" class="form-input text-xs">
+                  <option value="">— No modificar sucursal —</option>
+                  ${branchOptions}
+                </select>
+              </div>
+              <div class="form-group mb-0">
+                <label class="form-label text-xs font-semibold" style="color:#0F766E">
+                  <i class="fas fa-sitemap mr-1"></i>Nuevo Centro de Costo Destino (Opcional)
+                </label>
+                <select id="bcc-target-cc" class="form-input text-xs">
+                  <option value="">— No modificar centro de costo —</option>
+                  ${ccOptions}
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
+              <div>
+                <label class="font-semibold block mb-1" style="color:#115E59">Alcance sobre líneas contables (tx_lines):</label>
+                <select id="bcc-apply-mode" class="form-input text-xs">
+                  <option value="empty_or_filtered" selected>Solo líneas vacías o que coincidan con el filtro actual</option>
+                  <option value="all_lines">Todas las líneas de los documentos seleccionados</option>
+                </select>
+              </div>
+              <div class="flex flex-col justify-center gap-1.5 pt-2 md:pt-4">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="bcc-sync-source" checked style="accent-color:#0D9488;width:15px;height:15px">
+                  <span>Sincronizar sucursal en documento origen vinculado</span>
+                </label>
+                ${isSuperAdmin ? `
+                <label id="bcc-override-closed-wrap" class="hidden flex items-center gap-2 cursor-pointer" style="color:#991B1B">
+                  <input type="checkbox" id="bcc-override-closed" style="accent-color:#DC2626;width:15px;height:15px">
+                  <span class="font-semibold">Autorizar ajuste en períodos cerrados (Superadmin)</span>
+                </label>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `,
+    `
+      <button type="button" class="btn btn-outline" onclick="closeModal()">Cerrar</button>
+      <button type="button" class="btn btn-primary" id="btn-bcc-execute" disabled style="background:#0D9488;border-color:#0D9488;color:#fff">
+        <i class="fas fa-check-double mr-1"></i> Aplicar Reasignación
+      </button>
+    `,
+    true
+  );
+
+  let currentItems: any[] = [];
+  const selectedIds = new Set<string>();
+
+  const updateSelectionUi = () => {
+    const countEl = $('#bcc-selected-count');
+    const execBtn = $('#btn-bcc-execute') as HTMLButtonElement | null;
+    const selectAllEl = $('#bcc-select-all') as HTMLInputElement | null;
+    if (countEl) countEl.textContent = `${selectedIds.size} seleccionado(s)`;
+    if (execBtn) execBtn.disabled = selectedIds.size === 0;
+    if (selectAllEl) {
+      selectAllEl.checked = currentItems.length > 0 && selectedIds.size === currentItems.length;
+      selectAllEl.indeterminate = selectedIds.size > 0 && selectedIds.size < currentItems.length;
+    }
+  };
+
+  const loadPreview = async () => {
+    const statusEl = $('#bcc-preview-status');
+    const btnPreview = $('#btn-bcc-preview') as HTMLButtonElement | null;
+    const wrapEl = $('#bcc-results-wrap');
+    const tbody = $('#bcc-table-body');
+
+    const dateFrom = ($('#bcc-filter-date-from') as HTMLInputElement)?.value || '';
+    const dateTo = ($('#bcc-filter-date-to') as HTMLInputElement)?.value || '';
+    const txTypeId = ($('#bcc-filter-tx-type') as HTMLSelectElement)?.value || '';
+    const statusFilter = ($('#bcc-filter-status') as HTMLSelectElement)?.value || 'non_voided';
+    const currentBranchId = ($('#bcc-filter-branch') as HTMLSelectElement)?.value || '';
+    const currentCostCenterId = ($('#bcc-filter-cc') as HTMLSelectElement)?.value || '';
+    const numberFrom = ($('#bcc-filter-num-from') as HTMLInputElement)?.value.trim() || '';
+    const numberTo = ($('#bcc-filter-num-to') as HTMLInputElement)?.value.trim() || '';
+    const search = ($('#bcc-filter-search') as HTMLInputElement)?.value.trim() || '';
+
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      showToast('La fecha inicial no puede ser posterior a la fecha final', 'warning');
+      return;
+    }
+
+    if (btnPreview) btnPreview.disabled = true;
+    if (statusEl) statusEl.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Consultando comprobantes...';
+
+    try {
+      const qs = new URLSearchParams({
+        startDate: dateFrom,
+        endDate: dateTo,
+        txTypeId,
+        status: statusFilter,
+        currentBranchId,
+        currentCostCenterId,
+        numberFrom,
+        numberTo,
+        search,
+      });
+
+      const res = await pb.send(`/api/gravy/bulk-assign-branch-cc/preview?${qs.toString()}`, { method: 'GET' });
+      currentItems = Array.isArray(res.items) ? res.items : [];
+      selectedIds.clear();
+
+      const sum = res.summary || {};
+      if ($('#bcc-kpi-docs')) $('#bcc-kpi-docs')!.textContent = String(res.total_matching ?? currentItems.length);
+      if ($('#bcc-kpi-no-branch')) $('#bcc-kpi-no-branch')!.textContent = String(sum.docs_without_branch ?? 0);
+      if ($('#bcc-kpi-no-cc')) $('#bcc-kpi-no-cc')!.textContent = String(sum.lines_without_cc ?? 0);
+      if ($('#bcc-kpi-closed')) $('#bcc-kpi-closed')!.textContent = String(sum.closed_period_docs ?? 0);
+      if ($('#bcc-kpi-dian')) $('#bcc-kpi-dian')!.textContent = String(sum.dian_docs ?? 0);
+
+      $('#bcc-dian-alert')?.classList.toggle('hidden', !(sum.dian_docs > 0));
+      $('#bcc-closed-alert')?.classList.toggle('hidden', !(sum.closed_period_docs > 0));
+      $('#bcc-override-closed-wrap')?.classList.toggle('hidden', !(sum.closed_period_docs > 0));
+
+      if (wrapEl) wrapEl.classList.remove('hidden');
+
+      if (statusEl) {
+        statusEl.textContent = res.truncated
+          ? `Mostrando los primeros ${currentItems.length} de ${res.total_matching} documentos encontrados.`
+          : `${currentItems.length} documento(s) encontrado(s).`;
+      }
+
+      if (tbody) {
+        if (currentItems.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-400">No se encontraron comprobantes con los filtros seleccionados.</td></tr>`;
+        } else {
+          tbody.innerHTML = currentItems.map((item: any) => {
+            const branchBadge = item.header_missing_branch
+              ? `<span class="px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">Sin sucursal</span>`
+              : `<span class="text-gray-800">${esc(item.branch_name || item.branch_id)}</span>`;
+            const lineBranchWarn = item.lines_without_branch > 0
+              ? `<div class="text-[10px] text-red-600">${item.lines_without_branch}/${item.total_lines} lín. sin suc.</div>`
+              : '';
+
+            const ccText = item.cost_centers_summary
+              ? `<span class="text-gray-800">${esc(item.cost_centers_summary)}</span>`
+              : `<span class="text-gray-400 italic">Sin C.C.</span>`;
+            const lineCcWarn = item.lines_without_cc > 0
+              ? `<div class="text-[10px] text-amber-600">${item.lines_without_cc}/${item.total_lines} lín. sin C.C.</div>`
+              : '';
+
+            const badges: string[] = [];
+            if (item.is_closed_period) {
+              badges.push(`<span class="px-1.5 py-0.5 rounded bg-gray-200 text-gray-800 font-semibold" title="Período contable cerrado"><i class="fas fa-lock mr-0.5"></i>Cerrado</span>`);
+            }
+            if (item.is_dian_doc) {
+              badges.push(`<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold" title="Documento electrónico DIAN">DIAN</span>`);
+            }
+            if (item.linked_source) {
+              badges.push(`<span class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200" title="Origen vinculado">${esc(item.linked_source)}</span>`);
+            }
+            if (String(item.status || '').toLowerCase() === 'voided') {
+              badges.push(`<span class="px-1.5 py-0.5 rounded bg-red-100 text-red-700">Anulado</span>`);
+            } else if (String(item.status || '').toLowerCase() === 'draft') {
+              badges.push(`<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">Borrador</span>`);
+            }
+
+            return `
+              <tr class="hover:bg-teal-50/40">
+                <td class="p-2 text-center">
+                  <input type="checkbox" class="bcc-row-cb" data-id="${esc(item.id)}" style="accent-color:#0D9488;width:14px;height:14px">
+                </td>
+                <td class="p-2 whitespace-nowrap font-mono">${esc(item.date)}</td>
+                <td class="p-2 whitespace-nowrap">
+                  <div class="font-semibold text-gray-900">${esc((item.tx_type_code ? item.tx_type_code + '-' : '') + item.number)}</div>
+                  <div class="text-[10px] text-gray-500">${esc(item.tx_type_name)}</div>
+                </td>
+                <td class="p-2 max-w-[200px]">
+                  <div class="font-medium text-gray-800 truncate" title="${esc(item.third_party_name)}">${esc(item.third_party_name || '—')}</div>
+                  <div class="text-[10px] text-gray-500 truncate" title="${esc(item.description)}">${esc(item.description || '')}</div>
+                </td>
+                <td class="p-2">${branchBadge}${lineBranchWarn}</td>
+                <td class="p-2">${ccText}${lineCcWarn}</td>
+                <td class="p-2"><div class="flex flex-wrap gap-1">${badges.join('')}</div></td>
+              </tr>
+            `;
+          }).join('');
+
+          tbody.querySelectorAll('.bcc-row-cb').forEach((cb) => {
+            cb.addEventListener('change', (ev) => {
+              const target = ev.target as HTMLInputElement;
+              const id = target.dataset.id || '';
+              if (!id) return;
+              if (target.checked) selectedIds.add(id);
+              else selectedIds.delete(id);
+              updateSelectionUi();
+            });
+          });
+        }
+      }
+
+      updateSelectionUi();
+    } catch (err: any) {
+      showToast('Error al previsualizar: ' + (err?.message || err), 'error');
+      if (statusEl) statusEl.textContent = 'Error al consultar documentos.';
+    } finally {
+      if (btnPreview) btnPreview.disabled = false;
+    }
+  };
+
+  $('#btn-bcc-preview')?.addEventListener('click', loadPreview);
+
+  $('#bcc-select-all')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
+    selectedIds.clear();
+    document.querySelectorAll('#bcc-table-body .bcc-row-cb').forEach((el) => {
+      const cb = el as HTMLInputElement;
+      cb.checked = checked;
+      if (checked && cb.dataset.id) selectedIds.add(cb.dataset.id);
+    });
+    updateSelectionUi();
+  });
+
+  $('#btn-bcc-execute')?.addEventListener('click', async () => {
+    if (selectedIds.size === 0) {
+      showToast('Selecciona al menos un documento de la tabla', 'warning');
+      return;
+    }
+    const targetBranchId = ($('#bcc-target-branch') as HTMLSelectElement)?.value || '';
+    const targetCostCenterId = ($('#bcc-target-cc') as HTMLSelectElement)?.value || '';
+    if (!targetBranchId && !targetCostCenterId) {
+      showToast('Debes elegir una Sucursal destino y/o un Centro de Costo destino', 'warning');
+      return;
+    }
+
+    const applyMode = ($('#bcc-apply-mode') as HTMLSelectElement)?.value || 'empty_or_filtered';
+    const syncSourceDocs = ($('#bcc-sync-source') as HTMLInputElement)?.checked !== false;
+    const overrideClosedPeriod = isSuperAdmin && Boolean(($('#bcc-override-closed') as HTMLInputElement)?.checked);
+    const currentBranchId = ($('#bcc-filter-branch') as HTMLSelectElement)?.value || '';
+    const currentCostCenterId = ($('#bcc-filter-cc') as HTMLSelectElement)?.value || '';
+
+    const execBtn = $('#btn-bcc-execute') as HTMLButtonElement | null;
+    if (execBtn) {
+      execBtn.disabled = true;
+      execBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Procesando...';
+    }
+
+    try {
+      const res = await pb.send('/api/gravy/bulk-assign-branch-cc', {
+        method: 'POST',
+        body: {
+          txIds: Array.from(selectedIds),
+          targetBranchId,
+          targetCostCenterId,
+          applyMode,
+          syncSourceDocs,
+          overrideClosedPeriod,
+          filterContext: {
+            currentBranchId,
+            currentCostCenterId,
+          },
+        },
+      });
+      showToast(res.message || 'Reasignación completada con éxito', 'success');
+      await loadPreview();
+    } catch (err: any) {
+      showToast('Error al ejecutar ajuste: ' + (err?.data?.message || err?.message || err), 'error');
+    } finally {
+      if (execBtn) {
+        execBtn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Aplicar Reasignación';
+        updateSelectionUi();
+      }
+    }
+  });
+}
+
 // --- VITE MIGRATION GLOBALS ---
+(window as any)._openBulkAssignBranchCcModal = _openBulkAssignBranchCcModal;
 (window as any)._openRenumberProductsModal = _openRenumberProductsModal;
 (window as any)._loadLastBackupInfo = _loadLastBackupInfo;
 (window as any).renderUtilidades = renderUtilidades;

@@ -2546,8 +2546,8 @@ routerAdd('POST', '/api/dian/emit', (e) => {
         resolution = $app.findFirstRecordByFilter("dian_resolutions", "active = true && document_type = '" + docTypeForRes + "'");
       } catch (_) {}
     }
-    if (resolution && resolution.getString("prefix") && (!prefix || isDS || isNDS)) {
-      if (!prefix || isDS || isNDS) {
+    if (resolution && resolution.getString("prefix") && (!prefix || isDS || isNDS || isIA)) {
+      if (!prefix || isDS || isNDS || isIA) {
         prefix = resolution.getString("prefix");
       }
     }
@@ -3753,9 +3753,15 @@ routerAdd('POST', '/api/dian/emit', (e) => {
             if (isNC) {
               matiasTypeDocId = 94;
               matiasOperationTypeId = 11;
+              if (matiasPayload.prefix === "NCFE" || matiasPayload.prefix === "NC") {
+                matiasPayload.prefix = "NCPE";
+              }
             } else if (isND) {
               matiasTypeDocId = 93;
               matiasOperationTypeId = 14;
+              if (matiasPayload.prefix === "NDFE" || matiasPayload.prefix === "ND") {
+                matiasPayload.prefix = "NDPE";
+              }
             }
           }
 

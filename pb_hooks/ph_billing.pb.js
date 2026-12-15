@@ -469,12 +469,16 @@ routerAdd("POST", "/api/ph/generate-period", (e) => {
     try {
       const auditCol = $app.findCollectionByNameOrId("audit_log");
       const aRec = new Record(auditCol);
-      aRec.set("username", auth.authRecord.getString("name") || auth.authRecord.getString("email") || "Admin");
+      const execUser = auth.authRecord.getString("name") || auth.authRecord.getString("email") || "Admin";
+      if (auth.authRecord.id) aRec.set("user_id", auth.authRecord.id);
+      aRec.set("username", execUser);
       aRec.set("action", "GENERATE_PERIOD");
       aRec.set("entity", "PhInvoices");
       aRec.set("entity_id", period);
-      aRec.set("event_at", new Date().toISOString());
-      aRec.set("details", `Generación atómica en backend: ${createdCount} facturas creadas para período ${period}`);
+      aRec.set("doc_number", period);
+      aRec.set("doc_label", "Facturación Masiva PH");
+      aRec.set("event_at", new Date(Date.now() - 5 * 3600 * 1000).toISOString().replace("T", " ").slice(0, 19));
+      aRec.set("details", `Sistema — ejecutado por ${execUser}: ${createdCount} facturas creadas para período ${period}`);
       $app.save(aRec);
     } catch (_) {}
 
@@ -742,6 +746,11 @@ routerAdd("POST", "/api/ph/post-period", (e) => {
     const errors = [];
     const txCollection = $app.findCollectionByNameOrId("transactions");
     const txLinesCollection = $app.findCollectionByNameOrId("tx_lines");
+    let authDefaultBranchId = "";
+    try {
+      const b = String(auth && auth.authRecord && auth.authRecord.getString ? auth.authRecord.getString("default_branch_id") : "").trim();
+      if (/^[a-z0-9]{15}$/.test(b)) authDefaultBranchId = b;
+    } catch (_) {}
 
     $app.runInTransaction((txApp) => {
       for (const inv of draftInvoices) {
@@ -782,6 +791,8 @@ routerAdd("POST", "/api/ph/post-period", (e) => {
           } catch (_) {}
         }
 
+        const effectiveBranchId = String((inv.getString ? inv.getString("branch_id") : "") || authDefaultBranchId || "").trim();
+
         if (!txRec) {
           // Crear Comprobante Contable CF solo si no existe previamente
           txRec = new Record(txCollection);
@@ -791,21 +802,30 @@ routerAdd("POST", "/api/ph/post-period", (e) => {
           txRec.set("description", `Causación cuota de administración ${period} - Unidad ${propInfo.code || ""} (${propInfo.name || ""})`);
           txRec.set("third_party_id", ownerId);
           txRec.set("status", "active");
+          if (auth && auth.authRecord && auth.authRecord.id) txRec.set("user_id", auth.authRecord.id);
+          if (effectiveBranchId) txRec.set("branch_id", effectiveBranchId);
           txRec.set("cross_enabled", true);
           txRec.set("cross_type", "ph_invoices");
           txRec.set("cross_number", invNumber);
           txRec.set("cross_amount", invTotal);
-          txApp.save(txRec);
+          const prevSkipAudit = globalThis.__skipAuditHook;
+          globalThis.__skipAuditHook = true;
+          try { txApp.save(txRec); } finally { globalThis.__skipAuditHook = prevSkipAudit; }
         } else {
           // Re-sincronizar comprobante si ya existía (ej. re-liquidación de período)
           txRec.set("status", "active");
+          if (auth && auth.authRecord && auth.authRecord.id && !txRec.getString("user_id")) txRec.set("user_id", auth.authRecord.id);
+          if (effectiveBranchId && !txRec.getString("branch_id")) txRec.set("branch_id", effectiveBranchId);
           txRec.set("cross_enabled", true);
           txRec.set("cross_type", "ph_invoices");
           txRec.set("cross_number", invNumber);
           txRec.set("cross_amount", invTotal);
-          txApp.save(txRec);
+          const prevSkipAudit = globalThis.__skipAuditHook;
+          globalThis.__skipAuditHook = true;
+          try { txApp.save(txRec); } finally { globalThis.__skipAuditHook = prevSkipAudit; }
           txApp.db().newQuery("DELETE FROM tx_lines WHERE tx_id = {:txId}").bind({ txId: txRec.id }).execute();
         }
+        const lineBranchId = String(txRec.getString("branch_id") || effectiveBranchId || "").trim();
 
           // Líneas Débito a Cartera por Concepto (CxC 13)
           for (const ln of invLines) {
@@ -830,6 +850,7 @@ routerAdd("POST", "/api/ph/post-period", (e) => {
             debitLine.set("description", `Factura ${invNumber} [${cCode}] - ${period} - Unidad ${propInfo.code || ""}`);
             debitLine.set("debit", lnAmt);
             debitLine.set("credit", 0);
+            if (lineBranchId) debitLine.set("branch_id", lineBranchId);
             if (accountHandlesCross(targetCxcAccId)) {
               debitLine.set("cross_doc_ref", refConcepto);
               debitLine.set("cross_doc_date", invDate);
@@ -871,6 +892,7 @@ routerAdd("POST", "/api/ph/post-period", (e) => {
             creditLine.set("description", `${ln.description || "Cuota administración"} - Factura ${invNumber}`);
             creditLine.set("debit", 0);
             creditLine.set("credit", lnAmt);
+            if (lineBranchId) creditLine.set("branch_id", lineBranchId);
             if (accountHandlesCross(targetAccId)) {
               creditLine.set("cross_doc_ref", refConcepto);
               creditLine.set("cross_doc_date", invDate);
@@ -894,12 +916,16 @@ routerAdd("POST", "/api/ph/post-period", (e) => {
     try {
       const auditCol = $app.findCollectionByNameOrId("audit_log");
       const aRec = new Record(auditCol);
-      aRec.set("username", auth.authRecord.getString("name") || auth.authRecord.getString("email") || "Admin");
+      const execUser = auth.authRecord.getString("name") || auth.authRecord.getString("email") || "Admin";
+      if (auth.authRecord.id) aRec.set("user_id", auth.authRecord.id);
+      aRec.set("username", execUser);
       aRec.set("action", "POST_PERIOD");
       aRec.set("entity", "PhInvoices");
       aRec.set("entity_id", period);
-      aRec.set("event_at", new Date().toISOString());
-      aRec.set("details", `Contabilización atómica en backend: ${postedCount} facturas contabilizadas para período ${period}`);
+      aRec.set("doc_number", period);
+      aRec.set("doc_label", "Contabilización Masiva PH");
+      aRec.set("event_at", new Date(Date.now() - 5 * 3600 * 1000).toISOString().replace("T", " ").slice(0, 19));
+      aRec.set("details", `Sistema — ejecutado por ${execUser}: ${postedCount} facturas contabilizadas para período ${period}`);
       $app.save(aRec);
     } catch (_) {}
 

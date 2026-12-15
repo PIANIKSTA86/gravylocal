@@ -1885,7 +1885,7 @@ async function showCarteraModal(thirdId, opts = {}) {
       let linesPromise: Promise<any>;
       if (cruceAccountIds.size > 0) {
         linesPromise = pb.listAll('tx_lines', {
-          filter: `third_party_id="${safeId}" && account_id.maneja_cruce=true`,
+          filter: `third_party_id="${safeId}" && account_id.maneja_cruce=true && (tx_id.status="active" || tx_id.status="posted")`,
           expand: 'account_id,tx_id',
           sort: 'tx_id.date',
         }).catch(() => []);
@@ -1914,6 +1914,8 @@ async function showCarteraModal(thirdId, opts = {}) {
       const items = Array.isArray(linesResult) ? linesResult : (linesResult?.items || []);
       const docs = new Map();
       for (const l of items) {
+        const txStatus = String(l.expand?.tx_id?.status || '').toLowerCase();
+        if (txStatus === 'voided' || txStatus === 'draft') continue;
         const ref = (l.cross_doc_ref || '').trim();
         if (!ref) continue;
         if (!docs.has(ref)) {
@@ -2985,6 +2987,20 @@ async function resolveTxAuditInfo(tx: any, id: string): Promise<{
       } catch (_) {}
     }
 
+    // Buscar en Facturas de Copropiedad (PH)
+    if (!realCreatedAt || crossType === 'ph_invoices') {
+      try {
+        const phInvList = await pb.list('ph_invoices', {
+          filter: `tx_id="${id}"${crossNum ? ` || number="${pb.escapeFilterValue(crossNum)}"` : ''}`,
+          perPage: 1
+        });
+        if (phInvList && phInvList.items.length > 0) {
+          const phInv = phInvList.items[0];
+          if (!realCreatedAt) realCreatedAt = phInv.created || '';
+        }
+      } catch (_) {}
+    }
+
     // Buscar en Movimientos de Inventario
     if (!realCreatedAt || crossType === 'inventory_movements' || crossNum.startsWith('MOV-') || crossNum.startsWith('SI-')) {
       try {
@@ -3013,18 +3029,26 @@ async function resolveTxAuditInfo(tx: any, id: string): Promise<{
     } else if (tx.user_id) {
       try {
         const u = await pb.get('users', tx.user_id);
-        creatorName = u.name || u.full_name || u.email || 'Sistema';
+        creatorName = u.name || u.full_name || u.email || 'Proceso Automático (Sistema)';
         creatorEmail = u.email || '';
       } catch (_) {
-        creatorName = 'Sistema';
+        creatorName = 'Proceso Automático (Sistema)';
       }
     } else {
-      creatorName = 'Sistema';
+      creatorName = 'Proceso Automático (Sistema)';
     }
   }
 
+  if (tx.cross_type === 'ph_invoices' && creatorName && !creatorName.startsWith('Sistema') && !creatorName.startsWith('Proceso Automático')) {
+    creatorName = `Sistema — ejecutado por ${creatorName}`;
+  }
+
+  if (!realCreatedAt) {
+    realCreatedAt = tx.created || tx.updated || '';
+  }
+
   return {
-    creatorName: creatorName || 'Sistema',
+    creatorName: creatorName || 'Proceso Automático (Sistema)',
     creatorEmail: creatorEmail || '',
     realCreatedAt: realCreatedAt || '',
     updaterName: updaterName || '',

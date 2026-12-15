@@ -78,7 +78,19 @@ onRecordCreateRequest((e) => {
   // se liquidan/cruzan exclusivamente en la facturación o mediante comprobante explícito de cruce contable).
   const isCrucePuro = params.is_cruce_anticipo === true || (rawAmount <= 0.001 && params.cruzar_anticipos === true);
   const cruzarAnticipos = isCrucePuro || (params.cruzar_anticipos === true);
-  const branch_id = rec.get("branch_id") || null;
+  let branch_id = rec.get("branch_id") || null;
+  if (!branch_id) {
+    try {
+      const authRecord = e.auth || (typeof $apis !== "undefined" ? $apis.requestInfo(e).authRecord : null);
+      const defBranch = authRecord && typeof authRecord.getString === "function"
+        ? String(authRecord.getString("default_branch_id") || "").trim()
+        : "";
+      if (/^[a-z0-9]{15}$/.test(defBranch)) {
+        branch_id = defBranch;
+        rec.set("branch_id", defBranch);
+      }
+    } catch (_) {}
+  }
   const cost_center_id = params.cost_center_id || null;
 
   // ─── Cache y utilidades de cuentas contables ──────────────────────────────
@@ -246,8 +258,11 @@ onRecordCreateRequest((e) => {
 
         let txDate = "";
         const tx = getTxRecord(line.get("tx_id"));
-        if (tx && tx.get("status") === "voided") continue;
-        if (tx) txDate = String(tx.get("date") || "").slice(0, 10);
+        if (tx) {
+          const txStatus = String(tx.get("status") || "").toLowerCase();
+          if (txStatus === "voided" || txStatus === "draft") continue;
+          txDate = String(tx.get("date") || "").slice(0, 10);
+        }
 
         const lineDueDate = String(line.get("due_date") || "").slice(0, 10);
         const lineCrossDate = String(line.get("cross_doc_date") || "").slice(0, 10);

@@ -6354,7 +6354,7 @@ async function buildPhStatementData(invoiceId: string, type: 'invoice' | 'statem
       for (const oldInv of outstandingInvoices) {
         const safeInvNum = (window as any).pb.escapeFilterValue(oldInv.number);
         const credits = await (window as any).pb.listAll('tx_lines', {
-          filter: `(cross_doc_ref="${safeInvNum}" || cross_doc_ref~"${safeInvNum}-") && credit > 0`
+          filter: `(cross_doc_ref="${safeInvNum}" || cross_doc_ref~"${safeInvNum}-") && credit > 0 && (tx_id.status="active" || tx_id.status="posted")`
         }).catch(() => []);
         const totalPaid = (credits || []).reduce((s: number, c: any) => s + (Number(c.credit) || 0), 0);
         const invTotal = Number(oldInv.total || 0);

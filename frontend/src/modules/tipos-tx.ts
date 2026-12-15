@@ -40,6 +40,7 @@ async function renderTiposTx(c) {
             <td>${r.active ? '<span class="badge badge-green">Activo</span>' : '<span class="badge badge-gray">Inactivo</span>'}</td>
             <td>
               <div class="flex gap-2">
+                <button class="btn btn-outline btn-sm" title="Ver serie (Solo lectura)" onclick="viewTxType('${esc(r.id)}')"><i class="fas fa-eye"></i></button>
                 ${can('canWrite') ? `<button class="btn btn-outline btn-sm" title="Editar serie" onclick="editTxType('${esc(r.id)}')"><i class="fas fa-pen"></i></button>` : ''}
                 ${can('canWrite') ? `<button class="btn btn-outline btn-sm" title="Nueva serie con mismo código" style="border-color:#7C3AED;color:#7C3AED" onclick="openTxTypeForm(null,'${esc(code)}')"><i class="fas fa-code-branch"></i></button>` : ''}
                 ${can('canDelete') ? `<button class="btn btn-danger btn-sm" title="${r.active ? 'Inactivar' : 'Reactivar'}" onclick="toggleTxType('${esc(r.id)}', ${r.active ? 'false' : 'true'})"><i class="fas ${r.active ? 'fa-ban' : 'fa-rotate-left'}"></i></button>` : ''}
@@ -96,16 +97,17 @@ async function renderTiposTx(c) {
   }
 }
 
-function openTxTypeForm(row = null, suggestedCode = '') {
-  if (!can('canWrite')) return showToast('No tienes permisos para gestionar tipos', 'error');
+function openTxTypeForm(row = null, suggestedCode = '', readOnly: boolean = false) {
+  if (!readOnly && !can('canWrite')) return showToast('No tienes permisos para gestionar tipos', 'error');
 
   const isEdit = !!row?.id;
   const codeVal = row?.code ?? suggestedCode ?? '';
   const isCopyCode = !isEdit && !!suggestedCode;
 
   openModal(
-    isEdit ? 'Editar Serie de Transacción' : 'Nueva Serie de Transacción',
+    readOnly ? `Ver Serie de Transacción: ${esc(row?.prefix || '')}` : (isEdit ? 'Editar Serie de Transacción' : 'Nueva Serie de Transacción'),
     `
+    ${readOnly ? `<div class="flex items-center gap-2 px-3 py-2 mb-3 rounded-lg border text-xs font-semibold" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF;"><i class="fas fa-eye"></i><span>Modo Consulta (Solo Lectura)</span></div>` : ''}
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="form-group">
         <label class="form-label">Código de tipo
@@ -154,10 +156,20 @@ function openTxTypeForm(row = null, suggestedCode = '') {
       </div>
     </div>
     ${isCopyCode ? `<p class="text-xs mt-3" style="color:#1D4ED8"><i class="fas fa-info-circle mr-1"></i>Estás creando una nueva serie para el código <strong>${esc(suggestedCode)}</strong>. El prefijo debe ser diferente al de las series existentes.</p>` : ''}`,
-    `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
-     <button class="btn btn-primary" id="btn-save-tt"><i class="fas fa-floppy-disk"></i> Guardar</button>`,
+    readOnly
+      ? `<button class="btn btn-outline" onclick="closeModal()">Cerrar</button>`
+      : `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+         <button class="btn btn-primary" id="btn-save-tt"><i class="fas fa-floppy-disk"></i> Guardar</button>`,
     true
   );
+
+  if (readOnly) {
+    document.querySelectorAll('#modal-body input, #modal-body select, #modal-body textarea').forEach((el: any) => {
+      el.disabled = true;
+      el.style.cursor = 'default';
+    });
+    return;
+  }
 
   $('#tt-numbering-mode')?.addEventListener('change', (ev: any) => {
     const isPeriod = ev.target.value === 'period';
@@ -203,9 +215,13 @@ function openTxTypeForm(row = null, suggestedCode = '') {
   });
 }
 
-async function editTxType(id) {
-  try { openTxTypeForm(await pb.get('transaction_types', id)); }
+async function editTxType(id, readOnly: boolean = false) {
+  try { openTxTypeForm(await pb.get('transaction_types', id), '', readOnly); }
   catch (err) { showToast(err.message, 'error'); }
+}
+
+async function viewTxType(id) {
+  return editTxType(id, true);
 }
 
 function currentPeriodCounter(row) {
@@ -300,6 +316,7 @@ async function deleteTxType(id) {
 
 // --- VITE MIGRATION GLOBALS ---
 (window as any).editTxType = editTxType;
+(window as any).viewTxType = viewTxType;
 (window as any).openTxTypeForm = openTxTypeForm;
 (window as any).toggleTxType = toggleTxType;
 (window as any).deleteTxType = deleteTxType;

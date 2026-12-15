@@ -1621,11 +1621,35 @@ window.soToggleSpecialOpSec = function() {
   }
 };
 
+window.soCalcDianDv = function(nitRaw: string): string {
+  const clean = String(nitRaw || '').replace(/[^0-9]/g, '');
+  if (!clean) return '';
+  const weights = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
+  let sum = 0;
+  for (let i = 0; i < clean.length && i < weights.length; i++) {
+    sum += parseInt(clean.charAt(clean.length - 1 - i), 10) * weights[i];
+  }
+  const rem = sum % 11;
+  return String(rem > 1 ? 11 - rem : rem);
+};
+
+window.soOnMandateNitInput = function() {
+  const nitEl = document.getElementById('so-mandate-nit') as HTMLInputElement;
+  const dvEl = document.getElementById('so-mandate-dv') as HTMLInputElement;
+  if (!nitEl || !dvEl) return;
+  dvEl.value = (window as any).soCalcDianDv(nitEl.value);
+};
+
+window.soSelectSpecialOp = function(opType: string) {
+  const typeEl = document.getElementById('so-special-op-type') as HTMLInputElement;
+  if (typeEl) typeEl.value = opType;
+  window.soOnSpecialOpChange();
+};
+
 window.soOnSpecialOpChange = function() {
-  const typeEl = document.getElementById('so-special-op-type') as HTMLSelectElement;
+  const typeEl = document.getElementById('so-special-op-type') as HTMLInputElement | HTMLSelectElement;
   const opType = typeEl ? typeEl.value : 'standard';
   const badge = document.getElementById('so-special-op-badge');
-  const hint = document.getElementById('so-special-op-hint');
   const container = document.getElementById('so-special-op-container');
   const chevron = document.getElementById('so-special-op-chevron');
 
@@ -1640,6 +1664,18 @@ window.soOnSpecialOpChange = function() {
   if (secMandate) secMandate.style.display = opType === 'mandate' ? 'block' : 'none';
   if (secContingency) secContingency.style.display = opType === 'contingency' ? 'block' : 'none';
   if (secAiu) secAiu.style.display = opType === 'aiu' ? 'block' : 'none';
+
+  document.querySelectorAll('.so-op-pill').forEach((btn: any) => {
+    const isActive = btn.dataset.op === opType;
+    btn.className = isActive
+      ? 'so-op-pill inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-xs cursor-pointer transition-all'
+      : 'so-op-pill inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 cursor-pointer transition-all';
+  });
+
+  // Mostrar/ocultar selector por línea en Mandato
+  document.querySelectorAll('.so-mandate-line-wrap').forEach((el: any) => {
+    el.style.display = opType === 'mandate' ? 'flex' : 'none';
+  });
 
   if (container && container.style.display === 'none') {
     container.style.display = 'block';
@@ -1658,31 +1694,16 @@ window.soOnSpecialOpChange = function() {
     aiu: 'Servicios AIU'
   };
 
-  const hints: Record<string, string> = {
-    standard: 'Operación comercial estándar sin requisitos sectoriales adicionales.',
-    health: 'Facturación electrónica de salud con campos RIPS (Res. 000948/Circular 008).',
-    export: 'Emisión en divisa extranjera con TRM e Incoterms (Tipo 8).',
-    mandate: 'Facturación a nombre de un tercero mandante (Operación 3).',
-    contingency: 'Legalización de talonario de contingencia por fallas técnicas (Tipo 9).',
-    aiu: 'Servicios AIU (Operación 2): Administración, Imprevistos y Utilidad (IVA solo sobre base gravable).'
-  };
-
   if (badge) {
     badge.textContent = badgeLabels[opType] || 'Estándar';
-    if (opType !== 'standard') {
-      badge.className = 'px-2 py-0.5 rounded-full text-3xs font-extrabold bg-blue-600 text-white uppercase';
-    } else {
-      badge.className = 'px-2 py-0.5 rounded-full text-3xs font-extrabold bg-slate-200 text-slate-700 uppercase';
-    }
-  }
-
-  if (hint) {
-    hint.textContent = hints[opType] || hints.standard;
+    badge.className = opType !== 'standard'
+      ? 'px-2 py-0.5 rounded-full text-3xs font-extrabold bg-blue-600 text-white uppercase'
+      : 'px-2 py-0.5 rounded-full text-3xs font-extrabold bg-slate-200 text-slate-700 uppercase';
   }
 };
 
 window.soGetSpecialOpPayload = function(validate: boolean = false): string {
-  const typeEl = document.getElementById('so-special-op-type') as HTMLSelectElement;
+  const typeEl = document.getElementById('so-special-op-type') as HTMLInputElement | HTMLSelectElement;
   const opType = typeEl ? typeEl.value : 'standard';
   if (!opType || opType === 'standard') return '';
 
@@ -1703,7 +1724,7 @@ window.soGetSpecialOpPayload = function(validate: boolean = false): string {
     const patientLastName = (document.getElementById('so-health-patient-lastname') as HTMLInputElement)?.value?.trim() || '';
 
     if (validate && !patientDocNum) {
-      throw new Error('Para Factura Sector Salud debes ingresar el número de identificación del paciente/usuario.');
+      throw new Error('Para Factura Sector Salud debes ingresar el número de identificación del paciente.');
     }
 
     specialData = {
@@ -1728,7 +1749,7 @@ window.soGetSpecialOpPayload = function(validate: boolean = false): string {
     const countryId = (document.getElementById('so-export-country') as HTMLSelectElement)?.value || '239';
 
     if (validate && trm <= 0) {
-      throw new Error('Para Factura de Exportación debes ingresar una Tasa de Cambio (TRM) válida mayor a cero.');
+      throw new Error('Para Factura de Exportación debes ingresar una TRM válida mayor a cero.');
     }
 
     specialData = {
@@ -1740,9 +1761,16 @@ window.soGetSpecialOpPayload = function(validate: boolean = false): string {
     };
   } else if (opType === 'mandate') {
     const mandanteNit = (document.getElementById('so-mandate-nit') as HTMLInputElement)?.value?.trim() || '';
-    const mandanteDv = (document.getElementById('so-mandate-dv') as HTMLInputElement)?.value?.trim() || '';
+    const mandanteDv = (document.getElementById('so-mandate-dv') as HTMLInputElement)?.value?.trim() || (window as any).soCalcDianDv(mandanteNit);
     const mandanteName = (document.getElementById('so-mandate-name') as HTMLInputElement)?.value?.trim() || '';
     const incomeCode = (document.getElementById('so-mandate-income-code') as HTMLSelectElement)?.value || '1';
+    const contractNumber = (document.getElementById('so-mandate-contract-num') as HTMLInputElement)?.value?.trim() || '';
+    const contractDate = (document.getElementById('so-mandate-contract-date') as HTMLInputElement)?.value || '';
+    const lineCodes: string[] = [];
+    document.querySelectorAll('#so-lines-body tr').forEach((tr: any) => {
+      const sel = tr.querySelector('.so-mandate-line-code') as HTMLSelectElement;
+      lineCodes.push(sel ? sel.value : incomeCode);
+    });
 
     if (validate && !mandanteNit) {
       throw new Error('Para Facturación por Mandato debes ingresar el NIT del mandante.');
@@ -1753,16 +1781,33 @@ window.soGetSpecialOpPayload = function(validate: boolean = false): string {
       mandanteNit,
       mandanteDv,
       mandanteName,
-      incomeCode
+      incomeCode,
+      contractNumber,
+      contractDate,
+      lineCodes
     };
   } else if (opType === 'aiu') {
     const contractObject = (document.getElementById('so-aiu-contract') as HTMLInputElement)?.value?.trim() || '';
+    const contractNumber = (document.getElementById('so-aiu-contract-num') as HTMLInputElement)?.value?.trim() || '';
+    const contractDate = (document.getElementById('so-aiu-contract-date') as HTMLInputElement)?.value || '';
+    const workType = (document.getElementById('so-aiu-work-type') as HTMLInputElement)?.value?.trim() || '';
+    const pctA = parseFloat((document.getElementById('so-aiu-pct-a') as HTMLInputElement)?.value || '0') || 0;
+    const pctI = parseFloat((document.getElementById('so-aiu-pct-i') as HTMLInputElement)?.value || '0') || 0;
+    const pctU = parseFloat((document.getElementById('so-aiu-pct-u') as HTMLInputElement)?.value || '0') || 0;
+    const baseCost = parseFloat((document.getElementById('so-aiu-base-cost') as HTMLInputElement)?.value || '0') || 0;
     if (validate && !contractObject) {
-      throw new Error('Para Factura AIU debes ingresar el objeto del contrato de servicios AIU.');
+      throw new Error('Para Factura AIU debes ingresar el objeto del contrato.');
     }
     specialData = {
       type: 'aiu',
-      contractObject
+      contractObject,
+      contractNumber,
+      contractDate,
+      workType,
+      pctA,
+      pctI,
+      pctU,
+      baseCost
     };
   } else if (opType === 'contingency') {
     const contingencyDate = (document.getElementById('so-contingency-date') as HTMLInputElement)?.value || '';
@@ -2736,38 +2781,33 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
                 <i class="fas fa-file-shield"></i>
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs font-bold text-slate-800">Tipo de Operación DIAN Especial</span>
+                <span class="text-xs font-bold text-slate-800">Tipo de Operación</span>
                 <span id="so-special-op-badge" class="px-2 py-0.5 rounded-full text-3xs font-extrabold ${initialSpecialOp.type !== 'standard' ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'} uppercase">
-                  ${initialSpecialOp.type === 'health' ? 'Sector Salud' : (initialSpecialOp.type === 'export' ? 'Exportación' : (initialSpecialOp.type === 'mandate' ? 'Mandato' : (initialSpecialOp.type === 'contingency' ? 'Contingencia' : 'Estándar')))}
+                  ${initialSpecialOp.type === 'health' ? 'Sector Salud' : (initialSpecialOp.type === 'export' ? 'Exportación' : (initialSpecialOp.type === 'mandate' ? 'Mandato' : (initialSpecialOp.type === 'contingency' ? 'Contingencia' : (initialSpecialOp.type === 'aiu' ? 'Servicios AIU' : 'Estándar'))))}
                 </span>
               </div>
             </div>
             <div class="flex items-center gap-2">
-              <span class="text-3xs text-slate-400">Clic para Salud, Exportación o Contingencia</span>
+              <span class="text-3xs text-slate-400">Estándar, AIU, Mandato, Salud, Exportación</span>
               <i id="so-special-op-chevron" class="fas ${initialSpecialOp.type !== 'standard' ? 'fa-chevron-up' : 'fa-chevron-down'} text-slate-400 text-xs transition-transform duration-200"></i>
             </div>
           </div>
 
           <div id="so-special-op-container" style="display:${initialSpecialOp.type !== 'standard' ? 'block' : 'none'};" class="mt-3 pt-3 border-t border-slate-200 space-y-3">
-            <!-- Selector principal de tipo -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label class="so-hdr-label font-bold text-slate-700">Régimen / Tipo de Documento DIAN</label>
-                <select id="so-special-op-type" class="form-input so-compact-inp text-xs font-bold" onchange="window.soOnSpecialOpChange()">
-                  <option value="standard" ${initialSpecialOp.type === 'standard' ? 'selected' : ''}>1. Estándar (Venta Comercial Nacional)</option>
-                  <option value="health" ${initialSpecialOp.type === 'health' ? 'selected' : ''}>2. Sector Salud (IPS / RIPS — Res. 000948 de 2026)</option>
-                  <option value="export" ${initialSpecialOp.type === 'export' ? 'selected' : ''}>3. Factura de Exportación (Venta al Exterior / Divisas)</option>
-                  <option value="mandate" ${initialSpecialOp.type === 'mandate' ? 'selected' : ''}>4. Facturación por Mandato / Intermediación</option>
-                  <option value="contingency" ${initialSpecialOp.type === 'contingency' ? 'selected' : ''}>5. Factura de Contingencia DIAN (Tipo 03)</option>
-                  <option value="aiu" ${initialSpecialOp.type === 'aiu' ? 'selected' : ''}>6. Servicios AIU (Administración, Imprevistos, Utilidad)</option>
-                </select>
-              </div>
-              <div class="flex items-center text-xs text-slate-600 bg-white p-2 rounded-lg border border-slate-200">
-                <i class="fas fa-info-circle text-blue-500 mr-2 text-sm flex-shrink-0"></i>
-                <span id="so-special-op-hint">
-                  ${initialSpecialOp.type === 'health' ? 'Facturación electrónica de salud con campos RIPS (Res. 000948/Circular 008).' : (initialSpecialOp.type === 'export' ? 'Emisión en divisa extranjera con TRM e Incoterms (Tipo 8).' : (initialSpecialOp.type === 'mandate' ? 'Facturación a nombre de un tercero mandante (Operación 3).' : (initialSpecialOp.type === 'contingency' ? 'Legalización de talonario de contingencia por fallas técnicas (Tipo 9).' : 'Operación comercial estándar sin requisitos sectoriales adicionales.')))}
-                </span>
-              </div>
+            <!-- Selector visual compacto por pills -->
+            <input type="hidden" id="so-special-op-type" value="${(window as any).esc(initialSpecialOp.type || 'standard')}">
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${[
+                { id: 'standard', icon: 'fa-file-invoice', label: 'Estándar', tip: 'Venta comercial nacional estándar' },
+                { id: 'aiu', icon: 'fa-percent', label: 'AIU', tip: 'Servicios AIU (IVA sobre utilidad / base gravable)' },
+                { id: 'mandate', icon: 'fa-handshake', label: 'Mandato', tip: 'Facturación por cuenta de un tercero mandante' },
+                { id: 'health', icon: 'fa-hospital', label: 'Salud', tip: 'Sector Salud (IPS / RIPS)' },
+                { id: 'export', icon: 'fa-globe-americas', label: 'Exportación', tip: 'Venta al exterior en divisa e Incoterm' },
+                { id: 'contingency', icon: 'fa-triangle-exclamation', label: 'Contingencia', tip: 'Legalización de talonario por contingencia' },
+              ].map(op => {
+                const active = (initialSpecialOp.type || 'standard') === op.id;
+                return `<button type="button" data-op="${op.id}" title="${op.tip}" onclick="window.soSelectSpecialOp('${op.id}')" class="so-op-pill inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs ${active ? 'font-bold bg-blue-600 text-white shadow-xs' : 'font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'} cursor-pointer transition-all"><i class="fas ${op.icon} text-[11px]"></i><span>${op.label}</span></button>`;
+              }).join('')}
             </div>
 
             <!-- 1. CAMPOS SECTOR SALUD -->
@@ -2905,45 +2945,95 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
 
             <!-- 3. CAMPOS MANDATO -->
             <div id="so-sec-mandate" class="p-3 bg-white rounded-lg border border-purple-200 space-y-2.5" style="display:${initialSpecialOp.type === 'mandate' ? 'block' : 'none'};">
-              <div class="flex items-center gap-1.5 text-xs font-bold text-purple-800">
-                <i class="fas fa-handshake text-purple-600"></i>
-                <span>Facturación por Mandato / Intermediación Comercial</span>
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-1.5 text-xs font-bold text-purple-800">
+                  <i class="fas fa-handshake text-purple-600"></i>
+                  <span>Mandato</span>
+                  <span class="text-slate-400 cursor-help" title="Operación por cuenta de un tercero mandante (Art. 1.6.1.4.9 Dto. 1625/2016). Puedes diferenciar por línea si el ingreso es del Mandante o Propio."><i class="fas fa-circle-question"></i></span>
+                </div>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-                <div>
-                  <label class="so-hdr-label">NIT del Mandante (Dueño mercancía)</label>
-                  <input id="so-mandate-nit" class="form-input so-compact-inp text-xs font-mono" placeholder="NIT sin guión ni DV" value="${(window as any).esc(initialSpecialOp.mandanteNit || '')}">
+              <div class="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
+                <div class="sm:col-span-2 relative">
+                  <label class="so-hdr-label">Buscar Tercero Mandante</label>
+                  <input id="so-mandate-search" class="form-input so-compact-inp text-xs" autocomplete="off" placeholder="Buscar por NIT o nombre...">
+                  <div id="so-mandate-results" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:180px;overflow:auto;background:#fff;border:1px solid #E5E7EB;border-radius:10px;box-shadow:0 10px 25px rgba(0,0,0,.12);z-index:45"></div>
                 </div>
                 <div>
-                  <label class="so-hdr-label">Dígito Verificación (DV)</label>
-                  <input id="so-mandate-dv" class="form-input so-compact-inp text-xs font-mono w-16" placeholder="0-9" maxlength="1" value="${(window as any).esc(initialSpecialOp.mandanteDv || '')}">
+                  <label class="so-hdr-label">NIT Mandante <span class="text-red-500">*</span></label>
+                  <input id="so-mandate-nit" class="form-input so-compact-inp text-xs font-mono" placeholder="NIT sin DV" oninput="window.soOnMandateNitInput()" value="${(window as any).esc(initialSpecialOp.mandanteNit || '')}">
                 </div>
                 <div>
-                  <label class="so-hdr-label">Razón Social del Mandante</label>
-                  <input id="so-mandate-name" class="form-input so-compact-inp text-xs" placeholder="Nombre o Razón Social completa" value="${(window as any).esc(initialSpecialOp.mandanteName || '')}">
+                  <label class="so-hdr-label">DV (Auto)</label>
+                  <input id="so-mandate-dv" class="form-input so-compact-inp text-xs font-mono text-center font-bold bg-slate-50" placeholder="0" maxlength="1" value="${(window as any).esc(initialSpecialOp.mandanteDv || '')}">
                 </div>
-                <div>
-                  <label class="so-hdr-label">Tipo Ingreso Mandato (MATIAS)</label>
+                <div class="sm:col-span-2">
+                  <label class="so-hdr-label">Razón Social Mandante</label>
+                  <input id="so-mandate-name" class="form-input so-compact-inp text-xs" placeholder="Nombre o Razón Social" value="${(window as any).esc(initialSpecialOp.mandanteName || '')}">
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="so-hdr-label">Ingreso por defecto</label>
                   <select id="so-mandate-income-code" class="form-input so-compact-inp text-xs">
-                    <option value="1" ${(initialSpecialOp.incomeCode || '1') === '1' ? 'selected' : ''}>1 — Ingresos recibidos para terceros</option>
-                    <option value="0" ${initialSpecialOp.incomeCode === '0' ? 'selected' : ''}>0 — Ingreso propio (Mandatario)</option>
+                    <option value="1" ${(initialSpecialOp.incomeCode || '1') === '1' ? 'selected' : ''}>1 — Terceros (Mandante)</option>
+                    <option value="0" ${initialSpecialOp.incomeCode === '0' ? 'selected' : ''}>0 — Propio (Mandatario)</option>
                   </select>
                 </div>
+                <div class="sm:col-span-2">
+                  <label class="so-hdr-label">N.º Contrato Mandato</label>
+                  <input id="so-mandate-contract-num" class="form-input so-compact-inp text-xs font-mono" placeholder="Opcional" value="${(window as any).esc(initialSpecialOp.contractNumber || '')}">
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="so-hdr-label">Fecha Contrato</label>
+                  <input type="date" id="so-mandate-contract-date" class="form-input so-compact-inp text-xs" value="${(window as any).esc(initialSpecialOp.contractDate || '')}">
+                </div>
               </div>
-              <p class="text-3xs text-purple-700 italic">Se asignará operación tipo 3 ante la DIAN, declarando dni, dv y código de ingreso del mandato.</p>
             </div>
 
             <!-- 5. CAMPOS AIU -->
             <div id="so-sec-aiu" class="p-3 bg-white rounded-lg border border-indigo-200 space-y-2.5" style="display:${initialSpecialOp.type === 'aiu' ? 'block' : 'none'};">
-              <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-800">
-                <i class="fas fa-percent text-indigo-600"></i>
-                <span>Factura de Servicios AIU (Operación DIAN 09 / MATIAS ID 2)</span>
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-800">
+                  <i class="fas fa-percent text-indigo-600"></i>
+                  <span>Servicios AIU</span>
+                  <span class="text-slate-400 cursor-help" title="El IVA aplica únicamente sobre la Utilidad (Art. 462-1 E.T.). Puedes liquidar A, I y U automáticamente desde aquí sin usar el módulo de Construcción."><i class="fas fa-circle-question"></i></span>
+                </div>
+                <button type="button" class="btn btn-sm bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-3 py-1 rounded-lg cursor-pointer flex items-center gap-1.5" onclick="window.soCalculateAiuLines()">
+                  <i class="fas fa-calculator"></i> Calcular y Agregar A.I.U.
+                </button>
               </div>
-              <div class="text-xs">
-                <label class="so-hdr-label">Objeto del Contrato AIU</label>
-                <input id="so-aiu-contract" class="form-input so-compact-inp text-xs" placeholder="Ej: Contrato de servicios integrales de aseo y mantenimiento / obra" value="${(window as any).esc(initialSpecialOp.contractObject || '')}">
+              <div class="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
+                <div class="sm:col-span-3">
+                  <label class="so-hdr-label">Objeto del Contrato / Obra <span class="text-red-500">*</span></label>
+                  <input id="so-aiu-contract" class="form-input so-compact-inp text-xs" placeholder="Ej: Mantenimiento locativo / Obra civil" value="${(window as any).esc(initialSpecialOp.contractObject || '')}">
+                </div>
+                <div>
+                  <label class="so-hdr-label">N.º Contrato</label>
+                  <input id="so-aiu-contract-num" class="form-input so-compact-inp text-xs font-mono" placeholder="CTO-001" value="${(window as any).esc(initialSpecialOp.contractNumber || '')}">
+                </div>
+                <div>
+                  <label class="so-hdr-label">Fecha Contrato</label>
+                  <input type="date" id="so-aiu-contract-date" class="form-input so-compact-inp text-xs" value="${(window as any).esc(initialSpecialOp.contractDate || '')}">
+                </div>
+                <div>
+                  <label class="so-hdr-label">Tipo de Obra / Servicio</label>
+                  <input id="so-aiu-work-type" class="form-input so-compact-inp text-xs" placeholder="Obra / Aseo / Vigilancia" value="${(window as any).esc(initialSpecialOp.workType || '')}">
+                </div>
+                <div>
+                  <label class="so-hdr-label">% Admin (A)</label>
+                  <input type="number" id="so-aiu-pct-a" class="form-input so-compact-inp text-xs font-mono text-right" min="0" step="0.1" value="${initialSpecialOp.pctA ?? 10}">
+                </div>
+                <div>
+                  <label class="so-hdr-label">% Imprev. (I)</label>
+                  <input type="number" id="so-aiu-pct-i" class="form-input so-compact-inp text-xs font-mono text-right" min="0" step="0.1" value="${initialSpecialOp.pctI ?? 5}">
+                </div>
+                <div>
+                  <label class="so-hdr-label">% Utilidad (U)</label>
+                  <input type="number" id="so-aiu-pct-u" class="form-input so-compact-inp text-xs font-mono text-right" min="0" step="0.1" value="${initialSpecialOp.pctU ?? 10}">
+                </div>
+                <div class="sm:col-span-3">
+                  <label class="so-hdr-label">Costo Base / Ejecución ($) <span class="text-slate-400 font-normal">(si se deja en 0 toma los ítems actuales)</span></label>
+                  <input type="number" id="so-aiu-base-cost" class="form-input so-compact-inp text-xs font-mono text-right" min="0" step="1" placeholder="0" value="${initialSpecialOp.baseCost || ''}">
+                </div>
               </div>
-              <p class="text-3xs text-indigo-700 italic">Agregue las líneas de Administración, Imprevistos (IVA 0%) y Utilidad (IVA 19%). MATIAS calculará la base gravable únicamente sobre las líneas gravadas.</p>
             </div>
 
             <!-- 4. CAMPOS CONTINGENCIA -->
@@ -3172,6 +3262,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
     const tabTitle = invoiceId ? 'Editar Factura' : (noteConfig ? `Ajuste (${noteConfig.type})` : 'Nueva Factura de Venta');
     (window as any).openDocumentTab(tabKey, tabTitle, 'fa-receipt', formHtml, footer, () => {
       initSoSupplierSearch();
+  if (typeof (window as any).initSoMandateSearch === 'function') (window as any).initSoMandateSearch();
     });
   } else {
     (window as any).openModal(invoiceId ? 'Editar Factura de Venta' : 'Nueva Factura de Venta', formHtml, footer, true);
@@ -3228,6 +3319,149 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
       itemSelector: 'button',
     });
   }
+
+  (window as any).initSoMandateSearch = function() {
+    const input = document.getElementById('so-mandate-search') as HTMLInputElement;
+    const results = document.getElementById('so-mandate-results');
+    if (!input || !results) return;
+
+    const performSearch = (val: string) => {
+      const query = val.toLowerCase().trim();
+      const filtered = !query
+        ? customers.slice(0, 30)
+        : customers.filter((c: any) => `${c.name} ${c.doc_number} ${c.nit}`.toLowerCase().includes(query)).slice(0, 30);
+
+      if (!filtered.length) {
+        results.innerHTML = '<div class="px-3 py-2 text-xs text-gray-400">Sin coincidencias</div>';
+        return;
+      }
+
+      results.innerHTML = filtered.map((c: any) => `
+        <button type="button" class="w-full text-left px-3 py-2 text-xs border-none bg-white hover:bg-purple-50 cursor-pointer block"
+                onclick="window.soSelectMandateThirdParty('${(window as any).esc(c.id)}')">
+          <div class="font-bold text-gray-800">${(window as any).esc(c.name)}</div>
+          <div class="text-[10px] text-gray-500">Doc: ${c.doc_number || c.nit || 'S/N'}</div>
+        </button>
+      `).join('');
+    };
+
+    input.addEventListener('focus', () => { performSearch(input.value); results.style.display = 'block'; });
+    input.addEventListener('input', () => { performSearch(input.value); results.style.display = 'block'; });
+    input.addEventListener('blur', () => { setTimeout(() => { results.style.display = 'none'; }, 200); });
+
+    (window as any).initKeyboardAutocomplete({
+      input,
+      results,
+      itemSelector: 'button',
+    });
+  };
+
+  (window as any).soSelectMandateThirdParty = function(id: string) {
+    const tp = customers.find((c: any) => c.id === id);
+    if (!tp) return;
+    const rawDoc = String(tp.doc_number || tp.nit || '').split('-')[0].replace(/[^0-9]/g, '');
+    const dv = tp.dv ? String(tp.dv) : (window as any).soCalcDianDv(rawDoc);
+    const nitEl = document.getElementById('so-mandate-nit') as HTMLInputElement;
+    const dvEl = document.getElementById('so-mandate-dv') as HTMLInputElement;
+    const nameEl = document.getElementById('so-mandate-name') as HTMLInputElement;
+    const searchEl = document.getElementById('so-mandate-search') as HTMLInputElement;
+    if (nitEl) nitEl.value = rawDoc;
+    if (dvEl) dvEl.value = dv;
+    if (nameEl) nameEl.value = tp.name || '';
+    if (searchEl) searchEl.value = `${rawDoc}${dv ? '-' + dv : ''} - ${tp.name || ''}`;
+  };
+
+  (window as any).soCalculateAiuLines = async function() {
+    const pctA = parseFloat((document.getElementById('so-aiu-pct-a') as HTMLInputElement)?.value || '0') || 0;
+    const pctI = parseFloat((document.getElementById('so-aiu-pct-i') as HTMLInputElement)?.value || '0') || 0;
+    const pctU = parseFloat((document.getElementById('so-aiu-pct-u') as HTMLInputElement)?.value || '0') || 0;
+    const baseInputEl = document.getElementById('so-aiu-base-cost') as HTMLInputElement;
+    let baseCost = parseFloat(baseInputEl?.value || '0') || 0;
+
+    const isAiuFeeDesc = (txt: string) => {
+      const s = String(txt || '').toLowerCase();
+      return s.includes('administraci') || s.includes('imprevisto') || s.includes('utilidad');
+    };
+
+    // Si baseCost es 0, sumar los ítems base actuales de la tabla
+    const existingBaseRows: any[] = [];
+    const oldFeeRows: any[] = [];
+    document.querySelectorAll('#so-lines-body tr').forEach((tr: any) => {
+      const rIdx = tr.id.replace('so-row-', '');
+      const nameTxt = (tr.querySelector('.so-prod-name')?.textContent || '').trim();
+      const commentTxt = (document.getElementById(`sol-comment-${rIdx}`) as HTMLInputElement)?.value || '';
+      const qty = parseFloat((document.getElementById(`sol-qty-${rIdx}`) as HTMLInputElement)?.value || '0') || 0;
+      const price = parseFloat((document.getElementById(`sol-price-${rIdx}`) as HTMLInputElement)?.value || '0') || 0;
+      const disc = parseFloat((document.getElementById(`sol-disc-${rIdx}`) as HTMLInputElement)?.value || '0') || 0;
+      if (isAiuFeeDesc(nameTxt) || isAiuFeeDesc(commentTxt)) {
+        oldFeeRows.push(tr);
+      } else if (qty > 0 && price > 0) {
+        existingBaseRows.push({ qty, price, disc });
+      }
+    });
+
+    if (baseCost <= 0) {
+      baseCost = existingBaseRows.reduce((acc, r) => acc + (r.qty * r.price * (1 - r.disc / 100)), 0);
+      if (baseInputEl && baseCost > 0) baseInputEl.value = String(Math.round(baseCost * 100) / 100);
+    }
+
+    if (baseCost <= 0) {
+      (window as any).showToast('Ingresa un Costo Base ($) o agrega primero un ítem base en la factura.', 'warning');
+      return;
+    }
+
+    const svcProd = products.find((p: any) => String(p.type || p.product_type || '').toUpperCase() === 'SERVICIO') || products[0];
+    if (!svcProd) {
+      (window as any).showToast('No hay productos/servicios registrados en el catálogo para generar las líneas AIU.', 'error');
+      return;
+    }
+
+    // Remover líneas previas de A, I, U para recalcular limpio
+    oldFeeRows.forEach(tr => tr.remove());
+
+    // Si no había ningún ítem base en la tabla, agregar la línea de Costo Base (Exento)
+    if (existingBaseRows.length === 0) {
+      await (window as any).addSoInvoiceLine(svcProd, {
+        qty: 1,
+        unit_price: Math.round(baseCost * 100) / 100,
+        iva_rate: 0,
+        discount_pct: 0,
+        comment: 'Costo Directo / Ejecución Servicio Base AIU (Exento)'
+      });
+    }
+
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    if (pctA > 0) {
+      await (window as any).addSoInvoiceLine(svcProd, {
+        qty: 1,
+        unit_price: round2(baseCost * pctA / 100),
+        iva_rate: 0,
+        discount_pct: 0,
+        comment: `Administración (${pctA}%)`
+      });
+    }
+    if (pctI > 0) {
+      await (window as any).addSoInvoiceLine(svcProd, {
+        qty: 1,
+        unit_price: round2(baseCost * pctI / 100),
+        iva_rate: 0,
+        discount_pct: 0,
+        comment: `Imprevistos (${pctI}%)`
+      });
+    }
+    if (pctU > 0) {
+      await (window as any).addSoInvoiceLine(svcProd, {
+        qty: 1,
+        unit_price: round2(baseCost * pctU / 100),
+        iva_rate: 19,
+        discount_pct: 0,
+        comment: `Utilidad (${pctU}% - Base Gravable IVA 19%)`
+      });
+    }
+
+    window.soRecalcLine(0);
+    (window as any).showToast('Líneas AIU calculadas y agregadas correctamente.', 'success');
+  };
 
   (window as any).selectSoSupplier = function(id: string, text: string) {
     const hidden = document.getElementById('so-supplier') as HTMLInputElement;
@@ -3574,6 +3808,7 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
   };
 
   initSoSupplierSearch();
+  if (typeof (window as any).initSoMandateSearch === 'function') (window as any).initSoMandateSearch();
 
   // --- Modal y Gestión de Lote y Estiba en la Línea de Venta ---
   (window as any).soUpdateLineLotBadge = function(idx: number) {
@@ -3981,6 +4216,13 @@ async function openSalesForm(invoiceId: string | null = null, onDone: any = null
           </div>
           <div id="sol-comment-preview-${idx}" class="text-[11px] text-indigo-700 italic truncate max-w-[260px] mt-0.5 ${lineComment ? '' : 'hidden'}" title="${(window as any).esc(lineComment)}">
             <i class="fa-solid fa-quote-left text-[9px] mr-1 text-indigo-400"></i>${(window as any).esc(lineComment)}
+          </div>
+          <div class="so-mandate-line-wrap items-center gap-1.5 mt-1 text-[10px]" style="display:${((document.getElementById('so-special-op-type') as HTMLInputElement)?.value || initialSpecialOp.type) === 'mandate' ? 'flex' : 'none'}">
+            <span class="font-bold text-purple-700"><i class="fas fa-handshake mr-0.5"></i>Ingreso:</span>
+            <select class="so-mandate-line-code form-input py-0 px-1.5 text-[10px] font-semibold border-purple-200 bg-purple-50 text-purple-900 rounded" style="height:20px;width:auto">
+              <option value="1" ${((Array.isArray(initialSpecialOp.lineCodes) && initialSpecialOp.lineCodes[idx - 1] != null ? String(initialSpecialOp.lineCodes[idx - 1]) : String(initialSpecialOp.incomeCode || '1')) === '1') ? 'selected' : ''}>Terceros (Mandante)</option>
+              <option value="0" ${((Array.isArray(initialSpecialOp.lineCodes) && initialSpecialOp.lineCodes[idx - 1] != null ? String(initialSpecialOp.lineCodes[idx - 1]) : String(initialSpecialOp.incomeCode || '1')) === '0') ? 'selected' : ''}>Propio (Mandatario)</option>
+            </select>
           </div>
           <input type="hidden" id="sol-comment-${idx}" value="${(window as any).esc(lineComment)}">
           <input type="hidden" id="sol-prod-id-${idx}" value="${(window as any).esc(productId)}">
@@ -6489,6 +6731,10 @@ window.viewSalesInvoiceDetail = async function(id: string) {
                 </button>
               ` : ''}
               ${inv.status === 'posted' && inv.tx_id ? `
+                <button type="button" class="w-full text-left px-3.5 py-2 text-xs text-blue-700 hover:bg-blue-50 flex items-center gap-2.5 transition-colors font-semibold" onclick="window.checkSalesInvoiceDianStatus('${inv.tx_id}', '${inv.number}')">
+                  <i class="fas fa-arrows-rotate text-blue-600 w-4"></i>
+                  <span>Consultar Estado DIAN</span>
+                </button>
                 <button type="button" class="w-full text-left px-3.5 py-2 text-xs text-gray-700 hover:bg-purple-50 hover:text-purple-900 flex items-center gap-2.5 transition-colors" onclick="window.showDianLogsModal('${inv.tx_id}', '${inv.number}')">
                   <i class="fas fa-list-check text-indigo-600 w-4"></i>
                   <span>Ver Log DIAN</span>
@@ -7019,6 +7265,40 @@ window.revertSalesInvoiceToDraftDirect = function(id: string, number: string) {
   );
 };
 
+(window as any).checkSalesInvoiceDianStatus = async function(txId: string, docNumber: string) {
+  if (!txId) {
+    (window as any).showToast('Este documento no tiene transacción DIAN vinculada.', 'warning');
+    return;
+  }
+  try {
+    (window as any).showToast(`Consultando estado DIAN de ${docNumber || 'documento'}...`, 'info');
+    const res = await (window as any).pb.send('/api/dian/check-status', {
+      method: 'POST',
+      body: JSON.stringify({ txId, documentNumber: docNumber, force: true }),
+      headers: { 'Content-Type': 'application/json' }
+    });
+    if (res && res.success) {
+      if (res.status === 'aceptada') {
+        const cufeStr = res.cufe ? ` (CUFE: ${String(res.cufe).slice(0, 16)}...)` : '';
+        (window as any).showToast(`¡${docNumber} validada/aceptada por la DIAN!${cufeStr}`, 'success', 6000);
+      } else if (res.status === 'rechazada') {
+        (window as any).showToast(`${docNumber} rechazada por DIAN: ${res.dianResponse || 'Rechazada'}`, 'error', 8000);
+      } else {
+        (window as any).showToast(`Estado DIAN de ${docNumber}: ${String(res.status || 'pendiente').toUpperCase()}`, 'info', 5000);
+      }
+      if (typeof (window as any).reloadTab === 'function') {
+        (window as any).reloadTab('ventas');
+      } else {
+        renderVentas();
+      }
+    } else {
+      (window as any).showToast(res?.dianResponse || res?.message || 'No se pudo consultar el estado DIAN.', 'warning');
+    }
+  } catch (err: any) {
+    (window as any).showToast(err?.data?.message || err?.message || 'Error consultando estado DIAN.', 'error');
+  }
+};
+
 window.seeSalesTxDetail = function(txId: string) {
   if (typeof (window as any).seeTxDetail === 'function') {
     (window as any).seeTxDetail(txId);
@@ -7088,6 +7368,10 @@ window.openSoActionMenu = function(e: MouseEvent, invData: any) {
   if (isPosted) {
     if (invData.tx_id) {
       itemsHtml += `
+        <button type="button" class="w-full text-left px-3.5 py-2 text-xs text-blue-700 hover:bg-blue-50 flex items-center gap-2.5 transition-colors font-semibold" onclick="document.getElementById('so-row-action-floating-menu')?.remove(); window.checkSalesInvoiceDianStatus('${invData.tx_id}', '${invData.number}')">
+          <i class="fas fa-arrows-rotate text-blue-600 w-4"></i>
+          <span>Consultar Estado DIAN</span>
+        </button>
         <button type="button" class="w-full text-left px-3.5 py-2 text-xs text-gray-700 hover:bg-purple-50 hover:text-purple-900 flex items-center gap-2.5 transition-colors" onclick="document.getElementById('so-row-action-floating-menu')?.remove(); window.seeSalesTxDetail('${invData.tx_id}')">
           <i class="fas fa-book-open text-purple-600 w-4"></i>
           <span>Ver comprobante contable</span>

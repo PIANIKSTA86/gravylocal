@@ -42,6 +42,13 @@ onBootstrap((e) => {
       colChanged = true;
     }
 
+    // Ampliar límite de pdf_file a 20 MB para soportar facturas con anexos gráficos pesados
+    const pdfField = col.fields.getByName("pdf_file");
+    if (pdfField && (!pdfField.maxSize || pdfField.maxSize < 20971520)) {
+      pdfField.maxSize = 20971520;
+      colChanged = true;
+    }
+
     if (colChanged) {
       $app.save(col);
       console.log("[GRAVY-CDE] Colección electronic_documents actualizada.");
@@ -71,7 +78,7 @@ onBootstrap((e) => {
           { name: "tax_amount", type: "number", required: false, min: 0 },
           { name: "total", type: "number", required: true, min: 0 },
           { name: "xml_file", type: "file", required: false, maxSelect: 1, maxSize: 5242880, mimeTypes: ["text/xml", "application/xml"] },
-          { name: "pdf_file", type: "file", required: false, maxSelect: 1, maxSize: 5242880, mimeTypes: ["application/pdf", "image/*"] },
+          { name: "pdf_file", type: "file", required: false, maxSelect: 1, maxSize: 20971520, mimeTypes: ["application/pdf", "image/*"] },
           { name: "processed", type: "bool", required: false },
           { name: "transaction_id", type: "relation", required: false, collectionId: transactionsId, maxSelect: 1, cascadeDelete: false },
           { name: "hash", type: "text", required: false },

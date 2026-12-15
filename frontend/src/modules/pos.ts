@@ -4159,14 +4159,16 @@ function buildThermalQrAndCufeHtml(einvoiceDoc: any, isAccepted: boolean, invoic
   const centerClass = isPrintMode ? 'class="center" ' : '';
 
   if (cufeVal) {
+    const certAt = einvoiceDoc?.sent_at ? String(einvoiceDoc.sent_at).replace(' ', 'T').slice(0, 19) : '';
     return `
       ${sep}
       <div ${centerClass}style="text-align:center;margin-top:8px">
         <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent('https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=' + cufeVal)}" style="display:inline-block;width:120px;height:120px;" alt="QR DIAN"/>
       </div>
       <div ${centerClass}style="word-break:break-all;text-align:center;margin-top:4px;line-height:1.1">
-        <strong>CUFE / CUDE:</strong><br>${cufeVal}
+        <strong>CUDE:</strong><br>${cufeVal}
       </div>
+      ${certAt ? `<div ${centerClass}style="text-align:center;margin-top:3px;font-size:10px">Fecha de certificación: ${certAt}</div>` : ''}
     `;
   }
 
@@ -4229,9 +4231,9 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
     }
 
     const isAccepted = einvoiceDoc && einvoiceDoc.status === 'aceptada';
-    const rawTitle = docType === 'FV'
+    const rawTitle = (docType === 'FV' || docType === 'POS')
       ? 'FACTURA ELECTRÓNICA DE VENTA'
-      : (posConfig?.special?.ticket_title || 'DOCUMENTO EQUIVALENTE ELECTRÓNICO POS\n(Tiquete de máquina registradora con sistema P.O.S.)');
+      : (posConfig?.special?.ticket_title || 'FACTURA ELECTRÓNICA DE VENTA');
     const title = (window as any).esc(rawTitle).replace(/\n/g, '<br>');
 
     let clientName = inv.expand?.customer_id?.name || 'Consumidor Final';
@@ -4283,12 +4285,22 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
         const rDate = resolution.resolution_date ? resolution.resolution_date.slice(0, 10) : '—';
         const eDate = resolution.expiration_date ? resolution.expiration_date.slice(0, 10) : '—';
         const rPrefix = resolution.prefix ? resolution.prefix + ' ' : '';
-        const docLabel = resolution.document_type === 'FV' ? 'Resolución Facturación Electrónica' : 'Autorización Facturación POS';
+        const docLabel = resolution.document_type === 'FV' ? 'Autorización Numeración Facturación' : 'Autorización Numeración Facturación POS';
+        let monthsStr = '';
+        if (resolution.resolution_date && resolution.expiration_date) {
+          try {
+            const d1 = new Date(rDate);
+            const d2 = new Date(eDate);
+            const m = (d2.getFullYear() - d1.getFullYear()) * 12 + (d2.getMonth() - d1.getMonth());
+            if (m > 0) monthsStr = ` - ${m} meses`;
+          } catch (_) {}
+        }
         resolutionInfoHtml = `
           <div class="text-center" style="margin-top:4px;line-height:1.2">
             ${docLabel} No. ${resolution.resolution_number}<br>
-            Fecha Res: ${rDate} | Vigencia hasta: ${eDate}<br>
-            Rango: ${rPrefix}${resolution.number_from} al ${rPrefix}${resolution.number_to}
+            Vigente desde ${rDate} hasta ${eDate}${monthsStr}<br>
+            Numeración: AUTORIZADA<br>
+            Prefijo ${rPrefix}del ${resolution.number_from} al ${resolution.number_to}
           </div>
         `;
       }
@@ -4324,7 +4336,7 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
       if (bagAmt > 0) {
         totalBagCount += Number(l.qty || 1);
         totalBagTax += bagAmt;
-      } else {
+      } else if (!(incAmt > 0 || incRate > 0)) {
         if (!taxGroups[rate]) taxGroups[rate] = { base: 0, tax: 0 };
         taxGroups[rate].base += Number(l.subtotal || 0);
         taxGroups[rate].tax += Number(l.iva_amount || 0);
@@ -4362,9 +4374,10 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
     `;
     for (const rate of Object.keys(taxGroups).map(Number).sort((a,b)=>a-b)) {
       const g = taxGroups[rate];
+      const lbl = rate === 0 ? 'Vta Exc (0%)' : `Vta ${rate}%`;
       taxBreakdownHtml += `
         <div style="display:flex;justify-content:space-between">
-          <span style="width:34%">IVA ${rate}%</span>
+          <span style="width:34%">${lbl}</span>
           <span style="width:33%;text-align:right">${(window as any).fmt(g.base)}</span>
           <span style="width:33%;text-align:right">${(window as any).fmt(g.tax)}</span>
         </div>
@@ -4467,12 +4480,13 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
           <div class="text-center" style="font-weight:bold;line-height:1.2">${title}</div>
           <div class="text-center" style="font-weight:bold">${inv.number}</div>
           <div>================================</div>
-          <div>Fecha Emisión: ${(window as any).fmtDate(inv.date)} ${((einvoiceDoc?.sent_at || inv.created || '').slice(11, 16) || (window as any).nowStr().slice(11, 16))}</div>
-          <div>Cajero: ${(window as any).esc(inv.expand?.pos_shift_id?.expand?.user_id?.name || (window as any).pb.currentUser?.name || 'Cajero POS')} | Caja: ${(window as any).esc(inv.expand?.pos_shift_id?.expand?.pos_register_id?.name || 'Principal')}</div>
+          <div>Fecha Emisión: ${(window as any).fmtDate(inv.date)} ${((einvoiceDoc?.sent_at || inv.created || '').slice(11, 16) || (window as any).nowStr().slice(11, 16))} | ${inv.payment_form === '2' || inv.payment_method === 'CREDITO' ? 'CRÉDITO' : 'CONTADO'}</div>
+          <div>Caja: ${(window as any).esc(inv.expand?.pos_shift_id?.expand?.pos_register_id?.name || 'Principal')} | Turno: ${(window as any).esc(inv.expand?.pos_shift_id?.shift_number || (inv.pos_shift_id ? String(inv.pos_shift_id).slice(-6).toUpperCase() : '—'))}</div>
+          <div>Cajero: ${(window as any).esc(inv.expand?.pos_shift_id?.expand?.user_id?.name || (window as any).pb.currentUser?.name || 'Cajero POS')}</div>
           <div>Cliente: ${(window as any).esc(clientName)}</div>
           <div>NIT/C.C: ${clientDoc}</div>
           <div>================================</div>
-          <div style="font-weight:bold;display:flex;justify-content:space-between"><span>DETALLE</span><span>TOTAL</span></div>
+          <div style="font-weight:bold;display:flex;justify-content:space-between"><span>REG DETALLE</span><span>TOTAL</span></div>
           <div>--------------------------------</div>
           ${lines.map((l: any, idx: number) => {
             const mLine = metaLinesMap[idx] || {};
@@ -4480,32 +4494,37 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
             const bagAmt = Number(l.bag_tax_amount || mLine.bagTaxAmount || 0);
             const unitOrigPrice = includesIva ? Math.round(l.unit_price * (1 + (l.iva_rate || 0) / 100) * 100) / 100 : l.unit_price;
             const lineTaxLbl = bagAmt > 0 ? `Bolsa Nominal: ${(window as any).fmt(bagAmt)}` : (incRate > 0 ? `INC: ${incRate}%` : `IVA: ${l.iva_rate ?? 0}%`);
+            const rawU = String(l.expand?.product_id?.unit || '94').toUpperCase();
+            const unitLbl = (rawU === '94' || rawU === 'EA' || rawU === 'UND') ? 'UN' : (rawU === 'KGM' || rawU === 'KG') ? 'kg' : (rawU === 'GRM' || rawU === 'GR') ? 'gr' : rawU;
+            const regNo = String(idx + 1).padStart(3, '0');
             return `
               <div style="margin-bottom:4px">
-                <div style="font-weight:bold">${(window as any).esc(l.expand?.product_id?.name || l.description)}</div>
+                <div style="font-weight:bold">${regNo} ${(window as any).esc(l.expand?.product_id?.name || l.description)}</div>
                 <div style="color:#000;">Cód: ${(window as any).esc(l.expand?.product_id?.code || '—')} | ${lineTaxLbl}</div>
                 <div style="display:flex;justify-content:space-between">
-                  <span>${(window as any).fmtN(l.qty)} ${(window as any).esc(l.expand?.product_id?.unit || 'Und')} x ${(window as any).fmt(unitOrigPrice)}${l.discount_pct > 0 ? ` (Desc. ${l.discount_pct}%)` : ''}</span>
+                  <span>${(window as any).fmtN(l.qty)} ${unitLbl} x ${(window as any).fmt(unitOrigPrice)}${l.discount_pct > 0 ? ` (Desc. ${l.discount_pct}%)` : ''}</span>
                   <span>${(window as any).fmt(l.total)}</span>
                 </div>
               </div>
             `;
           }).join('')}
           <div>--------------------------------</div>
-          <div style="display:flex;justify-content:space-between"><span>Subtotal:</span><span>${(window as any).fmt(inv.subtotal || 0)}</span></div>
-          ${totalLineDiscounts > 0 ? `<div style="display:flex;justify-content:space-between;color:#10b981"><span>Ahorro Promos:</span><span>-${(window as any).fmt(totalLineDiscounts)}</span></div>` : ''}
+          ${totalLineDiscounts > 0 ? `<div style="display:flex;justify-content:space-between"><span>Subtotal Bruto:</span><span>${(window as any).fmt((inv.subtotal || 0) + totalLineDiscounts)}</span></div><div style="display:flex;justify-content:space-between;color:#10b981"><span>Dscto Promoción:</span><span>-${(window as any).fmt(totalLineDiscounts)}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between"><span>TOTAL SIN IVA:</span><span>${(window as any).fmt(inv.subtotal || 0)}</span></div>
           ${inv.discount_amount > 0 ? `<div style="display:flex;justify-content:space-between;color:#dc2626"><span>Descuento Gral:</span><span>-${(window as any).fmt(inv.discount_amount)}</span></div>` : ''}
           ${inv.freight_amount > 0 ? `<div style="display:flex;justify-content:space-between;color:#059669"><span>Flete:</span><span>+${(window as any).fmt(inv.freight_amount)}</span></div>` : ''}
           <div style="display:flex;justify-content:space-between"><span>IVA:</span><span>${(window as any).fmt(inv.iva_total || 0)}</span></div>
-          ${(posTaxMeta?.incTotal > 0) ? `<div style="display:flex;justify-content:space-between"><span>INC (Impoconsumo):</span><span>${(window as any).fmt(posTaxMeta.incTotal)}</span></div>` : ''}
+          ${(posTaxMeta?.incTotal > 0) ? `<div style="display:flex;justify-content:space-between"><span>IMPOCONSUMO:</span><span>${(window as any).fmt(posTaxMeta.incTotal)}</span></div>` : ''}
           ${totalBagTax > 0 ? `<div style="display:flex;justify-content:space-between"><span>Imp. Bolsas:</span><span>${(window as any).fmt(totalBagTax)}</span></div>` : ''}
           ${totalOtherTax > 0 ? `<div style="display:flex;justify-content:space-between"><span>ICUI / IBUA:</span><span>${(window as any).fmt(totalOtherTax)}</span></div>` : ''}
           ${(inv.ret_total > 0) ? `<div style="display:flex;justify-content:space-between;color:#dc2626"><span>Retenciones:</span><span>-${(window as any).fmt(inv.ret_total)}</span></div>` : ''}
           <div style="display:flex;justify-content:space-between;font-weight:bold;"><span>TOTAL:</span><span>${(window as any).fmt(inv.payable_total ?? inv.total ?? 0)}</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#333"><span>Total Registros:</span><span>${String(lines.length).padStart(4, '0')}</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#333"><span>Total Cantidades:</span><span>${lines.reduce((a: number, l: any) => a + Number(l.qty || 0), 0).toFixed(3)}</span></div>
           ${taxBreakdownHtml}
           <div>================================</div>
           <div style="display:flex;justify-content:space-between"><span>Forma Pago:</span><span>${inv.payment_form === '2' || inv.payment_method === 'CREDITO' ? `Crédito (Vence ${inv.due_date || inv.date})` : 'Contado'}</span></div>
-          <div style="display:flex;justify-content:space-between"><span>Medio Pago:</span><span>${inv.payment_method}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>Medio Pago:</span><span>${inv.payment_dian_code || '10'} ${inv.payment_method}</span></div>
           ${splitHtml}
           ${(inv.payment_method === 'EFECTIVO' || (inv.payment_method === 'MIXTO' && receivedCash > 0)) ? `
             <div style="display:flex;justify-content:space-between"><span>Recibido:</span><span>${(window as any).fmt(receivedCash)}</span></div>
@@ -4518,7 +4537,9 @@ window.showThermalTicketReceipt = async function(invoiceId: string, receivedCash
           ${resolutionDesc ? `<div class="text-center">${resolutionDesc}</div>` : ''}
           ${resolutionInfoHtml}
           <div class="text-center" style="margin-top:6px">
-            Software: ${(window as any).esc(posConfig?.special?.software_manufacturer_name || 'GRAVY POS')} | Fabricante: ${(window as any).esc(posConfig?.special?.software_manufacturer_company || 'GRAVY TECH SAS')}
+            Software: ${(window as any).esc(posConfig?.special?.software_manufacturer_name || 'GRAVY POS')}<br>
+            Fabricante: ${(window as any).esc(posConfig?.special?.software_manufacturer_company || 'JULIAN ESPINOSA ARRUBLA')} (NIT ${(window as any).esc(posConfig?.special?.software_manufacturer_nit || '1130636393-2')})<br>
+            Proveedor Tecnológico (Software Propio): ${(window as any).esc(compName)} NIT ${(window as any).esc(compNit)}
           </div>
           ${qrAndCufeHtml}
         </div>
@@ -4673,9 +4694,9 @@ window.printThermalReceipt = async function(invoiceId: string, receivedCash: num
     }
 
     const isAccepted = einvoiceDoc && einvoiceDoc.status === 'aceptada';
-    const rawTitle = docType === 'FV'
+    const rawTitle = (docType === 'FV' || docType === 'POS')
       ? 'FACTURA ELECTRÓNICA DE VENTA'
-      : (posConfig?.special?.ticket_title || 'DOCUMENTO EQUIVALENTE ELECTRÓNICO POS\n(Tiquete de máquina registradora con sistema P.O.S.)');
+      : (posConfig?.special?.ticket_title || 'FACTURA ELECTRÓNICA DE VENTA');
     const title = (window as any).esc(rawTitle).replace(/\n/g, '<br>');
 
     let clientName = inv.expand?.customer_id?.name || 'Consumidor Final';

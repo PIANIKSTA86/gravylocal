@@ -96,6 +96,7 @@ async function renderCostCenters(c: HTMLElement) {
                 <td>${r.active ? '<span class="badge badge-green">Activo</span>' : '<span class="badge badge-gray">Inactivo</span>'}</td>
                 <td>
                   <div class="flex gap-2">
+                    <button class="btn btn-outline btn-sm" onclick="viewCostCenter('${esc(r.id)}')" title="Ver detalle (Solo lectura)"><i class="fas fa-eye"></i></button>
                     ${can('canWrite') ? `<button class="btn btn-outline btn-sm" onclick="editCostCenter('${esc(r.id)}')" title="Editar"><i class="fas fa-pen"></i></button>` : ''}
                     ${can('canDelete') ? `
                       <button class="btn btn-outline btn-sm" onclick="toggleCostCenter('${esc(r.id)}', ${r.active ? 'false' : 'true'})" title="${r.active ? 'Inactivar' : 'Activar'}" style="color:#D97706;border-color:#F59E0B">
@@ -138,7 +139,8 @@ async function renderCostCenters(c: HTMLElement) {
   }
 }
 
-async function openCostCenterForm(id?: string) {
+async function openCostCenterForm(id?: string, readOnly: boolean = false) {
+  if (!readOnly && !can('canWrite')) return showToast('No tienes permisos para gestionar centros de costo', 'error');
   let cc: any = null;
   if (id) {
     try {
@@ -155,9 +157,10 @@ async function openCostCenterForm(id?: string) {
     if (id) parents = parents.filter(p => p.id !== id);
   } catch (_) {}
 
-  const title = id ? 'Editar Centro de Costo' : 'Nuevo Centro de Costo';
+  const title = readOnly ? `Ver Centro de Costo: ${esc(cc?.code || '')}` : (id ? 'Editar Centro de Costo' : 'Nuevo Centro de Costo');
 
   const bodyHtml = `
+  ${readOnly ? `<div class="flex items-center gap-2 px-3 py-2 mb-3 rounded-lg border text-xs font-semibold" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF;"><i class="fas fa-eye"></i><span>Modo Consulta (Solo Lectura)</span></div>` : ''}
   <form id="cc-form" class="space-y-4">
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="form-group">
@@ -191,7 +194,9 @@ async function openCostCenterForm(id?: string) {
     </div>
   </form>`;
 
-  const footerHtml = `
+  const footerHtml = readOnly
+    ? `<button class="btn btn-outline" id="btn-cc-cancel">Cerrar</button>`
+    : `
     <button class="btn btn-outline" id="btn-cc-cancel">Cancelar</button>
     <button class="btn btn-primary" id="btn-cc-save"><i class="fas fa-check mr-1.5"></i>Guardar</button>
   `;
@@ -199,6 +204,13 @@ async function openCostCenterForm(id?: string) {
   openModal(title, bodyHtml, footerHtml, true);
 
   $('#btn-cc-cancel')?.addEventListener('click', closeModal);
+  if (readOnly) {
+    document.querySelectorAll('#cc-form input, #cc-form select, #cc-form textarea').forEach((el: any) => {
+      el.disabled = true;
+      el.style.cursor = 'default';
+    });
+    return;
+  }
   $('#btn-cc-save')?.addEventListener('click', async () => {
     const code = ($('#cc-code') as HTMLInputElement)?.value.toUpperCase().trim();
     const name = ($('#cc-name') as HTMLInputElement)?.value.toUpperCase().trim();
@@ -231,6 +243,10 @@ async function openCostCenterForm(id?: string) {
 
 async function editCostCenter(id: string) {
   openCostCenterForm(id);
+}
+
+async function viewCostCenter(id: string) {
+  openCostCenterForm(id, true);
 }
 
 async function toggleCostCenter(id: string, active: boolean) {
@@ -272,5 +288,6 @@ async function deleteCostCenter(id: string) {
 // --- VITE MIGRATION GLOBALS ---
 (window as any).renderCostCenters = renderCostCenters;
 (window as any).editCostCenter = editCostCenter;
+(window as any).viewCostCenter = viewCostCenter;
 (window as any).toggleCostCenter = toggleCostCenter;
 (window as any).deleteCostCenter = deleteCostCenter;

@@ -203,6 +203,10 @@ function sendInvoiceEmailHelper(txId, customEmail) {
       docTypeCode = "91"; // Anexo 1.9 DIAN: 91 para Nota Crédito Electrónica
       docTitle = "Nota Crédito Electrónica";
       recipientLabel = "cliente";
+    } else if (txTypeCode === "POS" || txTypeName.includes("POS") || docNumber.startsWith("DPOS")) {
+      docTypeCode = "20"; // Anexo 1.9 DIAN: 20 para Documento Equivalente Electrónico POS
+      docTitle = "Factura Electrónica de Venta";
+      recipientLabel = "cliente";
     } else if (txTypeCode === "FC") {
       isPurchase = true;
     }
@@ -226,6 +230,10 @@ function sendInvoiceEmailHelper(txId, customEmail) {
       badgeText = "Nota Débito DIAN";
       badgeBg = "#FFEDD5";
       badgeColor = "#9A3412";
+    } else if (docTypeCode === "20") {
+      badgeText = "Documento Equivalente POS DIAN";
+      badgeBg = "#CCFBF1";
+      badgeColor = "#0F766E";
     } else if (docTypeCode === "01") {
       badgeText = "Factura Electrónica DIAN";
       badgeBg = "#E0F2FE";
@@ -281,17 +289,51 @@ function sendInvoiceEmailHelper(txId, customEmail) {
         }
 
         $app.expandRecords(linesList, ["product_id"], null);
+        const rawNotesStr = (invRec.getString("notes") || "") || (tx.getString("description") || "");
+        let parsedSpecialOp = null;
+        const spMatch = rawNotesStr.match(/\[DIAN_SPECIAL_OP:(.*?)\]/);
+        if (spMatch && spMatch[1]) {
+          try { parsedSpecialOp = JSON.parse(spMatch[1]); } catch (_) {}
+        }
+        let posTaxMetaMap = {};
+        const ptmMatch = rawNotesStr.match(/\[POS_TAX_META:(.*?)\]/);
+        if (ptmMatch && ptmMatch[1]) {
+          try {
+            const ptm = JSON.parse(ptmMatch[1]);
+            if (ptm && Array.isArray(ptm.lines)) {
+              ptm.lines.forEach((ml) => { posTaxMetaMap[Number(ml.idx)] = ml; });
+            }
+          } catch (_) {}
+        }
+
         const linesData = [];
         for (let i = 0; i < linesList.length; i++) {
           const l = linesList[i];
           const prod = l.expandedOne("product_id");
+          const mTax = posTaxMetaMap[i] || {};
+          const qty = l.getFloat("qty") || 0;
+          const unitPrice = l.getFloat("unit_price") || 0;
+          const grossSub = qty * unitPrice;
+          const netSub = l.getFloat("subtotal") || grossSub;
+          const discPct = l.getFloat("discount_pct") || l.getFloat("discount_rate") || 0;
+          const discAmt = Math.max(0, grossSub - netSub);
           linesData.push({
-            desc: prod ? prod.getString("name") : "Producto",
+            desc: (l.getString("description") || (prod ? prod.getString("name") : "Producto")).trim(),
             code: prod ? prod.getString("code") : "—",
-            qty: l.getFloat("qty") || 0,
-            unitPrice: l.getFloat("unit_price") || 0,
+            qty: qty,
+            unitPrice: unitPrice,
+            subtotal: netSub,
             lineTotal: l.getFloat("total") || 0,
             ivaRate: l.getFloat("iva_rate") || 0,
+            ivaAmount: l.getFloat("iva_amount") || 0,
+            discountPct: discPct,
+            discountAmount: discAmt,
+            incRate: l.getFloat("inc_rate") || mTax.incRate || 0,
+            incAmount: l.getFloat("inc_amount") || mTax.incAmount || 0,
+            bagTaxPerUnit: l.getFloat("bag_tax_per_unit") || mTax.bagTaxPerUnit || 0,
+            bagTaxAmount: l.getFloat("bag_tax_amount") || mTax.bagTaxAmount || 0,
+            otherTaxRate: l.getFloat("other_tax_rate") || mTax.otherTaxRate || 0,
+            otherTaxAmount: l.getFloat("other_tax_amount") || mTax.otherTaxAmount || 0,
             unitCode: prod ? (prod.getString("unit") || "94") : "94",
           });
         }
@@ -299,6 +341,28 @@ function sendInvoiceEmailHelper(txId, customEmail) {
         const supplierAddress = getSetting("company_address", "");
         const supplierPhone = getSetting("company_phone", "");
         const supplierEmail = getSetting("company_email", "");
+        let supplierTaxRegime = "";
+        try {
+          const compTpId = getSetting("company_third_party_id", "");
+          if (compTpId) {
+            const compTp = $app.findRecordById("third_parties", compTpId);
+            if (compTp) {
+              const parts = [];
+              if (compTp.getBool("gc")) parts.push("GRAN CONTRIBUYENTE");
+              if (compTp.getBool("ar")) parts.push("AUTORRETENEDOR");
+              if (compTp.getBool("is_retention_agent")) parts.push("AGENTE DE RETENCIÓN");
+              const reg = String(compTp.getString("tax_regime") || "").toUpperCase();
+              const respArr = String(compTp.getString("resp") || "");
+              if (reg.includes("SIMPLE") || respArr.includes('"47"')) parts.push("RÉGIMEN SIMPLE DE TRIBUTACIÓN");
+              else if (reg === "NO_RESP" || respArr.includes('"49"')) parts.push("NO RESPONSABLE DE IVA");
+              else if (reg === "COMUN" || reg.includes("RESP") || respArr.includes('"48"')) parts.push("RESPONSABLE DE IVA");
+              supplierTaxRegime = parts.join(" - ");
+            }
+          }
+        } catch (_) {}
+        if (!supplierTaxRegime) {
+          supplierTaxRegime = getSetting("tax_regime_label", "") || "RESPONSABLE DE IVA";
+        }
 
         const customerName = sanitizeName(customer ? customer.getString("name") : (isSupportDoc ? "Proveedor / Contratista" : "Consumidor Final"));
         const customerNit = customer ? customer.getString("doc_number") : "222222222";
@@ -309,15 +373,22 @@ function sendInvoiceEmailHelper(txId, customEmail) {
         const issueTime = docRecord.getString("sent_at") ? docRecord.getString("sent_at").split(" ")[1] || "12:00:00" : "12:00:00";
 
         let cajeroName = "Admin";
+        let cajaName = "Principal";
+        let turnoName = "—";
         const posShiftId = invRec.getString("pos_shift_id");
         if (posShiftId) {
           try {
             const shift = $app.findRecordById("pos_shifts", posShiftId);
-            $app.expandRecord(shift, ["user_id"], null);
+            $app.expandRecord(shift, ["user_id", "pos_register_id"], null);
             const user = shift.expandedOne("user_id");
             if (user) {
               cajeroName = user.getString("name") || user.getString("email") || "Admin";
             }
+            const reg = shift.expandedOne("pos_register_id");
+            if (reg) {
+              cajaName = reg.getString("name") || "Principal";
+            }
+            turnoName = shift.getString("shift_number") || String(posShiftId).slice(-6).toUpperCase();
           } catch (_) { }
         }
 
@@ -376,14 +447,27 @@ function sendInvoiceEmailHelper(txId, customEmail) {
           }
         } catch (_) { }
 
+        const defaultFooter = "Esta factura es un título valor según art. 774 del C.C. Factura generada por Software GRAVY / Autoriza Julian Espinosa Arrubla / NIT. 1130636393-2 / Cali - Colombia.";
+        const tenantFooterText = getSetting(isSupportDoc ? "doc_soporte_footer_text" : "invoice_footer_text", "") || defaultFooter;
+        const tenantHeaderText = getSetting("invoice_header_text", "");
+
         invoiceData = {
           docId: docNumber,
+          docType: txTypeCode || (docTypeCode === "20" ? "POS" : "FV"),
+          isPOS: (docTypeCode === "20" || txTypeCode === "POS" || !!invRec.getString("pos_shift_id")),
+          specialOp: parsedSpecialOp,
+          discountAmount: invRec.getFloat("discount_amount") || 0,
+          cleanNotes: rawNotesStr.replace(/\[DIAN_SPECIAL_OP:.*?\]\s*/g, '').replace(/\[POS_TAX_META:.*?\]\s*/g, '').trim(),
+          footerText: tenantFooterText,
+          headerText: tenantHeaderText,
           issueDate: tx.getString("date"),
           issueTime: issueTime,
+          certificationDate: docRecord.getString("sent_at") || "",
           cufe: docRecord.getString("cufe") || "N/A",
           payableAmount: totalVal,
           supplierName: companyName,
           supplierNit: companyNitRaw,
+          supplierTaxRegime: supplierTaxRegime,
           supplierAddress: supplierAddress,
           supplierPhone: supplierPhone,
           supplierEmail: supplierEmail,
@@ -395,6 +479,14 @@ function sendInvoiceEmailHelper(txId, customEmail) {
           lines: linesData,
           companyLogo: getSetting("company_logo", ""),
           cajero: cajeroName,
+          caja: cajaName,
+          turno: turnoName,
+          einvoiceMethod: einvoiceMethod,
+          softwareName: getSetting("software_manufacturer_name", "GRAVY POS"),
+          softwareManufacturerCompany: getSetting("software_manufacturer_company", "JULIAN ESPINOSA ARRUBLA"),
+          softwareManufacturerNit: getSetting("software_manufacturer_nit", "1130636393-2"),
+          paymentForm: invRec.getString("payment_form") || "1",
+          paymentDianCode: invRec.getString("payment_dian_code") || "10",
           paymentMethod: invRec.getString("payment_method") || "EFECTIVO",
           received: 0,
           change: 0,
@@ -440,7 +532,7 @@ function sendInvoiceEmailHelper(txId, customEmail) {
     const fromAddr = getSetting("smtp_sender_address", "") || getSetting("smtp_username", "") || companyEmail;
     const fromName = getSetting("smtp_sender_name", "") || companyName;
 
-    const cufeLabel = (isSupportDoc || isSupportDocAdjustment || docTypeCode === '02' || docTypeCode === '03') ? "CUDE" : "CUFE";
+    const cufeLabel = (isSupportDoc || isSupportDocAdjustment || docTypeCode === '02' || docTypeCode === '03' || docTypeCode === '20' || docTypeCode === '91' || docTypeCode === '92') ? "CUDE" : "CUFE";
     const cufeValue = docRecord.getString("cufe") || 'N/A';
     const recipientName = sanitizeName(customer ? customer.getString("name") : (isSupportDoc ? "Proveedor / Contratista" : "Consumidor Final"));
 
